@@ -9,7 +9,7 @@ const require = createRequire(process.env.PW_REQUIRE_FROM || import.meta.url)
 const { chromium } = require('playwright-core')
 
 const BASE = process.env.SMOKE_URL || 'http://localhost:8000'
-const CHROME = process.env.PW_CHROMIUM || '/opt/pw-browsers/chromium-1194/chrome-linux/chrome'
+const CHROME = process.env.PW_CHROMIUM || '/opt/pw-browsers/chromium'
 
 const failures = []
 function check(name, cond, detail = '') {
