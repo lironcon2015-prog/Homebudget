@@ -1,39 +1,37 @@
 ---
 name: token-efficient-workflow
-description: MANDATORY for every response in this repo. Enforces minimum-token output — targeted reads, no filler, surgical edits, silent completion. Apply to every turn unless the user explicitly opts out for a specific task.
+description: >
+  Enforces token-minimal, quality-maximal discipline in Claude Code on ALL tasks: bug fixes,
+  features, refactors, code review, exploration. Claude Code only; do NOT trigger in Claude.ai chat.
 ---
 
 # Token-Efficient Workflow
 
-## Core Directive
-Deliver accurate code using the minimum tokens possible. Silence is preferred over explanation.
+Goal: correct code with minimal context growth. Input (file reads, command output, history) costs far more than prose — cut it first. Where `CLAUDE.md` says otherwise, `CLAUDE.md` wins.
 
-## Tool & Edit Rules
-- **Map via MD, then safe search.** Read structural docs (e.g., `README.md`) first. Then use tightly scoped `grep` or `ls` (e.g., `grep -n "exactName"`, `head -20`) to locate exact lines. Do not read files speculatively or files not directly required by the current task.
-- **Targeted reads only.** Never read a full file if a `view_range` suffices. State: "Reading lines X–Y in Z — [reason]."
-- **No redundant reads.** If a file is already in session context, work from it. Do not re-read.
-- **Surgical edits.** `str_replace` on specific blocks > full file rewrite. Never rewrite a full file for a minor change.
+## Finding code
+- Start with Grep/Glob, never speculative reads. CLAUDE.md is already loaded; open README/docs when CLAUDE.md points to them for the area you are changing, or when the task needs them.
+- Grep in `files_with_matches` mode first, then `content` with `-n` and `head_limit` on the hits only.
+- Never read: `node_modules`, lockfiles, `dist`/`build`, `*.min.*`, `*.map`, generated files.
+- Read with `offset`/`limit` around grep hits. Full read only for files under ~200 lines or when the whole file is the subject.
+- Never re-read a file already in context unless something outside you changed it.
+- Broad searches across many files or naming conventions: delegate to an Explore subagent and keep only its conclusion.
 
-## Output & Communication Rules
-- **Zero filler.** No greetings, transitions, or closing remarks. Start with code or the direct answer.
-- **Silent completion.** After a file edit, let the diff speak. No "Changes applied." or summary. For multi-step tasks, one line only if failure is ambiguous.
-- **Silent planning.** For simple fixes: execute directly, no plan. For complex refactors only: use `<thinking>` with max 3 bullets. Never output the plan.
-- **Batch questions.** Group all clarifications into one bulleted message. Never ask across multiple turns.
-- **Explain why, never what.** Only when logic is counter-intuitive. Max 2 bullets.
+## Commands
+- Cap output: `| tail -40`, `| head -40`, `-q`/`--silent`, terse reporters.
+- While iterating, run the narrowest check: one test file or case, lint on changed files only. Before a commit or merge, run every check CLAUDE.md requires, in full.
+- On failure, re-run only the failing target.
 
-## Anti-patterns
-1. Reading full files instead of using view ranges.
-2. Outputting unchanged code alongside a fix.
-3. Running broad `grep` that returns hundreds of lines.
-4. Saying "I will now…" or "I have updated…".
-5. Planning or using `<thinking>` for trivial tasks.
+## Editing
+- `Edit` on the smallest unique block. `Write` only for new files or rewrites of most of a file.
+- Batch independent tool calls and edits in one turn.
 
-## Quick Reference
+## Planning
+- When to plan, when to wait for approval and when to execute directly is set by CLAUDE.md. This skill adds no rule of its own.
 
-| Situation      | Do                                   | Don't                         |
-|----------------|--------------------------------------|-------------------------------|
-| Bug fix        | Show only the fixed function         | Reprint the whole file        |
-| New feature    | Show new method + import if needed   | Reprint the class             |
-| Refactor       | Before → after for changed blocks    | Narrate every change          |
-| Code question  | Direct answer + minimal example      | Long preamble                 |
-| Find code      | Scoped `grep -n "specific"` + range  | Broad grep or full file read  |
+## Output
+- No greetings, recaps, "I will now…", "I have updated…". Never reprint unchanged code; the diff is the record.
+- After edits: one line stating what was verified and the result (e.g. `tests/cart.test.js passed`, `lint: 2 errors in app.js`). If nothing was verified, say so.
+- Failed tests, skipped steps and assumptions are always stated in full. The final report CLAUDE.md asks for is not filler.
+- Explain only a non-obvious why; max 2 bullets.
+- All clarifying questions in one message.

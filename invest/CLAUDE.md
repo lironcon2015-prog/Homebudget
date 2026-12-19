@@ -1,14 +1,14 @@
 # Kids Portfolio — Project Instructions for Claude Code
 
-## Token discipline (MANDATORY — every session, without being asked)
+## Token discipline (every session, without being asked)
 
-Invoke the `token-efficient-workflow` skill (`.claude/skills/token-efficient-workflow.md`)
-at the start of every session in this repository and follow it for the whole
-session. Do not wait to be told, and do not skip it on tasks that look small.
+Invoke the `token-efficient-workflow` skill (`.claude/skills/token-efficient-workflow/SKILL.md`
+at the repository root) at the start of every session in this repository and follow it
+for the whole session. Do not wait to be told, and do not skip it on tasks that look small.
 
-In short: scoped `grep`/`ls` before reading, `view_range` instead of whole
-files, never re-read a file already in context, `str_replace` over rewrites,
-no filler or "I have updated…" narration.
+In short: scoped Grep/Glob before reading, `offset`/`limit` ranges instead of whole
+files, never re-read a file already in context, `Edit` on the smallest block over
+rewrites, no filler or "I have updated…" narration.
 
 Two carve-outs specific to this repo, because they are correctness
 requirements rather than chatter:
@@ -19,7 +19,7 @@ requirements rather than chatter:
 - **Keep code comments that explain non-obvious *why*.** Brevity applies to
   chat output, not to the codebase.
 
-## One design language, everywhere (MANDATORY)
+## One design language, everywhere
 
 Consistency outranks local cleverness. Every screen must read as the same app:
 a new or edited screen adopts the existing patterns rather than inventing its
