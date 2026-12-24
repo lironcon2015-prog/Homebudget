@@ -344,11 +344,14 @@ test('an old backup goes through the migrations it never had', () => {
       .filter(k => d.localStorage.getItem(k) === null)
   }
   const old = { ...payload('x'), migrations: undefined }
-  // No record of what ran: everything released after the backup was made.
-  const since = day => makeDevice(makeCloud())._eval('MIGRATIONS').filter(m => m[1] >= day).map(m => m[0])
+  // No record of what ran: everything released after the backup was made, and
+  // everything that is as new as the record itself.
+  const since = day => makeDevice(makeCloud())._eval('MIGRATIONS').filter(m => !m[1] || m[1] >= day).map(m => m[0])
   deepEq(run({ ...old, exportedAt: '2026-08-01T00:00:00Z' }), since('2026-08-01'))
   assert.ok(since('2026-08-01').includes('migration_relink_cc_lumps_v1'))
-  deepEq(run({ ...old, exportedAt: '2030-01-01T00:00:00Z' }), [])
+  const fromOldVersionNextWeek = run({ ...old, exportedAt: '2030-01-01T00:00:00Z' })
+  assert.ok(fromOldVersionNextWeek.includes('migration_bit_names_v1'))
+  assert.ok(!fromOldVersionNextWeek.includes('migration_relink_cc_lumps_v1'))
   const flags = Object.fromEntries(makeDevice(makeCloud())._eval('MIGRATIONS').map(m => [m[0], '1']))
   delete flags.migration_billing_month_v1
   deepEq(run({ ...old, exportedAt: '2026-12-20T00:00:00Z', migrations: flags }), ['migration_billing_month_v1'])

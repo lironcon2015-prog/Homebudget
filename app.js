@@ -1796,11 +1796,12 @@ function setBitPayee(t, name, renamed) {
 }
 
 // ===== MIGRATION ORDER =====
-// Every one-time migration, in the order it runs, with the day it was first
-// released. The flag says this device's data has been through it; the date
-// answers the same question for a backup file written before backups carried
-// their own flags. Without that a restored old backup kept its old shape for
-// good — the flags on this device already said "done".
+// Every one-time migration, in the order it runs. A flag says this device's data
+// has been through it, and since 1.55.0 a backup carries the flags of its data.
+// The date is for backups older than that: the day the migration was released.
+// The ones without a date came with 1.55.0 or later, so a backup that carries no
+// flags never had them, whatever its date: another device may still be running an
+// older version and save to the cloud next week.
 const MIGRATIONS = [
   ['migration_cc_transfers',                      '2026-04-13', () => migrateCreditCardTransfers()],
   ['migration_transfer_v2',                       '2026-04-17', () => migrateTransferLinking_v2()],
@@ -1822,12 +1823,12 @@ const MIGRATIONS = [
   ['migration_cat_icons_svg_v1',                  '2026-05-25', () => migrateCategoryIconsToSvg_v1()],
   ['migration_cat_icon_rename_v1',                '2026-07-28', () => migrateRenamedCatIcons_v1()],
   ['migration_relink_cc_lumps_v1',                '2026-09-14', () => migrateRelinkCcLumps_v1()],
-  ['migration_false_card_links_v1',               '2026-12-24', () => migrateFalseCardLinks_v1()],
-  ['migration_bit_names_v1',                      '2026-12-24', () => migrateBitNames_v1()],
-  ['migration_deleted_cat_refs_v1',               '2026-12-24', () => migrateDeletedCategoryRefs_v1()],
-  ['migration_duplicate_ids_v1',                  '2026-12-24', () => migrateDuplicateIds_v1()],
-  ['migration_balance_adjustments_v1',            '2026-12-24', () => migrateBalanceAdjustments_v1()],
-  ['migration_gemini_models_v1',                  '2026-12-24', () => migrateGeminiModels_v1()],
+  ['migration_false_card_links_v1',               '',           () => migrateFalseCardLinks_v1()],
+  ['migration_bit_names_v1',                      '',           () => migrateBitNames_v1()],
+  ['migration_deleted_cat_refs_v1',               '',           () => migrateDeletedCategoryRefs_v1()],
+  ['migration_duplicate_ids_v1',                  '',           () => migrateDuplicateIds_v1()],
+  ['migration_balance_adjustments_v1',            '',           () => migrateBalanceAdjustments_v1()],
+  ['migration_gemini_models_v1',                  '',           () => migrateGeminiModels_v1()],
 ]
 
 function runMigrations() {
@@ -1845,10 +1846,10 @@ function _migrationFlags() {
 // Returns whether there is anything to run.
 function _reopenMigrationsFor(data) {
   let reopened = false
-  MIGRATIONS.forEach(([key, since]) => {
+  MIGRATIONS.forEach(([key, released]) => {
     const done = data.migrations
       ? data.migrations[key] !== undefined
-      : !data.exportedAt || String(data.exportedAt).slice(0, 10) > since
+      : released && (!data.exportedAt || String(data.exportedAt).slice(0, 10) > released)
     if (done || localStorage.getItem(key) === null) return
     localStorage.removeItem(key)
     reopened = true
