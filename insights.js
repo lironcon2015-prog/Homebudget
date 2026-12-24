@@ -1,8 +1,6 @@
 // ===== INSIGHTS — dashboard extras (Inbox, MoM chips, upcoming bills) =====
-// Globals prefixed INS_. Loads after recurring.js (getAllRecurring) and
+// Globals prefixed INS_. Loads after recurring.js (activeRecurring) and
 // dashboard.js. All read-only over the existing data layer; never touches P&L.
-
-function _insEsc(s) { return escHtml(s) }
 
 function INS_uncategorized() {
   const detail = ccDetailByBill()
@@ -32,11 +30,10 @@ let _insInboxSheet = null
 function INS_openInbox() {
   _insInboxQueue = INS_uncategorized().map(t => t.id)
   if (!_insInboxQueue.length) { toast('כל העסקאות מסווגות', { type: 'success' }); return }
-  if (typeof UK_sheet !== 'function') { navigate('transactions'); return }
   _insInboxSheet = UK_sheet({
     title: 'סיווג מהיר',
     content: '<div id="insInboxBody"></div>',
-    onClose: () => { _insInboxSheet = null; if (typeof renderDashboard === 'function') renderDashboard() },
+    onClose: () => { _insInboxSheet = null; refreshScreen() },
   })
   _insInboxStep()
 }
@@ -51,28 +48,27 @@ function _insInboxStep() {
     if (t && !t.categoryId) { id = c; break }
     _insInboxQueue.shift()
   }
-  if (!id) { body.innerHTML = '<div class="ins-inbox-done">סיימת! כל העסקאות סווגו.</div>'; return }
+  if (!id) { body.innerHTML = '<div class="ins-inbox-done">לכל העסקאות יש קטגוריה.</div>'; return }
   const t = getTransactions().find(x => x.id === id)
-  const vn = (typeof resolveVendor === 'function' ? resolveVendor(t.vendor, t.amount, (typeof getTxAliasDay === 'function' ? getTxAliasDay(t) : undefined)) : t.vendor) || t.vendor || '—'
+  const vn = resolveVendor(t.vendor, t.amount, getTxAliasDay(t)) || t.vendor || '—'
   const cats = getCategoriesSorted()
   const grp = (arr, title) => arr.length
-    ? `<div class="cat-pick-section">${title}</div>` + arr.map(c => `<button class="cat-pick-btn" style="--cc:${c.color}" onclick="INS_inboxPick('${id}','${c.id}')">${catIconHTML(c)} <span>${_insEsc(c.name)}</span></button>`).join('')
+    ? `<div class="cat-pick-section">${title}</div>` + arr.map(c => `<button class="cat-pick-btn" style="--cc:${c.color}" onclick="INS_inboxPick('${id}','${c.id}')">${catIconHTML(c)} <span>${escHtml(c.name)}</span></button>`).join('')
     : ''
-  const av = (typeof UK_vendorAvatar === 'function') ? UK_vendorAvatar(t, { size: 42 }) : ''
   body.innerHTML = `
     <div class="ins-inbox-head">
-      ${av}
+      ${UK_vendorAvatar(t, { size: 42 })}
       <div class="ins-inbox-headtxt">
-        <div class="ins-inbox-vendor">${_insEsc(vn)}</div>
+        <div class="ins-inbox-vendor">${escHtml(vn)}</div>
         <div class="ins-inbox-meta">${formatDate(t.date)} · ${formatCurrency(t.amount)}</div>
       </div>
-      <span class="ins-inbox-count">${_insInboxQueue.length} נותרו</span>
+      <span class="ins-inbox-count">${countOf(_insInboxQueue.length, 'האחרונה', 'נשארו')}</span>
     </div>
-    <input class="cat-pick-search" placeholder="חיפוש קטגוריה…" oninput="_filterCatPick(this.value)">
+    <input class="cat-pick-search" placeholder="חיפוש קטגוריה…" aria-label="חיפוש קטגוריה" oninput="_filterCatPick(this.value)">
     <div class="cat-pick-grid" id="catPickGrid">
       ${grp(cats.filter(c => c.type === 'expense'), 'הוצאות')}
       ${grp(cats.filter(c => c.type === 'income'), 'הכנסות')}
-      <button class="cat-pick-btn cat-pick-none" onclick="INS_inboxSkip()">דלג ←</button>
+      <button class="cat-pick-btn cat-pick-none" onclick="INS_inboxSkip()">לעסקה הבאה ←</button>
     </div>`
 }
 
@@ -83,7 +79,7 @@ function INS_inboxPick(id, catId) {
   t.categoryId = catId
   t.categorySource = 'manual'
   DB.set('finTransactions', txs)
-  if (typeof UK_haptic === 'function') UK_haptic('tap')
+  UK_haptic('tap')
   _insInboxQueue.shift()
   _insInboxStep()
 }

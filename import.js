@@ -208,7 +208,7 @@ function _finishImport() {
       <span class="sev-dot ${r.kind === 'error' ? 'sev-high' : r.kind === 'skip' ? 'sev-low' : 'import-ok'}"></span>
       <span class="import-result-name">${escHtml(r.name)}${acc ? `<small>${escHtml(acc.name)}</small>` : ''}</span>
       <span class="import-result-text">${escHtml(r.text)}</span>
-      ${r.item ? `<button class="btn-ghost" onclick="openResultAgain(${i})">פתח</button>` : ''}
+      ${r.item ? `<button class="btn-ghost" onclick="openResultAgain(${i})">פתיחה</button>` : ''}
     </div>`
   }).join('')
   _importShowStep('importStep4')
@@ -230,9 +230,9 @@ function _renderImportQueue(done = false) {
   if (bar) {
     bar.style.display = many ? 'flex' : 'none'
     if (many) bar.innerHTML = `<span>קובץ ${_importTotal - _importQueue.length} מתוך ${_importTotal} · <b>${escHtml(_importFileName)}</b></span>
-      <button class="btn-ghost" onclick="stopImport()">עצור כאן</button>`
+      <button class="btn-ghost" onclick="stopImport()">עצירה כאן</button>`
   }
-  document.querySelectorAll('[data-import-cancel]').forEach(b => { b.textContent = many ? 'דלג על הקובץ' : 'ביטול' })
+  document.querySelectorAll('[data-import-cancel]').forEach(b => { b.textContent = many ? 'בלי הקובץ הזה' : 'ביטול' })
 }
 
 // Files can be dropped anywhere on the import screen, and on the other screens
@@ -956,9 +956,9 @@ function showImportReview() {
 
     return `
     <tr style="opacity:${matched ? '.45' : review ? '.8' : '1'};${review ? 'background:var(--warning-bg)' : ''}">
-      <td><input type="checkbox" ${t._keep ? 'checked' : ''}
+      <td><input type="checkbox" aria-label="לשמור את ${escAttr(t.vendor)}" ${t._keep ? 'checked' : ''}
         onchange="_parsedTx[${i}]._keep=this.checked;_updateSaveBtn()"
-        ${matched ? 'title="כבר קיימת במערכת. סמן כדי לייבא בכל זאת"' : ''}
+        ${matched ? 'title="העסקה כבר קיימת. סימון כאן מוסיף אותה שוב"' : ''}
         style="width:auto;cursor:pointer"></td>
       <td>${formatDate(t.date)}${t.chargeDate && t.chargeDate !== t.date
         ? `<div style="font-size:.7rem;color:var(--text-muted)">חיוב: ${formatDate(t.chargeDate)}</div>` : ''}</td>
@@ -971,7 +971,7 @@ function showImportReview() {
   }).join('')
 
   document.getElementById('importTable').innerHTML = `
-    <thead><tr><th>ייבא</th><th>תאריך</th><th>ספק</th><th>סכום</th><th>קטגוריה</th><th>סטטוס</th>${showBillingMonth ? '<th>חודש חיוב</th>' : ''}</tr></thead>
+    <thead><tr><th>לשמור</th><th>תאריך</th><th>ספק</th><th>סכום</th><th>קטגוריה</th><th>סטטוס</th>${showBillingMonth ? '<th>חודש חיוב</th>' : ''}</tr></thead>
     <tbody>${rows}</tbody>`
 
   const orphEl = document.getElementById('importOrphans')
@@ -1070,15 +1070,15 @@ function _buildAccountBanner() {
   const unknown = !scopeMonth && spread.length > 1
   const label = scopeMonth
     ? `חודש חיוב הדוח: <b>${formatMonth(scopeMonth)}</b> <span style="color:var(--text-muted)">· ${
-        _importDoc.scope.source === 'user' ? 'נקבע על ידך' : 'מתוך הדוח'}</span>`
+        _importDoc.scope.source === 'user' ? 'נבחר ידנית' : 'מתוך הדוח'}</span>`
     : `<b style="color:var(--warning)">לא זוהה חודש חיוב לדוח</b> <span style="color:var(--text-muted)">· השורות חולקו ל-${spread.length} חודשים לפי תאריך הרכישה</span>`
   return accountRow + `
     <div class="import-account-banner${unknown ? ' import-account-banner-weak' : ''}">
       <span>${label}</span>
       <span style="display:flex;align-items:center;gap:.4rem">
-        <label for="importBillMonth" style="font-size:.75rem;color:var(--text-muted);white-space:nowrap">קבע לכל הדוח:</label>
+        <label for="importBillMonth" style="font-size:.75rem;color:var(--text-muted);white-space:nowrap">החודש של כל הדוח:</label>
         <input type="month" id="importBillMonth" class="import-billing-month-input" value="${scopeMonth || spread[spread.length - 1] || ''}"
-          title="כל שורות הדוח יסווגו לחודש הזה, למעט עסקאות מיידיות"
+          title="כל שורות הדוח ישויכו לחודש הזה, חוץ מעסקאות מיידיות"
           onchange="setImportBillMonth(this.value)">
       </span>
     </div>`
@@ -1127,7 +1127,7 @@ function _buildOrphanPanel() {
   return `
     <details class="import-orphans" style="margin-top:.75rem">
       <summary style="cursor:pointer;color:var(--warning);font-size:.85rem">
-        ${_importOrphans.length} עסקאות קיימות בחודשים האלה שלא הופיעו בדוח — בדוק אם אחת מהן היא בעצם שורה שסומנה "חדשה"
+        ${countOf(_importOrphans.length, 'עסקה אחת קיימת בחודשים האלה ולא מופיעה', 'עסקאות קיימות בחודשים האלה ולא מופיעות')} בדוח. כדאי לוודא שאף אחת מהן אינה שורה שסומנה "חדשה"
       </summary>
       <div style="font-size:.8rem;color:var(--text-muted);margin-top:.5rem;display:grid;gap:.25rem">
         ${shown.map(o => `<div>${formatDate(o.date)} · ${escHtml(o.vendor || '')} · ${formatCurrency(o.amount)}</div>`).join('')}
@@ -1179,7 +1179,7 @@ function _buildReadNotes() {
   if (sheets.length > 1) notes.push(['info', `נקראו ${sheets.length} גיליונות: ${sheets.map(s => `${quoted(s)} (${rows(s.count)})`).join(', ')}.`])
   for (const s of copies) notes.push(['info', `הגיליון ${quoted(s)} חוזר על שורות של גיליון אחר, ולכן לא נספר שוב.`])
   unread.forEach((s, i) => notes.push(['warn', `הגיליון ${quoted(s)} לא נקרא, כי הוא במבנה אחר (${rows(s.count)}).`,
-    `<button class="link-btn" onclick="mapUnreadSheet(${i})">הגדר את העמודות שלו</button>`]))
+    `<button class="link-btn" onclick="mapUnreadSheet(${i})">בחירת העמודות שלו</button>`]))
   return notes.map(([kind, text, action = '']) => `<div class="import-note import-note-${kind}">${text} ${action}</div>`).join('')
 }
 
@@ -1187,8 +1187,8 @@ function _updateSaveBtn() {
   const n = _parsedTx.filter(t => t._keep).length
   const btn = document.getElementById('importSaveBtn')
   if (!btn) return
-  const next = _importQueue.length ? ' ולקובץ הבא' : ''
-  btn.textContent = n ? `שמור ${countOf(n, 'עסקה אחת', 'עסקאות')}${next}` : next ? 'המשך לקובץ הבא' : 'סיום, אין מה לשמור'
+  const next = _importQueue.length > 0
+  btn.textContent = n ? `שמירת ${countOf(n, 'עסקה אחת', 'עסקאות')}${next ? ' ומעבר לקובץ הבא' : ''}` : next ? 'לקובץ הבא' : 'סיום, אין מה לשמור'
 }
 
 // ---------- save ----------

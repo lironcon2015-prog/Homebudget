@@ -20,7 +20,7 @@ if (IS_MOBILE_UI) document.documentElement.classList.add('m-ui')
     if (flagNow() === IS_MOBILE_UI || warned) return
     warned = true
     if (typeof toast === 'function') {
-      toast('שינוי גודל מסך — רענן/י את הדף לטעינת הפריסה המתאימה', { type: 'info', duration: 5000 })
+      toast('גודל המסך השתנה', { type: 'info', duration: 5000, action: { label: 'התאמת התצוגה', onClick: () => location.reload() } })
     }
   })
 })()

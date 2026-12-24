@@ -207,7 +207,7 @@ async function propDocHandleFiles(fileList, extra = {}) {
   if (added.length) _pdCardOpen = true   // uploading is asking to see the list
   _pdRerender()
   if (!added.length) return
-  toast(added.length === 1 ? 'המסמך נשמר' : `${added.length} מסמכים נשמרו`, { type: 'success' })
+  toast(added.length === 1 ? 'המסמך נשמר' : `נשמרו ${added.length} מסמכים`, { type: 'success' })
 
   // AI classification — async, sequential (rate limits), best-effort.
   const apiKey = typeof getApiKey === 'function' ? getApiKey() : ''
@@ -219,7 +219,7 @@ async function propDocHandleFiles(fileList, extra = {}) {
     _pdBusy--
     _pdRerender()
   }
-  if (!apiKey && added.length) toast('להשלמת סיווג אוטומטי הזן מפתח Gemini בהגדרות. ניתן לסווג ידנית בכפתור העריכה', { type: 'info' })
+  if (!apiKey) toast('עם מפתח Gemini המסמכים מסווגים לבד. בלעדיו אפשר לסווג בעריכת המסמך', { type: 'info', action: { label: 'להגדרות', onClick: () => openSettingsTab('api') } })
   propDocSyncDrive()
 }
 
@@ -289,13 +289,13 @@ async function _pdExtractText(meta, blob) {
 // is skipped rather than half-indexed.
 async function propDocIndexContent() {
   const apiKey = typeof getApiKey === 'function' ? getApiKey() : ''
-  if (!apiKey) { toast('נדרש מפתח Gemini בהגדרות כדי לקרוא את תוכן המסמכים', { type: 'error' }); return }
+  if (!apiKey) { toast('כדי לקרוא את תוכן המסמכים צריך מפתח Gemini', { type: 'error', action: { label: 'להגדרות', onClick: () => openSettingsTab('api') } }); return }
   // `textAt`, not `text`: a document the model read and found no legible text
   // in is done — keying off the text itself put it back in the queue on every
   // run, and the counter never reached zero.
   const pending = getPropertyDocs().filter(d => !d.textAt)
-  if (!pending.length) { toast('כל המסמכים כבר מאונדקסים לחיפוש', { type: 'info' }); return }
-  if (!await confirmDialog(`לקרוא את הטקסט מתוך ${pending.length} מסמכים? החיפוש יכלול אחר כך גם את תוכנם.`, { confirmText: 'קרא' })) return
+  if (!pending.length) { toast('כל המסמכים כבר נקראו', { type: 'info' }); return }
+  if (!await confirmDialog(`לקרוא את הטקסט שבתוך ${countOf(pending.length, 'מסמך אחד', 'מסמכים')}? אחר כך החיפוש ימצא גם מילים מתוכם. הקריאה נעשית ב-Gemini.`, { confirmText: 'קריאה' })) return
 
   let ok = 0, empty = 0, fail = 0
   _pdBusy += pending.length
@@ -359,17 +359,17 @@ async function _pdClassify(meta, blob) {
   const t = _pdCat(doc.docType)
   if (doc.linkedPaymentId) {   // uploaded from a specific payment row
     const row = getPropertyPayments().find(x => x.id === doc.linkedPaymentId)
-    toast(`סווג: ${t.label}${row ? ` · קושר לתשלום${row.paymentNumber ? ' #' + row.paymentNumber : ''}` : ''}`, { type: 'success' })
+    toast(`סיווג: ${t.label}${row ? ` · קושר לתשלום${row.paymentNumber ? ' ' + row.paymentNumber : ''}` : ''}`, { type: 'success' })
     return
   }
 
   const link = _pdMatchPayment(doc, out.paymentNumber)
   if (link.row && link.confidence >= PD_LINK_MIN_CONFIDENCE) {
     _pdSetLink(doc.id, link.row.id)
-    toast(`סווג: ${t.label} · קושר לתשלום${link.row.paymentNumber ? ' #' + link.row.paymentNumber : ''}`, { type: 'success' })
+    toast(`סיווג: ${t.label} · קושר לתשלום${link.row.paymentNumber ? ' ' + link.row.paymentNumber : ''}`, { type: 'success' })
     return
   }
-  toast(`סווג: ${t.label}`, { type: 'success' })
+  toast(`סיווג: ${t.label}`, { type: 'success' })
   // Below the confidence bar the app does not guess — it asks.
   if (link.rule !== 'skip') await _pdAskLink(doc.id, link)
 }
@@ -497,10 +497,10 @@ function _pdCreatePaymentForDoc(docId) {
 }
 
 const PD_ASK_WHY = {
-  amount: 'נמצא תשלום בסכום זהה, אך לא באופן חד-משמעי',
-  date: 'אין תשלום בסכום זהה — ההצעה מבוססת על קרבת תאריך בלבד',
-  number: 'המסמך מציין מספר תשלום, אך הסכום והתאריך לא תואמים',
-  none: 'לא נמצא תשלום תואם — לא לפי סכום ולא בשבועיים שלפני תאריך המסמך',
+  amount: 'יש תשלום בסכום זהה, אבל לא ברור שהוא זה',
+  date: 'אין תשלום בסכום זהה. ההצעה היא רק לפי תאריך קרוב',
+  number: 'במסמך כתוב מספר תשלום, אבל הסכום והתאריך לא מתאימים',
+  none: 'לא נמצא תשלום מתאים, לא לפי סכום ולא בשבועיים שלפני תאריך המסמך',
 }
 
 // Resolves when the sheet closes, whatever the user chose — the upload loop
@@ -512,7 +512,7 @@ function _pdAskLink(docId, m) {
     const pays = getPropertyPayments()
     const rest = pays.filter(p => !m.candidates.some(c => c.id === p.id))
       .sort((a, b) => (_pdRowDate(a) || '').localeCompare(_pdRowDate(b) || ''))
-    const opts = ['<option value="">— ללא שיוך —</option>']
+    const opts = ['<option value="">ללא שיוך</option>']
       .concat(m.candidates.concat(rest).map(r =>
         `<option value="${r.id}" ${m.row && m.row.id === r.id ? 'selected' : ''}>${_pdPaymentLabel(r)}</option>`)).join('')
     // formatCurrency emits markup — the same reason _pdPaymentLabel is not
@@ -524,22 +524,22 @@ function _pdAskLink(docId, m) {
     ].join(' · ')
     const offerNew = PD_PAYMENT_DOC_TYPES.includes(d.docType) && (Number(d.amount) > 0 || d.docDate)
     const actions = [{
-      label: 'שמור שיוך',
+      label: 'שמירה',
       primary: m.rule !== 'none',
       onClick: () => { _pdSetLink(docId, document.getElementById('pdAskPay').value) },
     }]
     if (offerNew) actions.push({
-      label: '＋ צור תשלום חדש',
+      label: 'תשלום חדש',
       primary: m.rule === 'none',
       onClick: () => {
         const row = _pdCreatePaymentForDoc(docId)
         if (row) {
           _pdSetLink(docId, row.id)
-          toast(`נוצר תשלום #${row.paymentNumber} והמסמך שויך אליו`, { type: 'success' })
+          toast(`נוצר תשלום ${row.paymentNumber} והמסמך שויך אליו`, { type: 'success' })
         }
       },
     })
-    actions.push({ label: 'דלג', onClick: () => {} })
+    actions.push({ label: 'בלי שיוך', onClick: () => {} })
 
     UK_sheet({
       title: 'לאן לשייך את המסמך?',
@@ -549,10 +549,10 @@ function _pdAskLink(docId, m) {
           <div style="font-size:.9rem;font-weight:600">${escHtml(_pdDisplayName(d))}</div>
           <div style="font-size:.8rem;color:var(--text-muted)">${bits}</div>
           <div style="font-size:.8rem;color:var(--warning)">${escHtml(PD_ASK_WHY[m.rule] || '')}${
-            m.row ? ` (ודאות ${Math.round(m.confidence * 100)}%)` : ''}</div>
+            ''}</div>
           <label class="form-row"><span class="form-label">תשלום מלוח התשלומים</span>
             <select class="form-input" id="pdAskPay">${opts}</select></label>
-          ${offerNew ? '<div style="font-size:.75rem;color:var(--text-muted)">אם התשלום עוד לא הוזן בלוח — "צור תשלום חדש" יקים שורה לפי הסכום והתאריך שבמסמך.</div>' : ''}
+          ${offerNew ? '<div style="font-size:.75rem;color:var(--text-muted)">אם התשלום עוד לא נמצא בלוח, "תשלום חדש" מוסיף אותו לפי הסכום והתאריך שבמסמך.</div>' : ''}
         </div>`,
       actions,
       onClose: () => resolve(),
@@ -668,7 +668,7 @@ function _pdCountLabel(shown, toks) {
 function _pdListHtml(shown, toks) {
   if (shown.length) return shown.map(d => _pdItemHtml(d, toks)).join('')
   const msg = toks.length ? 'לא נמצאו מסמכים לחיפוש הזה'
-    : (getPropertyDocs().length === 0 ? 'אין עדיין מסמכים — העלה שובר, ערבות בנקאית או כל מסמך אחר' : 'אין מסמכים בסינון הנוכחי')
+    : (getPropertyDocs().length === 0 ? 'עוד אין מסמכים. אפשר להעלות שוברים, ערבויות או כל מסמך אחר' : 'אין מסמכים בסינון הנוכחי')
   return `<p style="text-align:center;color:var(--text-muted);font-size:.85rem;padding:1rem 0;margin:0">${msg}</p>`
 }
 
@@ -683,7 +683,7 @@ function _propDocsCard() {
   docs.forEach(d => { const k = _pdCat(d.docType).id; counts[k] = (counts[k] || 0) + 1 })
   const chips = `
     <div class="propdoc-chips">
-      ${docs.length ? `<button class="propdoc-chip ${_pdFilter === 'all' && !_pdPayFilter ? 'active' : ''}" onclick="propDocSetFilter('all')">הכל (${docs.length})</button>` : ''}
+      ${docs.length ? `<button class="propdoc-chip ${_pdFilter === 'all' && !_pdPayFilter ? 'active' : ''}" onclick="propDocSetFilter('all')">הכול (${docs.length})</button>` : ''}
       ${getPropDocCats().filter(c => counts[c.id]).map(c =>
         `<button class="propdoc-chip ${_pdFilter === c.id && !_pdPayFilter ? 'active' : ''}" onclick="propDocSetFilter('${c.id}')">${_pdCatIcon(c, 13)} ${escHtml(c.label)} (${counts[c.id]})</button>`).join('')}
       ${payFilterRow ? `<button class="propdoc-chip active" onclick="propDocSetFilter('all')">${uiIcon('paperclip', 13)} ${_pdPaymentLabel(payFilterRow)} ✕</button>` : ''}
@@ -696,32 +696,32 @@ function _propDocsCard() {
     <div class="propdoc-searchbar">
       <label class="propdoc-search">
         ${uiIcon('search', 15, 'var(--text-muted)')}
-        <input id="propDocSearch" type="text" autocomplete="off" value="${escAttr(_pdSearch)}"
-               placeholder="חיפוש מסמך — שם, קטגוריה, סכום, תאריך או טקסט מתוך המסמך"
+        <input id="propDocSearch" type="search" aria-label="חיפוש מסמך" autocomplete="off" value="${escAttr(_pdSearch)}"
+               placeholder="חיפוש לפי שם, קטגוריה, סכום או תאריך"
                oninput="propDocSearchInput(this)">
         <button id="propDocSearchClear" class="btn-ghost" ${_pdSearch ? '' : 'hidden'}
-                onclick="propDocClearSearch()" title="נקה חיפוש" aria-label="נקה חיפוש">✕</button>
+                onclick="propDocClearSearch()" title="ניקוי החיפוש" aria-label="ניקוי החיפוש">✕</button>
       </label>
       <span id="propDocsCount" class="propdoc-count">${_pdCountLabel(shown, toks)}</span>
       <button class="propdoc-chip" onclick="propDocToggleSort()"
               title="סדר כרונולוגי בתוך כל קטגוריה">${_pdSortDir() === 'desc' ? '▼ חדש → ישן' : '▲ ישן → חדש'}</button>
       ${unindexed ? `<button class="propdoc-chip" onclick="propDocIndexContent()"
-              title="קריאת הטקסט מתוך המסמכים כדי לאפשר חיפוש לפי תוכן">${uiIcon('sparkles', 13)} אינדוקס תוכן (${unindexed})</button>` : ''}
+              title="קריאת הטקסט שבתוך המסמכים, כדי שאפשר יהיה לחפש גם בו">${uiIcon('sparkles', 13)} חיפוש גם בתוך המסמכים (${unindexed})</button>` : ''}
     </div>`
 
   const totalBytes = docs.reduce((s, d) => s + (d.size || 0), 0)
-  const busy = _pdBusy > 0 ? `<span class="propdoc-busy">${uiIcon('clock', 13)} מעבד ${_pdBusy} מסמכים…</span>` : ''
+  const busy = _pdBusy > 0 ? `<span class="propdoc-busy">${uiIcon('clock', 13)} ${_pdBusy === 1 ? 'מסמך אחד בעיבוד' : `${_pdBusy} מסמכים בעיבוד`}…</span>` : ''
 
   // The hidden file input stays outside the folded region — propDocBrowse()
   // clicks it, and pasting works on the property screen whether or not the
   // list is open.
   const body = !_pdCardOpen ? '' : `
-      <div class="propdoc-drop" onclick="propDocBrowse()"
+      <div class="propdoc-drop" role="button" tabindex="0" onclick="propDocBrowse()"
            ondragover="event.preventDefault();this.classList.add('drag')"
            ondragleave="this.classList.remove('drag')"
            ondrop="event.preventDefault();this.classList.remove('drag');propDocHandleFiles(event.dataTransfer.files)">
         <div>${uiIcon('upload', 26, 'var(--text-muted)')}</div>
-        <div>לחץ לבחירת קובץ, גרור לכאן, או הדבק (Ctrl+V)</div>
+        <div>${IS_MOBILE_UI ? 'לחיצה לבחירת קובץ או לצילום' : 'לחיצה לבחירת קובץ, גרירה לכאן, או הדבקה (Ctrl+V)'}</div>
         <div style="font-size:.75rem;color:var(--text-muted)">תמונות ו-PDF · שוברים, ערבויות, לוחות תשלומים, מסמכי משכנתא</div>
       </div>
       ${search}
@@ -730,7 +730,7 @@ function _propDocsCard() {
       <div style="font-size:.72rem;color:var(--text-muted);margin-top:.6rem;display:flex;gap:.35rem;flex-wrap:wrap">
         ${docs.length ? `<span>סה"כ ${_pdFmtSize(totalBytes)} · מסתנכרן ל-Drive (תיקיית "${PROPDOC_DRIVE_FOLDER}")</span> ·` : ''}
         <span>תווית מייל: "${escHtml(localStorage.getItem('finGmailDocLabel') || 'HomeBudget')}"</span>
-        <a style="cursor:pointer;text-decoration:underline" onclick="propDocChangeGmailLabel()">שנה</a>
+        <button type="button" class="link-btn" onclick="propDocChangeGmailLabel()">שינוי</button>
       </div>`
 
   return `
@@ -738,13 +738,13 @@ function _propDocsCard() {
       <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap">
         <button class="propdoc-fold" onclick="propDocToggleCard()"
                 aria-expanded="${_pdCardOpen}" aria-controls="propDocsBody"
-                title="${_pdCardOpen ? 'כווץ' : 'הצג מסמכים'}">
+                title="${_pdCardOpen ? 'סגירה' : 'פתיחה'}">
           <span class="propdoc-chev${_pdCardOpen ? ' open' : ''}">›</span>
           <span>מסמכים${docs.length ? ` (${docs.length})` : ''}</span> ${busy}
         </button>
         <span style="display:flex;gap:.5rem">
-          <button class="btn-ghost" onclick="propDocScanGmail()" style="padding:.4rem .9rem;font-size:.85rem" title="ייבוא מסמכים ממיילים מתויגים ב-Gmail">סריקת מייל</button>
-          <button class="btn-primary" onclick="propDocBrowse()" style="padding:.4rem .9rem;font-size:.85rem">+ העלה מסמך</button>
+          <button class="btn-ghost" onclick="propDocScanGmail()" style="padding:.4rem .9rem;font-size:.85rem" title="הוספת הקבצים המצורפים למיילים שמסומנים בתווית ב-Gmail">סריקת מייל</button>
+          <button class="btn-primary" onclick="propDocBrowse()" style="padding:.4rem .9rem;font-size:.85rem">+ העלאת מסמך</button>
         </span>
       </div>
       <div id="propDocsBody">${body}</div>
@@ -775,23 +775,23 @@ function _pdItemHtml(d, toks = []) {
   const linkedRow = d.linkedPaymentId ? getPropertyPayments().find(x => x.id === d.linkedPaymentId) : null
   const local = _pdHasLocal(d.id)
   const cloud = d.driveFileId
-    ? (local ? `<span title="מסונכרן ל-Drive">${uiIcon('cloudcheck', 14, 'var(--income)', 'מסונכרן ל-Drive')}</span>`
-              : `<span title="נמצא ב-Drive — יורד בלחיצה">${uiIcon('clouddown', 14, 'currentColor', 'נמצא ב-Drive')}</span>`)
-    : (local ? `<span title="ממתין לסנכרון ל-Drive">${uiIcon('cloud', 14, 'var(--text-muted)', 'ממתין לסנכרון')}</span>`
-             : `<span title="הקובץ לא זמין במכשיר זה ולא ב-Drive">${uiIcon('alert', 14, 'var(--expense)', 'הקובץ לא זמין')}</span>`)
+    ? (local ? `<span title="שמור גם ב-Drive">${uiIcon('cloudcheck', 14, 'var(--income)', 'שמור גם ב-Drive')}</span>`
+              : `<span title="נמצא ב-Drive ויורד בלחיצה">${uiIcon('clouddown', 14, 'currentColor', 'נמצא ב-Drive')}</span>`)
+    : (local ? `<span title="עוד לא הועלה ל-Drive">${uiIcon('cloud', 14, 'var(--text-muted)', 'עוד לא הועלה ל-Drive')}</span>`
+             : `<span title="הקובץ לא נמצא במכשיר הזה ולא ב-Drive">${uiIcon('alert', 14, 'var(--expense)', 'הקובץ לא זמין')}</span>`)
   const metaBits = [
     d.docDate ? formatDate(d.docDate) : '',
     d.amount > 0 ? formatCurrency(d.amount) : '',
-    linkedRow ? `${uiIcon('paperclip', 12)} ${linkedRow.paymentNumber ? 'תשלום #' + linkedRow.paymentNumber : _pdPaymentLabel(linkedRow)}` : '',
+    linkedRow ? `${uiIcon('paperclip', 12)} ${linkedRow.paymentNumber ? 'תשלום ' + linkedRow.paymentNumber : _pdPaymentLabel(linkedRow)}` : '',
     d.source === 'gmail' ? 'ממייל' : '',
-    d.text ? `${uiIcon('search', 12)} ניתן לחיפוש בתוכן` : '',
+    d.text ? `${uiIcon('search', 12)} אפשר לחפש בתוכו` : '',
     _pdFmtSize(d.size || 0),
   ].filter(Boolean).join(' · ')
   return `
     <div class="propdoc-item" onclick="propDocView('${d.id}')">
       <div class="propdoc-icon">${_pdCatIcon(t, 20)}</div>
       <div class="propdoc-info">
-        <div class="propdoc-name">${escHtml(_pdDisplayName(d))} ${d.ai ? `<span class="propdoc-ai" title="סווג אוטומטית ע&quot;י AI">${uiIcon('sparkles', 12)}</span>` : ''}</div>
+        <div class="propdoc-name"><button type="button" class="row-open">${escHtml(_pdDisplayName(d))}</button> ${d.ai ? `<span class="propdoc-ai" title="הסיווג נעשה עם AI">${uiIcon('sparkles', 12, 'currentColor', 'סווג עם AI')}</span>` : ''}</div>
         <div class="propdoc-meta"><span class="prop-status prop-st-tba">${escHtml(t.label)}</span> ${metaBits} ${cloud}</div>
         ${d.summary ? `<div class="propdoc-meta" style="opacity:.8">${escHtml(d.summary)}</div>` : ''}
         ${_pdTextSnippet(d, toks)}
@@ -815,7 +815,7 @@ function propDocShowForPayment(paymentId) {
   _pdFilter = 'all'
   _pdCardOpen = true   // the clip on a payment row asks for the list, not the card
   _pdRerender()
-  setTimeout(() => document.getElementById('propDocsCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+  setTimeout(() => UK_scrollTo(document.getElementById('propDocsCard')), 60)
 }
 
 // ===== VIEW / EDIT / DOWNLOAD / DELETE =====
@@ -825,7 +825,7 @@ async function _pdGetFileAnywhere(d) {
   let blob = await _pdGetFile(d.id)
   if (blob) return blob
   if (d.driveFileId && typeof _driveToken !== 'undefined' && _driveToken) {
-    toast('מוריד מ-Drive…', { type: 'info' })
+    toast('הקובץ יורד מ-Drive…', { type: 'info' })
     const r = await _driveReq('GET', `https://www.googleapis.com/drive/v3/files/${d.driveFileId}?alt=media`)
     if (r.ok) {
       blob = await r.blob()
@@ -843,7 +843,7 @@ async function propDocView(id) {
   let blob = null
   try { blob = await _pdGetFileAnywhere(d) } catch (e) { console.warn('doc fetch failed:', e) }
   if (!blob) {
-    toast(d.driveFileId ? 'הקובץ ב-Drive אך אין חיבור — התחבר ל-Drive בהגדרות' : 'הקובץ לא נמצא במכשיר זה — הוא הועלה ממכשיר אחר לפני שהסנכרון הופעל', { type: 'error' })
+    toast(d.driveFileId ? 'הקובץ נמצא ב-Drive, ואין כרגע חיבור' : 'הקובץ נמצא רק במכשיר שממנו הועלה', { type: 'error', action: d.driveFileId ? { label: 'להגדרות', onClick: () => openSettingsTab('backup') } : null })
     return
   }
   const url = URL.createObjectURL(new Blob([blob], { type: d.mime }))
@@ -860,9 +860,9 @@ async function propDocView(id) {
       ${preview}`,
     actions: [
       { label: 'הורדה', onClick: () => { propDocDownload(id); return true } },
-      { label: 'פתח בכרטיסייה', onClick: () => { window.open(url, '_blank'); return true } },
+      { label: 'בכרטיסייה חדשה', onClick: () => { window.open(url, '_blank'); return true } },
       { label: 'עריכה', onClick: () => { setTimeout(() => propDocEdit(id), 50) } },
-      { label: 'סגור', onClick: () => {} },
+      { label: 'סגירה' },
     ],
     onClose: () => setTimeout(() => URL.revokeObjectURL(url), 30000),
   })
@@ -874,7 +874,7 @@ function propDocEdit(id) {
   const typeOpts = getPropDocCats()
     .map(c => `<option value="${c.id}" ${d.docType === c.id ? 'selected' : ''}>${escHtml(c.label)}</option>`).join('')
   const pays = getPropertyPayments().slice().sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''))
-  const payOpts = ['<option value="">— ללא שיוך —</option>']
+  const payOpts = ['<option value="">ללא שיוך</option>']
     .concat(pays.map(r => `<option value="${r.id}" ${d.linkedPaymentId === r.id ? 'selected' : ''}>${_pdPaymentLabel(r)}</option>`)).join('')
   UK_sheet({
     title: 'עריכת מסמך',
@@ -885,7 +885,7 @@ function propDocEdit(id) {
         <label class="form-row"><span class="form-label">קטגוריה</span>
           <div style="display:flex;gap:.4rem">
             <select class="form-input" id="pdEditType" style="flex:1">${typeOpts}</select>
-            <button class="btn-ghost" style="padding:.3rem .6rem" title="קטגוריה חדשה" onclick="propDocAddCatInline('pdEditType')">＋</button>
+            <button class="btn-ghost" style="padding:.3rem .6rem" title="קטגוריה חדשה" aria-label="קטגוריה חדשה" onclick="propDocAddCatInline('pdEditType')">+</button>
           </div></label>
         <label class="form-row"><span class="form-label">שיוך לתשלום מלוח התשלומים</span>
           <select class="form-input" id="pdEditPay">${payOpts}</select></label>
@@ -893,14 +893,14 @@ function propDocEdit(id) {
           <label class="form-row"><span class="form-label">תאריך מסמך</span>
             <input class="form-input" id="pdEditDate" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" value="${_isoToDmy(d.docDate || '')}" oninput="_onDateMaskInput(this)"></label>
           <label class="form-row"><span class="form-label">סכום</span>
-            <input class="form-input" id="pdEditAmount" type="number" min="0" value="${d.amount || ''}" placeholder="0"></label>
+            <input class="money-input" id="pdEditAmount" type="text" inputmode="decimal" autocomplete="off" value="${_propMoneyText(d.amount)}" placeholder="0"></label>
         </div>
         <label class="form-row"><span class="form-label">הערות</span>
           <input class="form-input" id="pdEditNotes" value="${escHtml(d.notes || '')}"></label>
       </div>`,
     actions: [
-      { label: 'שמור', primary: true, onClick: () => { propDocSaveEdit(id) } },
-      { label: 'ביטול', onClick: () => {} },
+      { label: 'שמירה', primary: true, onClick: () => { propDocSaveEdit(id) } },
+      { label: 'ביטול' },
     ],
   })
 }
@@ -913,7 +913,7 @@ function propDocSaveEdit(id) {
   d.docType = document.getElementById('pdEditType').value
   d.linkedPaymentId = document.getElementById('pdEditPay').value
   d.docDate = _dmyToIso(document.getElementById('pdEditDate').value) || ''
-  d.amount = parseFloat(document.getElementById('pdEditAmount').value) || 0
+  d.amount = parseAmountValue(document.getElementById('pdEditAmount').value) || 0
   d.notes = document.getElementById('pdEditNotes').value.trim()
   savePropertyDocs(list)
   _pdRerender()
@@ -924,7 +924,7 @@ async function propDocDownload(id) {
   if (!d) return
   let blob = null
   try { blob = await _pdGetFileAnywhere(d) } catch (e) { console.warn('doc fetch failed:', e) }
-  if (!blob) { toast('הקובץ לא נמצא במכשיר זה', { type: 'error' }); return }
+  if (!blob) { toast('הקובץ לא נמצא במכשיר הזה', { type: 'error' }); return }
   const url = URL.createObjectURL(new Blob([blob], { type: d.mime }))
   const a = document.createElement('a')
   a.href = url
@@ -938,7 +938,7 @@ async function propDocDelete(id) {
   if (!d) return
   const online = typeof _driveToken !== 'undefined' && _driveToken && navigator.onLine
   const where = !d.driveFileId ? '' : online ? ' ומ-Drive' : '. העותק ב-Drive יימחק בחיבור הבא'
-  if (!await confirmDialog(`למחוק את "${_pdDisplayName(d)}"? הקובץ יימחק לצמיתות מהמכשיר${where}.`, { danger: true, confirmText: 'מחק' })) return
+  if (!await confirmDialog(`למחוק את "${_pdDisplayName(d)}"? הקובץ יימחק מהמכשיר${where}, ואי אפשר לבטל.`, { danger: true, confirmText: 'מחיקה' })) return
   savePropertyDocs(getPropertyDocs().filter(x => x.id !== id))
   if (d.gmailMsgId) _pdGmailTombstone(d)
   try { await _pdDeleteFile(id) } catch (e) { console.warn('blob delete failed:', e) }
@@ -1028,7 +1028,7 @@ async function propDocSyncDrive() {
       }
     }
   } finally { _pdDriveSyncBusy = false }
-  if (uploaded) { toast(`${uploaded} מסמכים הועלו ל-Drive`, { type: 'success' }); _pdRerender() }
+  if (uploaded) { toast(countOf(uploaded, 'מסמך אחד הועלה ל-Drive', 'מסמכים הועלו ל-Drive'), { type: 'success' }); _pdRerender() }
 }
 
 // Late Drive sign-in (silent auto-connect finishes after first render) —
@@ -1038,7 +1038,7 @@ document.addEventListener('DOMContentLoaded', () => setTimeout(propDocSyncDrive,
 
 // ===== CATEGORY MANAGEMENT =====
 async function propDocAddCat() {
-  const name = await promptDialog('שם הקטגוריה החדשה:', { title: 'קטגוריה חדשה' })
+  const name = await promptDialog('איך לקרוא לקטגוריה?', { title: 'קטגוריה חדשה' })
   if (!name || !name.trim()) return null
   const label = name.trim().slice(0, 40)
   const all = getPropDocCats()
@@ -1066,24 +1066,24 @@ let _pdCatSheet = null
 function propDocManageCats() {
   const custom = getPropDocCustomCats()
   const customRows = custom.length === 0
-    ? '<p style="font-size:.85rem;color:var(--text-muted);margin:.4rem 0">אין עדיין קטגוריות מותאמות אישית.</p>'
+    ? '<p style="font-size:.85rem;color:var(--text-muted);margin:.4rem 0">עוד לא נוספו קטגוריות.</p>'
     : custom.map(c => `
       <div style="display:flex;align-items:center;gap:.5rem;padding:.35rem 0">
         <span style="flex:1;display:inline-flex;align-items:center;gap:.4rem">${_pdCatIcon(c)} ${escHtml(c.label)}</span>
-        <button class="btn-ghost" style="padding:.2rem .5rem" onclick="propDocRenameCat('${c.id}')">שנה שם</button>
-        <button class="btn-ghost" style="padding:.2rem .5rem;color:var(--expense)" onclick="propDocDeleteCat('${c.id}')">מחק</button>
+        <button class="btn-ghost" style="padding:.2rem .5rem" onclick="propDocRenameCat('${c.id}')">שינוי שם</button>
+        <button class="btn-ghost" style="padding:.2rem .5rem;color:var(--expense)" onclick="propDocDeleteCat('${c.id}')">מחיקה</button>
       </div>`).join('')
   const builtins = PROP_DOC_BUILTIN_CATS.map(c => c.label).join(' · ')
   if (_pdCatSheet) { _pdCatSheet.close(); _pdCatSheet = null }
   _pdCatSheet = UK_sheet({
     title: 'קטגוריות מסמכים',
     content: `
-      <div style="font-size:.8rem;color:var(--text-muted);margin-bottom:.6rem">קטגוריות מובנות: ${builtins}</div>
-      <div style="font-weight:600;font-size:.9rem;margin:.4rem 0 .2rem">קטגוריות שלי</div>
+      <div style="font-size:.8rem;color:var(--text-muted);margin-bottom:.6rem">הקטגוריות הקבועות: ${builtins}</div>
+      <div style="font-weight:600;font-size:.9rem;margin:.4rem 0 .2rem">קטגוריות שנוספו</div>
       ${customRows}`,
     actions: [
-      { label: '＋ הוסף קטגוריה', primary: true, onClick: () => { propDocAddCat().then(c => { if (c) { _pdRerender(); propDocManageCats() } }); return true } },
-      { label: 'סגור', onClick: () => {} },
+      { label: '+ קטגוריה חדשה', primary: true, onClick: () => { propDocAddCat().then(c => { if (c) { _pdRerender(); propDocManageCats() } }); return true } },
+      { label: 'סגירה' },
     ],
     onClose: () => { _pdCatSheet = null },
   })
@@ -1093,7 +1093,7 @@ async function propDocRenameCat(catId) {
   const list = getPropDocCustomCats()
   const c = list.find(x => x.id === catId)
   if (!c) return
-  const name = await promptDialog('שם חדש לקטגוריה:', { defaultValue: c.label })
+  const name = await promptDialog('איך לקרוא לקטגוריה?', { defaultValue: c.label })
   if (!name || !name.trim()) return
   c.label = name.trim().slice(0, 40)
   savePropDocCustomCats(list)
@@ -1104,9 +1104,9 @@ async function propDocRenameCat(catId) {
 async function propDocDeleteCat(catId) {
   const docsIn = getPropertyDocs().filter(d => d.docType === catId).length
   const msg = docsIn > 0
-    ? `למחוק את הקטגוריה? ${docsIn} מסמכים יועברו ל"מסמכים כלליים".`
+    ? `למחוק את הקטגוריה? ${countOf(docsIn, 'מסמך אחד יעבור', 'מסמכים יעברו')} ל"מסמכים כלליים".`
     : 'למחוק את הקטגוריה?'
-  if (!await confirmDialog(msg, { danger: true, confirmText: 'מחק' })) return
+  if (!await confirmDialog(msg, { danger: true, confirmText: 'מחיקה' })) return
   if (docsIn > 0) {
     const docs = getPropertyDocs()
     docs.forEach(d => { if (d.docType === catId) d.docType = 'general' })
@@ -1130,7 +1130,7 @@ function _gmailEnsureToken() {
   return new Promise(resolve => {
     if (_gmailToken) return resolve(true)
     if (typeof google === 'undefined' || !google.accounts?.oauth2) {
-      toast('שירותי Google לא נטענו — בדוק חיבור לאינטרנט', { type: 'error' })
+      toast('אין חיבור ל-Google כרגע. כדאי לוודא שיש אינטרנט', { type: 'error' })
       return resolve(false)
     }
     if (!_gmailTokenClient) {
@@ -1139,11 +1139,11 @@ function _gmailEnsureToken() {
         scope: GMAIL_DOC_SCOPE,
         callback: resp => {
           let ok = !resp.error
-          if (!ok) toast('התחברות ל-Gmail נכשלה: ' + resp.error, { type: 'error' })
+          if (!ok) toast('ההתחברות ל-Gmail לא הצליחה (' + resp.error + ')', { type: 'error' })
           else if (!String(resp.scope || '').includes('gmail.readonly')) {
             // User approved the dialog but unchecked the Gmail checkbox.
             ok = false
-            toast('לא אושרה גישת קריאה ל-Gmail — נסה שוב וסמן את תיבת ההרשאה', { type: 'error' })
+            toast('בחלון של Google לא סומנה ההרשאה לקרוא מיילים, ולכן אי אפשר לסרוק', { type: 'error' })
           } else _gmailToken = resp.access_token
           if (_gmailResolve) { _gmailResolve(ok); _gmailResolve = null }
         },
@@ -1151,13 +1151,13 @@ function _gmailEnsureToken() {
     }
     _gmailResolve = resolve
     try { _gmailTokenClient.requestAccessToken() }
-    catch (e) { _gmailResolve = null; toast('שגיאת התחברות: ' + e.message, { type: 'error' }); resolve(false) }
+    catch (e) { _gmailResolve = null; toast('ההתחברות ל-Gmail לא הצליחה (' + e.message + ')', { type: 'error' }); resolve(false) }
   })
 }
 
 async function _gmailReq(url) {
   const r = await fetch(url, { headers: { Authorization: 'Bearer ' + _gmailToken } })
-  if (r.status === 401) { _gmailToken = null; throw new Error('פג תוקף חיבור Gmail — נסה שוב') }
+  if (r.status === 401) { _gmailToken = null; throw new Error('החיבור ל-Gmail פג. צריך להפעיל את הסריקה שוב') }
   if (!r.ok) {
     // Surface the REAL blocker — a bare 403 sends the user hunting in the
     // wrong place. The common cases: API disabled in the Cloud project vs.
@@ -1169,11 +1169,11 @@ async function _gmailReq(url) {
       reason = (e.error?.errors?.[0]?.reason || e.error?.status || '')
     } catch {}
     if (r.status === 403 && (/accessNotConfigured|SERVICE_DISABLED/i.test(reason) || /has not been used|is disabled/i.test(detail))) {
-      throw new Error('Gmail API לא מופעל בפרויקט Google Cloud של האפליקציה. יש להפעיל: console.cloud.google.com → APIs & Services → Library → Gmail API → Enable, ולנסות שוב אחרי כמה דקות')
+      throw new Error('הגישה ל-Gmail לא מופעלת בפרויקט Google Cloud של האפליקציה. מפעילים אותה ב-console.cloud.google.com ← APIs & Services ← Library ← Gmail API ← Enable, ואחרי כמה דקות סורקים שוב')
     }
     if (r.status === 403 && /insufficient|PERMISSION_DENIED|forbidden/i.test(reason + ' ' + detail)) {
       _gmailToken = null
-      throw new Error('חסרה הרשאת קריאה ל-Gmail — לחץ שוב על "סריקת מייל" ואשר את הגישה במסך ההתחברות')
+      throw new Error('חסרה הרשאה לקרוא מיילים. לחיצה נוספת על "סריקת מייל" פותחת שוב את חלון האישור')
     }
     throw new Error('Gmail API: HTTP ' + r.status + (detail ? ' — ' + detail : ''))
   }
@@ -1221,21 +1221,21 @@ async function propDocScanGmail() {
   let label = localStorage.getItem('finGmailDocLabel') || ''
   if (!label) {
     label = await promptDialog(
-      'שם התווית ב-Gmail שממנה יישאבו מסמכים.\nתייג ב-Gmail את המיילים הרלוונטיים (שוברים, ערבויות, לוחות תשלומים) בתווית הזו — כל קובץ מצורף (תמונה/PDF) יימשך לאפליקציה.',
-      { defaultValue: 'HomeBudget', title: 'סריקת מייל — הגדרה חד-פעמית' })
+      'איזו תווית לסרוק? ב-Gmail מסמנים בתווית הזו את המיילים הרלוונטיים (שוברים, ערבויות, לוחות תשלומים), והתמונות וקובצי ה-PDF שמצורפים אליהם נוספים לכאן.',
+      { defaultValue: 'HomeBudget', title: 'סריקת מייל' })
     if (!label || !label.trim()) return
     label = label.trim()
     localStorage.setItem('finGmailDocLabel', label)
   }
   if (!await _gmailEnsureToken()) return
 
-  toast(`סורק מיילים עם התווית "${label}"…`, { type: 'info' })
+  toast(`מתבצעת סריקה של המיילים בתווית "${label}"…`, { type: 'info' })
   try {
     // Spaces in label names become hyphens in Gmail's search syntax.
     const q = encodeURIComponent(`label:${label.replace(/\s+/g, '-')} has:attachment`)
     const listResp = await _gmailReq(`https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${q}&maxResults=50`)
     const msgs = listResp.messages || []
-    if (!msgs.length) { toast(`לא נמצאו מיילים עם התווית "${label}" וקבצים מצורפים`, { type: 'info' }); return }
+    if (!msgs.length) { toast(`אין בתווית "${label}" מיילים עם קבצים מצורפים`, { type: 'info' }); return }
 
     const seen = new Set(DB.get('finGmailDocSeen', []))
     const docs = getPropertyDocs()
@@ -1243,7 +1243,7 @@ async function propDocScanGmail() {
     const skip = new Set(DB.get('finGmailDocDeleted', []))
     docs.forEach(d => { if (d.gmailMsgId) skip.add(_pdGmailKey(d.gmailMsgId, d.name)) })
     const fresh = msgs.filter(m => !seen.has(m.id))
-    if (!fresh.length) { toast('אין מיילים חדשים — הכל כבר יובא', { type: 'info' }); return }
+    if (!fresh.length) { toast('אין מיילים חדשים מאז הסריקה הקודמת', { type: 'info' }); return }
 
     let imported = 0
     for (const m of fresh) {
@@ -1265,15 +1265,15 @@ async function propDocScanGmail() {
       seen.add(m.id)
       DB.set('finGmailDocSeen', [...seen])
     }
-    toast(imported ? `יובאו ${imported} מסמכים מ-${fresh.length} מיילים` : 'לא נמצאו קבצים מתאימים (תמונות/PDF) במיילים החדשים', { type: imported ? 'success' : 'info' })
+    toast(imported ? `${countOf(imported, 'נוסף מסמך אחד', 'מסמכים נוספו')} ${fresh.length === 1 ? 'ממייל אחד' : `מ-${fresh.length} מיילים`}` : 'במיילים החדשים אין תמונות או קובצי PDF', { type: imported ? 'success' : 'info' })
   } catch (e) {
-    toast('שגיאה בסריקת המייל: ' + (e.message || e), { type: 'error' })
+    toast('סריקת המייל נעצרה. ' + (e.message || e), { type: 'error' })
   }
 }
 
 async function propDocChangeGmailLabel() {
   const cur = localStorage.getItem('finGmailDocLabel') || 'HomeBudget'
-  const label = await promptDialog('שם התווית ב-Gmail:', { defaultValue: cur })
+  const label = await promptDialog('איזו תווית ב-Gmail לסרוק?', { defaultValue: cur })
   if (label && label.trim()) localStorage.setItem('finGmailDocLabel', label.trim())
 }
 

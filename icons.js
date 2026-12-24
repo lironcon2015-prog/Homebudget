@@ -182,7 +182,7 @@ function catIconText(cat) {
 // the add-category form and the edit modal embed this.
 function iconPickerMarkup(inputId, value) {
   const cur = value || ''
-  const previewHTML = catIconHTML({ icon: cur, color: 'var(--accent)' }, 24) || '<span style="color:var(--text-muted);font-size:.8rem">בחר אייקון</span>'
+  const previewHTML = catIconHTML({ icon: cur, color: 'var(--accent)' }, 24) || '<span style="color:var(--text-muted);font-size:.8rem">לא נבחר אייקון</span>'
   const groups = CAT_ICON_GROUPS.map(g => {
     const btns = g.ids.map(id => {
       const m = CAT_ICON_META[id]; if (!m) return ''

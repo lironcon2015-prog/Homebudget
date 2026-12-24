@@ -11,7 +11,7 @@ function app(fields = {}) {
     document: { addEventListener: () => {}, getElementById: id => el[id] || null, querySelectorAll: () => [] },
   })
 }
-const plain = s => s.replace(/\u200E/g, '')
+const plain = s => s.replace(/[\u2066\u2069]/g, '')
 
 test('one way to write money: sign, ₪, number', () => {
   const a = app()
@@ -20,9 +20,15 @@ test('one way to write money: sign, ₪, number', () => {
     ['₪1,234.50', '−₪398.43', '₪0.00', '+₪12.00', '−₪12.00'])
   // What rounds to zero is zero, not minus zero.
   deepEq([f(-0.001), f(0.001, { sign: true }), f(undefined)], ['₪0.00', '₪0.00', '₪0.00'])
-  // The mark that keeps the sign on the left in right-to-left text.
-  assert.equal(a.formatCurrencyPlain(-1)[0], '\u200E')
+  // The marks that keep the sign on the left, and the amount beside a date in its place.
+  assert.equal(a.formatCurrencyPlain(-1), '\u2066−₪1.00\u2069')
   deepEq([0, 800, 25000, -1500].map(v => plain(a.formatAxisMoney(v))), ['₪0', '₪800', '₪25,000', '−₪1,500'])
+})
+
+test('amounts inside a sentence are marked, the rest is escaped', () => {
+  const a = app()
+  assert.equal(plain(a.moneyHTML(`<b> כ-${a.formatCurrencyPlain(1155.8)}, ${a.formatCurrencyPlain(-88)}, 10/12/2026`)),
+    '&lt;b&gt; כ-<span class="cur">₪1,155.80</span>, <span class="cur">−₪88.00</span>, 10/12/2026')
 })
 
 test('the type gives a typed amount its sign', () => {

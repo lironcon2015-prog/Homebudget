@@ -31,7 +31,7 @@ function M_renderTransactions() {
     </div>
 
     <div class="m-typechips" id="mTxTypeChips">
-      ${[['all', 'הכל'], ['expense', 'הוצאות'], ['income', 'הכנסות'], ['refund', 'החזרים'], ['uncategorized', 'ללא קטגוריה']]
+      ${[['all', 'הכול'], ['expense', 'הוצאות'], ['income', 'הכנסות'], ['refund', 'החזרים'], ['uncategorized', 'ללא קטגוריה']]
         .map(([v, l]) => `<button class="m-chip-btn" data-type="${v}" onclick="M_setTxType('${v}')">${l}</button>`).join('')}
     </div>
 
@@ -47,7 +47,7 @@ function M_renderTransactions() {
          filter sheet relocates this node while open) -->
     <div id="mTxStash" class="m-stash">
       <select id="txTypeFilter" class="m-hidden-input">
-        <option value="all">הכל</option><option value="income">הכנסות</option>
+        <option value="all">הכול</option><option value="income">הכנסות</option>
         <option value="expense">הוצאות</option><option value="transfer">העברות</option>
         <option value="refund">החזרים</option><option value="uncategorized">ללא קטגוריה</option>
       </select>
@@ -111,20 +111,13 @@ let _mCcDetail = null
 function M_drawTxList() {
   const filtered = _getFiltered()
   _mCcDetail = ccDetailByBill()
-  // Mirror-side rows flip sign when a single account is filtered — same
-  // perspective as the desktop summary (_txViewAmount).
   const accountId = document.getElementById('txAccountFilter')?.value || ''
-  const viewAmt = t => (typeof _txViewAmount === 'function') ? _txViewAmount(t, accountId) : t.amount
-  const nonTransfer = filtered.filter(t => t.type !== 'transfer')
-  const totalInc = nonTransfer.filter(t => viewAmt(t) > 0).reduce((s, t) => s + viewAmt(t), 0)
-  const totalExp = nonTransfer.filter(t => viewAmt(t) < 0).reduce((s, t) => s + Math.abs(viewAmt(t)), 0)
-  const net = totalInc - totalExp
-
-  const sum = document.getElementById('txSummary')
-  if (sum) sum.innerHTML = `
-    <div><span>הכנסות</span><b class="pos">${formatCurrency(totalInc, { sign: true })}</b></div>
-    <div><span>הוצאות</span><b class="neg">${formatCurrency(-totalExp)}</b></div>
-    <div><span>נטו</span><b class="${net >= 0 ? 'pos' : 'neg'}">${formatCurrency(net)}</b></div>`
+  const sums = _txListSums(filtered, accountId)
+  document.getElementById('txSummary').innerHTML = `
+    <div><span>${sums.incomeLabel}</span><b class="pos">${formatCurrency(sums.income, { sign: true })}</b></div>
+    <div><span>הוצאות</span><b class="neg">${formatCurrency(-sums.expenses)}</b></div>
+    <div><span>נטו</span><b class="${sums.net >= 0 ? 'pos' : 'neg'}">${formatCurrency(sums.net)}</b></div>
+    ${sums.note}`
   const count = document.getElementById('mTxCount')
   if (count) count.textContent = countOf(filtered.length, 'עסקה אחת', 'עסקאות')
 
@@ -169,8 +162,8 @@ function M_txListRow(tx, accountId = '') {
   return `<div class="m-tx-row" data-id="${tx.id}" onclick="openEditModal('${tx.id}')">
     ${checkbox}${avatar}
     <div class="m-tx-mid">
-      <div class="m-tx-name">${name} ${badges}</div>
-      <div class="m-tx-sub" onclick="event.stopPropagation();openTxCategoryPicker('${tx.id}')">${formatDate(tx.date)} · ${cat ? escHtml(cat.name) + ' ▾' : '+ בחירת קטגוריה'}</div>
+      <div class="m-tx-name"><button type="button" class="row-open" data-key="tx-${tx.id}">${name}</button> ${badges}</div>
+      <button type="button" class="m-tx-sub" onclick="event.stopPropagation();openTxCategoryPicker('${tx.id}')">${formatDate(tx.date)} · ${cat ? escHtml(cat.name) + ' ▾' : '+ בחירת קטגוריה'}</button>
     </div>
     <div class="m-tx-amt ${cls}">${formatCurrency(amount, { sign: true })}</div>
   </div>`
@@ -197,18 +190,15 @@ function M_openTxFilters() {
   const catSel = document.getElementById('txCategoryFilter')
   const flowSel = document.getElementById('txFlowFilter')
   const hasFlow = flowSel && flowSel.options.length > 1
+  const field = (label, control) => `<label class="m-field"><span class="m-filter-label">${label}</span>${control}</label>`
   const html = `
     <div class="m-filter-form">
-      <label class="m-filter-label">חשבון</label>
-      <select class="m-filter-select" onchange="M_filterSet('txAccountFilter',this.value)">${accSel ? accSel.innerHTML : ''}</select>
-      <label class="m-filter-label">קטגוריה</label>
-      <select class="m-filter-select" onchange="M_filterSet('txCategoryFilter',this.value)">${catSel ? catSel.innerHTML : ''}</select>
-      ${hasFlow ? `<label class="m-filter-label">העברות לחיסכון ולהשקעות</label>
-      <select class="m-filter-select" onchange="M_filterSet('txFlowFilter',this.value)">${flowSel.innerHTML}</select>` : ''}
-      <label class="m-filter-label">טווח סכום (₪)</label>
-      <div class="m-amt-range">
-        <input class="m-filter-select" inputmode="decimal" placeholder="מ-" value="${val('txAmountMin')}" oninput="M_filterSet('txAmountMin',this.value)">
-        <input class="m-filter-select" inputmode="decimal" placeholder="עד" value="${val('txAmountMax')}" oninput="M_filterSet('txAmountMax',this.value)">
+      ${field('חשבון', `<select class="m-filter-select" onchange="M_filterSet('txAccountFilter',this.value)">${accSel ? accSel.innerHTML : ''}</select>`)}
+      ${field('קטגוריה', `<select class="m-filter-select" onchange="M_filterSet('txCategoryFilter',this.value)">${catSel ? catSel.innerHTML : ''}</select>`)}
+      ${hasFlow ? field('העברות לחיסכון ולהשקעות', `<select class="m-filter-select" onchange="M_filterSet('txFlowFilter',this.value)">${flowSel.innerHTML}</select>`) : ''}
+      <div class="m-amt-2col">
+        ${field('מסכום (₪)', `<input class="m-filter-select" inputmode="decimal" value="${val('txAmountMin')}" oninput="M_filterSet('txAmountMin',this.value)">`)}
+        ${field('עד סכום (₪)', `<input class="m-filter-select" inputmode="decimal" value="${val('txAmountMax')}" oninput="M_filterSet('txAmountMax',this.value)">`)}
       </div>
       <label class="m-check"><input type="checkbox" ${chk('txInstallmentFilter') ? 'checked' : ''} onchange="M_filterChk('txInstallmentFilter',this.checked)"> תשלומים בלבד</label>
       <label class="m-check"><input type="checkbox" ${chk('txStandingOrderFilter') ? 'checked' : ''} onchange="M_filterChk('txStandingOrderFilter',this.checked)"> הוראות קבע בלבד</label>
@@ -218,7 +208,7 @@ function M_openTxFilters() {
     content: html,
     actions: [
       { label: 'ניקוי הסינון', onClick: () => { clearTxFilters() } },
-      { label: 'הצג תוצאות', primary: true },
+      { label: 'לתוצאות', primary: true },
     ],
   })
 }

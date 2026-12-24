@@ -18,7 +18,7 @@ function M_renderProperty() {
   host.innerHTML = `
     ${M_topbar(SCREEN_NAMES.property)}
     ${_propIsEmpty(t) ? _propEmptyCard() : _propSummaryCards(t)}
-    ${_propIsEmpty(t) ? '' : M_sectionHead('תשלומים', `<button class="m-iconbtn" onclick="addPropertyPayment()" aria-label="הוסף תשלום">＋</button>`)}
+    ${_propIsEmpty(t) ? '' : M_sectionHead('תשלומים', `<button class="m-iconbtn" onclick="addPropertyPayment()" aria-label="הוספת תשלום">+</button>`)}
     <div id="mPropPays">${
       _propIsEmpty(t) ? '' : t.pays.length === 0
         ? '<p class="m-empty-line">עוד אין תשלומים</p>'
@@ -52,7 +52,7 @@ function M_propPayCard(row) {
   if (row.paidDate) when2 = `שולם <b>${formatDate(row.paidDate)}</b>${paid ? ` (${formatCurrency(paid)})` : ''}`
   else if (st.key === 'upcoming' && row.dueDate) {
     const days = Math.round((new Date(row.dueDate) - new Date(_iso(new Date()))) / 86400000)
-    when2 = `בעוד ${days} ימים`
+    when2 = days === 0 ? 'היום' : `בעוד ${countOf(days, 'יום אחד', 'ימים')}`
   } else if (st.key === 'overdue') when2 = '<span class="neg">טרם שולם</span>'
 
   const bar = sum > 0
@@ -60,10 +60,10 @@ function M_propPayCard(row) {
     : ''
   const docCount = propDocCountForPayment(row.id)
   const chips = [
-    eq > 0 ? `<span class="m-pp-chip" style="color:var(--income)">הון ${M_fmtK(eq)}</span>` : '',
-    mo > 0 ? `<span class="m-pp-chip" style="color:var(--accent)">משכ׳ ${M_fmtK(mo)}</span>` : '',
+    eq > 0 ? `<span class="m-pp-chip" style="color:var(--income)">הון <span class="cur">${M_fmtK(eq)}</span></span>` : '',
+    mo > 0 ? `<span class="m-pp-chip" style="color:var(--accent)">משכ׳ <span class="cur">${M_fmtK(mo)}</span></span>` : '',
     row.track ? `<span class="m-pp-chip">${PROPERTY_TRACKS[row.track]?.label || ''}</span>` : '',
-    docCount > 0 ? `<span class="m-pp-chip" onclick="event.stopPropagation();propDocShowForPayment('${row.id}')">${uiIcon('paperclip', 12)}${docCount}</span>` : '',
+    docCount > 0 ? `<button type="button" class="m-pp-chip" aria-label="${countOf(docCount, 'מסמך אחד', 'מסמכים')}" onclick="event.stopPropagation();propDocShowForPayment('${row.id}')">${uiIcon('paperclip', 12)}${docCount}</button>` : '',
     row.notes ? `<span class="m-pp-chip">${uiIcon('message', 12)}</span>` : '',
     mismatch ? `<span class="m-pp-chip neg">${uiIcon('alert', 11)} הון+משכ׳ ≠ שולם</span>` : '',
   ].filter(Boolean).join('')
@@ -71,7 +71,7 @@ function M_propPayCard(row) {
   return `<div class="m-prop-pay ${strip}" onclick="M_editPayment('${row.id}')">
     <div class="m-prop-pay-top">
       <span class="prop-status ${st.cls}">${st.label}</span>
-      <span class="m-prop-pay-type">${_propTypeText(row)}</span>
+      <button type="button" class="row-open m-prop-pay-type" data-key="pay-${row.id}">${_propTypeText(row)}</button>
       <span class="m-prop-pay-amt">${formatCurrency(row.amount)}</span>
     </div>
     <div class="m-prop-pay-meta m-pp-dates"><span>${when}</span><span>${when2}</span></div>
@@ -86,45 +86,35 @@ function M_editPayment(id) {
   if (!row) return
   const typeOpts = Object.entries(PROPERTY_TYPES).map(([k, v]) => `<option value="${k}" ${row.type === k ? 'selected' : ''}>${v.label}</option>`).join('')
   const trackOpts = Object.entries(PROPERTY_TRACKS).map(([k, v]) => `<option value="${k}" ${row.track === k ? 'selected' : ''}>${v.label}</option>`).join('')
-  const dateInput = (field, val) => `<input class="m-filter-select" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" value="${_isoToDmy(val || '')}" oninput="_onDateMaskInput(this)" onchange="onPropertyRowChange('${id}','${field}',_dmyToIso(this.value))">`
-  const numInput = (field, val) => `<input class="m-filter-select" type="number" inputmode="decimal" value="${val || ''}" onchange="onPropertyRowChange('${id}','${field}',this.value)">`
+  const field = (label, control) => `<label class="m-field"><span class="m-filter-label">${label}</span>${control}</label>`
+  const dateInput = (key, label) => field(label, `<input class="m-filter-select" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" value="${_isoToDmy(row[key] || '')}" oninput="_onDateMaskInput(this)" onchange="onPropertyRowChange('${id}','${key}',_dmyToIso(this.value))">`)
+  const moneyInput = (key, label) => field(label, _propMoneyInput(row[key], `onPropertyRowChange('${id}','${key}',n)`, `data-field="${key}"`, 'm-filter-select'))
+  const select = (key, label, options) => field(label, `<select class="m-filter-select" onchange="onPropertyRowChange('${id}','${key}',this.value)">${options}</select>`)
 
-  const docs = (typeof getPropertyDocs === 'function' ? getPropertyDocs() : []).filter(d => d.linkedPaymentId === id)
-  const docRows = docs.map(d => {
-    const c = _pdCat(d.docType)
-    return `<div class="m-pp-docrow" onclick="propDocView('${d.id}')">${_pdCatIcon(c, 14)} ${escHtml(_pdDisplayName(d))}${d.driveFileId ? ` <span style="opacity:.6">${uiIcon('cloudcheck', 12)}</span>` : ''}</div>`
-  }).join('')
+  const docs = getPropertyDocs().filter(d => d.linkedPaymentId === id)
+  const docRows = docs.map(d => `<button type="button" class="m-pp-docrow" onclick="propDocView('${d.id}')">${_pdCatIcon(_pdCat(d.docType), 14)} ${escHtml(_pdDisplayName(d))}${d.driveFileId ? ` <span style="opacity:.6">${uiIcon('cloudcheck', 12, 'currentColor', 'שמור גם ב-Drive')}</span>` : ''}</button>`).join('')
 
   const html = `
   <div class="m-pp-tabs">
-    <button class="m-pp-tab on" id="mPPTabD" onclick="M_ppTab('details')">פרטים</button>
-    <button class="m-pp-tab" id="mPPTabF" onclick="M_ppTab('docs')">מסמכים${docs.length ? ` (${docs.length})` : ''}</button>
+    <button type="button" class="m-pp-tab on" id="mPPTabD" onclick="M_ppTab('details')">פרטים</button>
+    <button type="button" class="m-pp-tab" id="mPPTabF" onclick="M_ppTab('docs')">מסמכים${docs.length ? ` (${docs.length})` : ''}</button>
   </div>
   <div class="m-filter-form" id="mPPDetails">
-    <label class="m-filter-label">מועד מתוכנן</label>${dateInput('dueDate', row.dueDate)}
-    <label class="m-filter-label">תאריך תשלום בפועל</label>${dateInput('paidDate', row.paidDate)}
-    <label class="m-filter-label">סוג</label>
-    <select class="m-filter-select" onchange="onPropertyRowChange('${id}','type',this.value)">${typeOpts}</select>
-    <label class="m-filter-label">מספר תשלום</label>${numInput('paymentNumber', row.paymentNumber)}
-    <div class="m-amt-2col">
-      <div><label class="m-filter-label">סכום</label>${numInput('amount', row.amount)}</div>
-      <div><label class="m-filter-label">שולם בפועל</label>${numInput('paidAmount', row.paidAmount)}</div>
-    </div>
-    <div class="m-amt-2col">
-      <div><label class="m-filter-label">הון עצמי</label>${numInput('equity', row.equity)}</div>
-      <div><label class="m-filter-label">משכנתא</label>${numInput('mortgage', row.mortgage)}</div>
-    </div>
-    <label class="m-filter-label">מסלול</label>
-    <select class="m-filter-select" onchange="onPropertyRowChange('${id}','track',this.value)">${trackOpts}</select>
-    <label class="m-filter-label">הערות</label>
-    <input class="m-filter-select" value="${(row.notes || '').replace(/"/g, '&quot;')}" onchange="onPropertyRowChange('${id}','notes',this.value)">
-    <button class="btn-danger" style="width:100%;margin-top:1.1rem" onclick="M_delPayment('${id}')">מחק תשלום</button>
+    ${dateInput('dueDate', 'מועד מתוכנן')}
+    ${dateInput('paidDate', 'תאריך תשלום בפועל')}
+    ${select('type', 'סוג', typeOpts)}
+    ${field('מספר תשלום', `<input class="m-filter-select" inputmode="numeric" value="${row.paymentNumber || ''}" onchange="onPropertyRowChange('${id}','paymentNumber',this.value)">`)}
+    <div class="m-amt-2col">${moneyInput('amount', 'סכום')}${moneyInput('paidAmount', 'שולם בפועל')}</div>
+    <div class="m-amt-2col">${moneyInput('equity', 'הון עצמי')}${moneyInput('mortgage', 'משכנתא')}</div>
+    ${select('track', 'מסלול', trackOpts)}
+    ${field('הערות', `<input class="m-filter-select" value="${escAttr(row.notes || '')}" onchange="onPropertyRowChange('${id}','notes',this.value)">`)}
+    <button type="button" class="btn-danger" style="width:100%;margin-top:1.1rem" onclick="M_delPayment('${id}')">מחיקת התשלום</button>
   </div>
   <div id="mPPDocs" style="display:none">
-    ${docRows || '<p class="m-empty-line">אין מסמכים מקושרים לתשלום זה</p>'}
-    <button class="btn-ghost" style="width:100%;margin-top:.8rem" onclick="M_closePaySheet();propDocBrowse('${id}')">צרף מסמך / צלם שובר</button>
+    ${docRows || '<p class="m-empty-line">אין מסמכים מקושרים לתשלום הזה</p>'}
+    <button type="button" class="btn-ghost" style="width:100%;margin-top:.8rem" onclick="M_closePaySheet();propDocBrowse('${id}')">צירוף מסמך או צילום שובר</button>
   </div>`
-  M_propPaySheet = UK_sheet({ title: `עריכת ${_propTypeLabel(row)}`, content: html,
+  M_propPaySheet = UK_sheet({ title: _propTypeLabel(row), content: html,
     onClose: () => { M_propPaySheet = null; _propDropBlank(id); renderProperty() } })
 }
 

@@ -93,7 +93,7 @@ function _guessColumnMapping(rows, headerRowIndex) {
 
 function _guessTemplateName(filename) {
   const base = filename.replace(/\.[^.]+$/, '').replace(/[_\-]+/g, ' ').trim()
-  return base.slice(0, 40) || 'תבנית חדשה'
+  return base.slice(0, 40) || 'מבנה חדש'
 }
 
 function _renderWizard() {
@@ -222,7 +222,7 @@ function _buildTemplateFromWizard() {
   const known = findTemplateForHeaderRow(header)
   return {
     id: known?.id || genId(),
-    name: _wizardState.name || 'תבנית',
+    name: _wizardState.name || 'מבנה חדש',
     signature: computeHeaderSignature(header),
     accountId: known?.accountId || null,
     headerRowIndex,

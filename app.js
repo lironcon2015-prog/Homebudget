@@ -84,16 +84,17 @@ function invalidateAllCaches() {
 
 // ===== UTILS =====
 // Money is written one way on every screen: sign, ₪, number — "−₪398.43". The
-// he-IL currency format puts the minus on the far side ("398.43-"). The LRM keeps
-// the sign where it is written, also where there is no markup to do it (chart
-// tooltips, toasts). `sign: true` adds a plus to positive amounts; never glue a
-// sign on from outside, it lands on the wrong side.
+// he-IL currency format puts the minus on the far side ("398.43-"). The isolate
+// marks keep the sign where it is written, also without markup (chart tooltips,
+// toasts), and keep the amount from trading places with a date beside it.
+// `sign: true` adds a plus to positive amounts; never glue a sign on from
+// outside, it lands on the wrong side.
 const _moneyFmt = new Intl.NumberFormat('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 function formatCurrencyPlain(n, { sign = false } = {}) {
   const num = Number(n) || 0
   const abs = _moneyFmt.format(Math.abs(num))
   const mark = !/[1-9]/.test(abs) ? '' : num < 0 ? '−' : sign ? '+' : ''
-  return (mark ? '\u200E' + mark : '') + '₪' + abs
+  return mark ? `\u2066${mark}₪${abs}\u2069` : '₪' + abs
 }
 // HTML display variant — wraps the amount in .cur so privacy mode can blur every
 // figure from one CSS rule. Use formatCurrencyPlain() for NON-HTML contexts
@@ -101,9 +102,15 @@ function formatCurrencyPlain(n, { sign = false } = {}) {
 function formatCurrency(n, opts) {
   return `<span class="cur">${formatCurrencyPlain(n, opts)}</span>`
 }
+// Plain text as HTML, with its amounts wrapped the same way. For a sentence that
+// came from formatCurrencyPlain(): an alert's reason, the text of a question.
+function moneyHTML(text) {
+  return escHtml(text).replace(/\u2066?[−+]?₪[\d,]+(?:\.\d+)?\u2069?/g, m => `<span class="cur">${m}</span>`)
+}
 // Whole shekels for chart axes, where "₪0k" said nothing.
 function formatAxisMoney(v) {
-  return (v < 0 ? '\u200E−' : '') + '₪' + Math.round(Math.abs(v)).toLocaleString('he-IL')
+  const abs = '₪' + Math.round(Math.abs(v)).toLocaleString('he-IL')
+  return v < 0 ? `\u2066−${abs}\u2069` : abs
 }
 // "עסקה אחת" / "3 עסקאות" — Hebrew has no "1 עסקאות".
 function countOf(n, one, many) { return n === 1 ? one : `${Number(n).toLocaleString('he-IL')} ${many}` }
@@ -155,23 +162,6 @@ function _rawHash(str) {
   let h = 0
   for (let i = 0; i < str.length; i++) h = (Math.imul(31, h) + str.charCodeAt(i)) | 0
   return Math.abs(h).toString(36)
-}
-
-// Returns { hash, legacyHash, looseHash }:
-//   hash       — includes description, avoiding false dup-matches when the
-//                same vendor charges the same amount twice on the same day.
-//   legacyHash — pre-1.9.1 formula (no description). Kept so re-imports of
-//                files indexed before the upgrade still detect existing rows.
-//   looseHash  — vendor-agnostic (accountId|date|amount). Secondary match for
-//                AI-imported files where Gemini may return a different vendor
-//                string on re-import, causing exact hash to miss the duplicate.
-// saveImport stores all three; _finalizeParsedTransactions matches exact first,
-// then falls back to loose (flagged as _maybeDuplicate, unchecked but overrideable).
-function hashTx(tx, accountId) {
-  const v1 = `${accountId}|${tx.date}|${tx.amount}|${tx.vendor}`
-  const v2 = `${accountId}|${tx.date}|${tx.amount}|${tx.vendor}|${tx.description||''}`
-  const v0 = `${accountId}|${tx.date}|${tx.amount}`
-  return { hash: _rawHash(v2), legacyHash: _rawHash(v1), looseHash: _rawHash(v0) }
 }
 
 // ===== NAVIGATION =====
@@ -706,9 +696,9 @@ function openEditModal(id) {
   document.getElementById('editModalBody').innerHTML = `
     <div class="editm-row2">
       <div class="modal-row"><label class="form-label" for="editType">סוג</label><select id="editType" onchange="_onEditTypeChange()">${typeOptions}</select></div>
-      <div class="modal-row"><label class="form-label" for="editAmount">סכום (₪)</label><input id="editAmount" type="text" inputmode="decimal" dir="ltr" autocomplete="off" value="${tx.amount ? Math.abs(tx.amount) : ''}" placeholder="0.00"></div>
+      <div class="modal-row"><label class="form-label" for="editAmount">סכום (₪)</label><input id="editAmount" class="money-input" type="text" inputmode="decimal" dir="ltr" autocomplete="off" value="${tx.amount ? Math.abs(tx.amount) : ''}" placeholder="0.00"></div>
     </div>
-    ${type !== tx.type ? `<div class="modal-row editm-note">העסקה נשמרה בעבר כ"${TX_TYPE_LABELS[tx.type] || tx.type}" עם ${tx.amount > 0 ? 'פלוס' : 'מינוס'}, ולכן נספרה כ${TX_TYPE_LABELS[type]}. בדוק שהסוג נכון ושמור.</div>` : ''}
+    ${type !== tx.type ? `<div class="modal-row editm-note">העסקה נשמרה בעבר כ"${TX_TYPE_LABELS[tx.type] || tx.type}" עם ${tx.amount > 0 ? 'פלוס' : 'מינוס'}, ולכן נספרה כ${TX_TYPE_LABELS[type]}. אם הסוג נכון, השמירה מתקנת את הסימן.</div>` : ''}
     <div id="editDestRow" class="editm-row2" style="display:${showDest === 'none' ? 'none' : ''}">
       <div class="modal-row"><label class="form-label" for="editTransferDir">כיוון</label><select id="editTransferDir">
         <option value="out" ${tx.amount > 0 ? '' : 'selected'}>יוצא מהחשבון</option>
@@ -719,7 +709,7 @@ function openEditModal(id) {
     <div class="modal-row"><label class="form-label" for="editCategory">קטגוריה</label><select id="editCategory"><option value="">ללא קטגוריה</option>${catOptions}</select>
       <div class="editm-cat-foot">
         <span>${tx.categoryId && tx.categorySource ? `מקור הסיווג: ${escHtml(categorySourceLabel(tx.categorySource) || tx.categorySource)}` : ''}</span>
-        <button type="button" class="link-btn" onclick="applyCategoryToAllSimilar()">החל על כל העסקאות של הספק</button>
+        <button type="button" class="link-btn" onclick="applyCategoryToAllSimilar()">לכל העסקאות של הספק</button>
       </div>
     </div>
     <div class="modal-row" id="editRefundRow" style="display:${type === 'refund' ? 'block' : 'none'}">
@@ -738,7 +728,7 @@ function openEditModal(id) {
     <div class="modal-row"><label class="form-label" for="editNotes">הערות</label><input id="editNotes" value="${escAttr(tx.notes || '')}"></div>
     <details class="editm-more" ${moreOpen ? 'open' : ''}><summary>עוד אפשרויות</summary>
       <div class="modal-row"><label class="form-label" for="editMonthOverride">שייך לחודש</label><input id="editMonthOverride" type="month" value="${escAttr(tx.monthOverride || '')}">
-        ${hint('ריק = לפי התאריך. למשל משכורת שהוקדמה ל-30 בחודש: בחר את החודש שאליו היא שייכת. התאריך והיתרה בחשבון לא משתנים.')}
+        ${hint('ריק = לפי התאריך. למשל משכורת שהוקדמה ל-30 בחודש: כאן קובעים את החודש שאליו היא שייכת. התאריך והיתרה בחשבון לא משתנים.')}
       </div>
       <div class="modal-row">
         <label class="editm-check"><input type="checkbox" id="editOneOff" ${tx.oneOff ? 'checked' : ''}><span>סיווג חד-פעמי, בלי להחיל על עסקאות דומות</span></label>
@@ -792,9 +782,9 @@ function _refundLinkRowHTML() {
     if (e) {
       const v = (typeof resolveVendor === 'function') ? (resolveVendor(e.vendor, e.amount, getTxAliasDay(e)) || e.vendor) : e.vendor
       return `<div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
-        <span style="background:var(--bg-elevated);padding:.35rem .6rem;border-radius:8px;font-size:.85rem">↩ ${escHtml(v)} · ${formatCurrency(e.amount)} · ${formatDate(e.date)}</span>
-        <button type="button" class="btn-ghost" style="font-size:.8rem;padding:.3rem .6rem" onclick="openRefundPicker()">שנה</button>
-        <button type="button" class="btn-ghost" style="font-size:.8rem;padding:.3rem .6rem;color:var(--expense)" onclick="unlinkRefund()">נתק</button>
+        <span style="background:var(--bg-elevated);padding:.35rem .6rem;border-radius:8px;font-size:.85rem">${uiIcon('undo', 13)} ${escHtml(v)} · ${formatCurrency(e.amount)} · ${formatDate(e.date)}</span>
+        <button type="button" class="btn-ghost" style="font-size:.8rem;padding:.3rem .6rem" onclick="openRefundPicker()">שינוי</button>
+        <button type="button" class="btn-ghost" style="font-size:.8rem;padding:.3rem .6rem;color:var(--expense)" onclick="unlinkRefund()">ביטול הקישור</button>
       </div>`
     }
   }
@@ -806,11 +796,11 @@ function _refundLinkRowHTML() {
       <div style="font-size:.72rem;color:var(--text-muted);margin-bottom:.25rem">ההתאמה הסבירה ביותר</div>
       <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
         <span style="background:var(--bg-elevated);padding:.35rem .6rem;border-radius:8px;font-size:.85rem;border:1px solid var(--accent)">${escHtml(resolveVendor(top.tx.vendor, top.tx.amount, getTxAliasDay(top.tx)) || top.tx.vendor || '—')} · ${formatCurrency(top.tx.amount)} · ${formatDate(top.tx.date)}</span>
-        <button type="button" class="btn-ghost" style="font-size:.8rem;padding:.3rem .6rem" onclick="selectRefundExpense('${top.tx.id}')">קשר</button>
+        <button type="button" class="btn-ghost" style="font-size:.8rem;padding:.3rem .6rem" onclick="selectRefundExpense('${top.tx.id}')">קישור</button>
       </div>
       <div style="font-size:.72rem;color:var(--accent);margin-top:.25rem">${escHtml(top.reasons.join(' · '))}</div>
     </div>` : ''
-  return suggest + `<button type="button" class="btn-ghost" style="font-size:.85rem;padding:.45rem .8rem" onclick="openRefundPicker()">${top ? 'בחר הוצאה אחרת' : 'בחר הוצאה לקיזוז'}</button>`
+  return suggest + `<button type="button" class="btn-ghost" style="font-size:.85rem;padding:.45rem .8rem" onclick="openRefundPicker()">${top ? 'הוצאה אחרת' : 'קישור להוצאה'}</button>`
 }
 
 function _topRefundSuggestion() {
@@ -878,11 +868,11 @@ function _refundRowHTML(t, { suggested = false, reasons = null } = {}) {
   const cat = getCategoryById(t.categoryId)
   const v = resolveVendor(t.vendor, t.amount, getTxAliasDay(t)) || t.vendor || '—'
   const why = reasons && reasons.length
-    ? `<div style="font-size:.72rem;color:var(--accent);margin-top:.15rem">${escHtml(reasons.join(' · '))}</div>` : ''
-  return `<div class="refund-pick-row${suggested ? ' refund-pick-suggested' : ''}" onclick="selectRefundExpense('${t.id}')" style="display:flex;justify-content:space-between;align-items:center;gap:.6rem;padding:.55rem .7rem;border:1px solid ${suggested ? 'var(--accent)' : 'var(--border)'};border-radius:8px;margin-bottom:.4rem;cursor:pointer">
-      <div style="min-width:0"><div style="font-weight:500">${escHtml(v)}</div><div style="font-size:.75rem;color:var(--text-muted)">${formatDate(t.date)}${cat ? ' · ' + escHtml(cat.name) : ''}</div>${why}</div>
-      <span class="amount-exp" style="font-weight:600;white-space:nowrap">${formatCurrency(t.amount)}</span>
-    </div>`
+    ? `<small class="refund-pick-why">${escHtml(reasons.join(' · '))}</small>` : ''
+  return `<button type="button" class="refund-pick-row${suggested ? ' refund-pick-suggested' : ''}" onclick="selectRefundExpense('${t.id}')">
+      <span class="refund-pick-text"><b>${escHtml(v)}</b><small>${formatDate(t.date)}${cat ? ' · ' + escHtml(cat.name) : ''}</small>${why}</span>
+      <span class="amount-exp">${formatCurrency(t.amount)}</span>
+    </button>`
 }
 
 function _renderRefundSuggestions() {
@@ -971,11 +961,11 @@ function saveEditModal() {
   const newDate = _dmyToIso(dateEl.value)
   const txs = getTransactions()
   let invalid = false
-  if (!vendorEl.value.trim()) { markInvalid(vendorEl, 'שדה חובה'); invalid = true }
+  if (!vendorEl.value.trim()) { markInvalid(vendorEl, 'צריך שם'); invalid = true }
   // Zero is only let through on a row that already was zero.
-  if (newAmount === null || (newAmount === 0 && txs.find(t => t.id === _editId)?.amount !== 0)) { markInvalid(amountEl, 'הזן סכום'); invalid = true }
-  if (!newDate) { markInvalid(dateEl, 'תאריך לא תקין'); invalid = true }
-  if (invalid) { toast('יש להשלים את השדות המסומנים', { type: 'error' }); return }
+  if (newAmount === null || (newAmount === 0 && txs.find(t => t.id === _editId)?.amount !== 0)) { markInvalid(amountEl, 'צריך סכום'); invalid = true }
+  if (!newDate) { markInvalid(dateEl, 'אין תאריך כזה'); invalid = true }
+  if (invalid) { toast('חסרים פרטים בשדות המסומנים', { type: 'error' }); return }
   const destId = document.getElementById('editDestAccount').value
   const newRecurringFlag = document.getElementById('editRecurringFlag')?.value || ''
   if (_editIsNew) {
@@ -1044,7 +1034,6 @@ function saveEditModal() {
   // (e.g. Bit/PayBox, where each payment is unrelated) opts out: no propagation
   // and autocat won't learn from it.
   const oneOff = !!document.getElementById('editOneOff')?.checked
-  let propagated = 0
   const editedIdx = txs.findIndex(t => t.id === _editId)
   const edited = editedIdx >= 0 ? txs[editedIdx] : null
   if (edited) { if (oneOff) edited.oneOff = true; else delete edited.oneOff }
@@ -1057,14 +1046,22 @@ function saveEditModal() {
     if (edited.type === 'refund' && _editRefundForTxId) edited.refundForTxId = _editRefundForTxId
     else delete edited.refundForTxId
   }
-  if (edited && !oneOff && edited.categoryId && edited.type !== 'transfer' && edited.vendor) {
-    propagated = propagateCategoryToSimilar(txs, edited.vendor, edited.categoryId, edited.id)
-  }
+  let saved = false
+  const isNew = _editIsNew
+  const undoSave = undoable(['finTransactions'], () => { saved = DB.set('finTransactions', txs) })
+  if (!saved) return
 
-  if (!DB.set('finTransactions', txs)) return
+  // A separate step, so taking it back leaves the edit itself in place.
+  let propagated = 0
+  const undo = undoable(['finTransactions'], () => {
+    if (!edited || oneOff || !edited.categoryId || edited.type === 'transfer' || !edited.vendor) return
+    propagated = propagateCategoryToSimilar(txs, edited.vendor, edited.categoryId, edited.id)
+    if (propagated) DB.set('finTransactions', txs)
+  })
   closeEditModal()
   UK_rerenderActiveScreen()
-  if (propagated > 0) showPropagateToast(propagated)
+  if (propagated > 0) showPropagateToast(propagated, undo)
+  else toast(isNew ? 'העסקה נוספה' : 'העסקה נשמרה', { type: 'success', action: { label: 'בטל', onClick: undoSave } })
 }
 
 function propagateCategoryToSimilar(txs, vendor, categoryId, skipId) {
@@ -1093,8 +1090,8 @@ async function applyCategoryToAllSimilar() {
   if (!_editId) return
   const vendor = document.getElementById('editVendor').value
   const catId  = document.getElementById('editCategory').value
-  if (!vendor.trim()) { toast('יש להזין שם ספק לפני החלה על דומים', { type: 'error' }); return }
-  if (!catId)         { toast('יש לבחור קטגוריה לפני החלה על דומים', { type: 'error' }); return }
+  if (!vendor.trim()) { toast('צריך קודם שם ספק', { type: 'error' }); return }
+  if (!catId)         { toast('צריך קודם לבחור קטגוריה', { type: 'error' }); return }
   if (typeof normalizeVendorForAutocat !== 'function') return
   const target = normalizeVendorForAutocat(vendor)
   if (!target) { toast('שם הספק לא תקין', { type: 'error' }); return }
@@ -1103,50 +1100,33 @@ async function applyCategoryToAllSimilar() {
   const matches = txs.filter(t =>
     t.vendor && t.type !== 'transfer' && normalizeVendorForAutocat(t.vendor) === target
   )
-  if (matches.length === 0) { toast('לא נמצאו עסקאות דומות', { type: 'error' }); return }
-
+  if (matches.length === 0) { toast('אין עוד עסקאות מהספק הזה', { type: 'error' }); return }
   const cat = getCategoryById(catId)
-  const catLabel = cat ? `${catIconText(cat)} ${cat.name}` : catId
-  if (!await confirmDialog(`להחיל את הקטגוריה "${catLabel}" על ${matches.length} עסקאות עם אותו ספק (כולל עסקאות שכבר מסווגות)?`, { confirmText: 'החל' })) return
+  if (!await confirmDialog(`להעביר ל"${cat ? cat.name : catId}" את ${countOf(matches.length, 'העסקה היחידה', 'העסקאות')} של הספק, גם את אלה שכבר יש להן קטגוריה אחרת?`, { confirmText: 'העברה' })) return
 
   let changed = 0
-  txs.forEach(t => {
-    if (!t.vendor) return
-    if (t.type === 'transfer') return
-    if (normalizeVendorForAutocat(t.vendor) !== target) return
-    if (t.categoryId !== catId) { t.categoryId = catId; t.categorySource = 'propagated'; changed++ }
+  const undo = undoable(['finTransactions'], () => {
+    matches.forEach(t => {
+      if (t.categoryId !== catId) { t.categoryId = catId; t.categorySource = 'propagated'; changed++ }
+    })
+    DB.set('finTransactions', txs)
   })
-  DB.set('finTransactions', txs)
-  showPropagateToast(changed)
+  showPropagateToast(changed, undo)
 }
 
-function showPropagateToast(n) {
-  toast(n === 1 ? 'עסקה דומה אחת סווגה אוטומטית' : `${n} עסקאות דומות סווגו אוטומטית`, { type: 'success' })
+function showPropagateToast(n, undo) {
+  if (!n) { toast('לכל העסקאות של הספק כבר יש הקטגוריה הזו', { type: 'success' }); return }
+  toast(countOf(n, 'עוד עסקה אחת של הספק קיבלה את הקטגוריה', 'עסקאות נוספות של הספק קיבלו את הקטגוריה'), { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 function addManualTransaction() {
   _editIsNew = true
   openEditModal(null)
+  // On a phone this would cover half of the form with the keyboard.
+  if (!document.documentElement.classList.contains('m-ui')) document.getElementById('editVendor').focus()
 }
 async function deleteFromModal() {
-  if (!_editId) return
-  if (!(await confirmDialog('האם למחוק עסקה זו?', { danger: true, confirmText: 'מחק' }))) return
-  const deletedId = _editId
-  const snapshot = getTransactions().find(t => t.id === deletedId)
-  DB.set('finTransactions', getTransactions().filter(t => t.id !== deletedId))
-  closeEditModal()
-  UK_rerenderActiveScreen()
-  toast('העסקה נמחקה', {
-    type: 'success',
-    action: snapshot ? {
-      label: 'בטל',
-      onClick: () => {
-        const cur = getTransactions()
-        if (!cur.some(t => t.id === deletedId)) { cur.push(snapshot); DB.set('finTransactions', cur) }
-        UK_rerenderActiveScreen()
-      },
-    } : null,
-  })
+  if (_editId && await _deleteTxById(_editId)) closeEditModal()
 }
 
 // ===== MIGRATIONS =====
@@ -1865,6 +1845,11 @@ document.addEventListener('DOMContentLoaded', () => {
   else boot()
   window.addEventListener('hashchange', _onHashChange)
   navigate(location.hash.slice(1), true)
+  // The installed app's shortcut to a new transaction (manifest.json).
+  if (new URLSearchParams(location.search).get('new') === 'tx') {
+    history.replaceState(null, '', location.pathname + location.hash)
+    addManualTransaction()
+  }
 
   initImportDrop()
   setTimeout(repairExcelDates, 1200)

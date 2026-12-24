@@ -16,15 +16,5 @@
     "cat_invest_out": 500,
     "cat_rest": 75,
     "none": 900
-  },
-  "liquidTrend": [
-    {
-      "month": "2026-06",
-      "balance": 305
-    },
-    {
-      "month": "2026-07",
-      "balance": 8305
-    }
-  ]
+  }
 }

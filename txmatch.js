@@ -61,8 +61,8 @@ function txmVendorTokens(vendor) {
 // Canonical form built from the token SET, sorted — so the key is stable
 // against word order and against noise words one export prints and another
 // doesn't. Used for the strongest vendor signal (exact key equality).
-function txmVendorKey(vendor) {
-  return [...txmVendorTokens(vendor)].sort().join(' ')
+function txmVendorKey(vendor, tokens = txmVendorTokens(vendor)) {
+  return [...tokens].sort().join(' ')
 }
 
 // Containment, not Jaccard: "שופרסל" fully inside "שופרסל דיל רמת גן" should
@@ -86,14 +86,6 @@ function txmMonthDiff(a, b) {
   const mb = String(b || '').match(/^(\d{4})-(\d{2})$/)
   if (!ma || !mb) return null
   return Math.abs((+ma[1] * 12 + +ma[2]) - (+mb[1] * 12 + +mb[2]))
-}
-
-function txmAddMonths(month, delta) {
-  const m = String(month || '').match(/^(\d{4})-(\d{2})$/)
-  if (!m) return ''
-  let total = (+m[1]) * 12 + (+m[2]) - 1 + delta
-  const y = Math.floor(total / 12), mo = total % 12 + 1
-  return `${y}-${String(mo).padStart(2, '0')}`
 }
 
 function _txmHash(str) {
@@ -129,7 +121,7 @@ function txmRecord(tx, opts = {}) {
     ? opts.billingMonth
     : (tx.billingMonth || null)
   const vendorTokens = txmVendorTokens(tx.vendor)
-  const vendorKey = [...vendorTokens].sort().join(' ')
+  const vendorKey = txmVendorKey(tx.vendor, vendorTokens)
   return {
     ref:          opts.ref !== undefined ? opts.ref : tx,
     id:           tx.id || null,
@@ -322,10 +314,10 @@ function txmExplain(row, existing, opts = {}) {
 }
 
 const TXM_VERDICT_LABEL = {
-  'other-account':    'העסקה קיימת במערכת — אבל בחשבון אחר. ייבוא משווה מול חשבון אחד בלבד',
+  'other-account':    'העסקה קיימת, אבל בחשבון אחר. בייבוא משווים רק מול החשבון של הדוח',
   'empty-account':    'אין עסקאות בחשבון הזה להשוות מולן',
   'no-amount-match':  'אין במערכת אף עסקה בסכום הזה בחשבון הזה',
-  'amount-near-miss': 'אין התאמת סכום מדויקת, אבל יש סכומים קרובים — בדוק סימן או מטבע',
+  'amount-near-miss': 'אין סכום זהה, אבל יש סכומים קרובים. ייתכן הבדל בסימן או במטבע',
   'out-of-window':    'יש סכום זהה, אבל התאריך וחודש החיוב רחוקים מדי',
   'disqualified':     'יש סכום זהה, אבל מדד התשלומים סותר (למשל 3/10 מול 4/10)',
   'below-threshold':  'יש מועמד, אבל אין מספיק סימנים תומכים כדי לקבוע שזו אותה עסקה',

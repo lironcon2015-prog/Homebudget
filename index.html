@@ -2,7 +2,6 @@
 <html lang="he" dir="rtl">
 <head>
   <meta charset="UTF-8">
-  <!-- v1.33.0 -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=5">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -15,12 +14,9 @@
       var m = localStorage.getItem('uiTheme') || 'system';
       var light = m === 'light' || (m === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
       document.documentElement.dataset.theme = light ? 'light' : 'dark';
-      var a = localStorage.getItem('uiAccent');
-      if (a) {
-        document.documentElement.style.setProperty('--accent', a);
-        var n = parseInt((a.replace('#', '')), 16);
-        if (!isNaN(n)) document.documentElement.style.setProperty('--accent-dim', 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',0.15)');
-      }
+      /* the shades _UK_applyAccent worked out for this colour and theme */
+      var a = JSON.parse(localStorage.getItem('uiAccentVars') || '{}')[light ? 'light' : 'dark'] || {};
+      for (var n in a) document.documentElement.style.setProperty(n, a[n]);
       if (localStorage.getItem('uiPrivacy')) document.documentElement.dataset.privacy = '1';
     } catch (e) {}
   })();
@@ -45,7 +41,7 @@
 
 <!-- Mobile Navbar (top bar — visible on mobile only, used for brand + drawer) -->
 <nav class="navbar">
-  <button class="nav-menu-btn" onclick="toggleMobileMenu()" aria-label="פתח תפריט">
+  <button class="nav-menu-btn" onclick="toggleMobileMenu()" aria-label="תפריט">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
   </button>
   <div class="nav-brand">
@@ -299,7 +295,7 @@
         <div class="error-msg" id="importSaveError"></div>
         <div style="display:flex;gap:.75rem;margin-top:1rem;justify-content:flex-end">
           <button class="btn-ghost" data-import-cancel onclick="skipImportFile()">ביטול</button>
-          <button class="btn-primary" id="importSaveBtn" onclick="saveImport()">שמור עסקאות</button>
+          <button class="btn-primary" id="importSaveBtn" onclick="saveImport()">שמירה</button>
         </div>
       </div>
 
@@ -319,8 +315,8 @@
         <div style="color:var(--expense);font-size:.9rem" id="importErrMsg"></div>
         <div style="display:flex;gap:.75rem;justify-content:center;margin-top:1.25rem;flex-wrap:wrap">
           <button class="btn-ghost" data-import-cancel onclick="skipImportFile()">ביטול</button>
-          <button class="btn-ghost" id="importRemapBtn" style="display:none">הגדר את העמודות מחדש</button>
-          <button class="btn-primary" onclick="reopenImportFile()">נסה שוב</button>
+          <button class="btn-ghost" id="importRemapBtn" style="display:none">בחירת העמודות מחדש</button>
+          <button class="btn-primary" onclick="reopenImportFile()">ניסיון נוסף</button>
         </div>
       </div>
     </div>
@@ -681,7 +677,7 @@
   <div class="modal-box" id="editModalBox">
     <div class="modal-header">
       <h3 id="editModalTitle">עריכת עסקה</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeEditModal()">✕</button>
+      <button class="modal-close" aria-label="סגירה" onclick="closeEditModal()">✕</button>
     </div>
     <div id="editModalHero"></div>
     <div class="editm-grid" id="editModalGrid">
@@ -689,10 +685,10 @@
       <div id="editModalCtx" class="editm-ctx" style="display:none"></div>
     </div>
     <div class="modal-foot">
-      <button class="btn-danger" id="editDeleteBtn" onclick="deleteFromModal()">מחק</button>
+      <button class="btn-danger" id="editDeleteBtn" onclick="deleteFromModal()">מחיקה</button>
       <div class="modal-foot-main">
         <button class="btn-ghost" onclick="closeEditModal()">ביטול</button>
-        <button class="btn-primary" onclick="saveEditModal()">שמור</button>
+        <button class="btn-primary" onclick="saveEditModal()">שמירה</button>
       </div>
     </div>
   </div>
@@ -702,8 +698,8 @@
 <div class="modal-overlay" id="refundPickerModal" style="z-index:1300">
   <div class="modal-box" style="width:min(640px,96vw)">
     <div class="modal-header">
-      <h3>בחר הוצאה לקיזוז ההחזר</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeRefundPicker()">✕</button>
+      <h3>על איזו הוצאה ההחזר?</h3>
+      <button class="modal-close" aria-label="סגירה" onclick="closeRefundPicker()">✕</button>
     </div>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.7rem">
       <input id="refundPickSearch" placeholder="חיפוש לפי שם וסכום — למשל: שופרסל 250" oninput="renderRefundPickerList()" style="flex:1;min-width:11rem">
@@ -712,7 +708,7 @@
         <option value="90">90 יום</option>
         <option value="180">180 יום</option>
         <option value="365">שנה</option>
-        <option value="0">הכל</option>
+        <option value="0">הכול</option>
       </select>
     </div>
     <div id="refundPickSuggest"></div>
@@ -724,7 +720,7 @@
   <div class="modal-box" style="width:min(520px,95vw)">
     <div class="modal-header">
       <h3 id="catEditTitle">עריכת קטגוריה</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeCatEditModal()">✕</button>
+      <button class="modal-close" aria-label="סגירה" onclick="closeCatEditModal()">✕</button>
     </div>
     <div id="catEditBody"></div>
     <div class="form-sheet-foot">
@@ -740,12 +736,12 @@
   <div class="modal-box" style="max-width:560px">
     <div class="modal-header">
       <h3>נטרול קטגוריות מהניתוח</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeAnalysisExcludeModal()">✕</button>
+      <button class="modal-close" aria-label="סגירה" onclick="closeAnalysisExcludeModal()">✕</button>
     </div>
     <div id="analysisExcludeModalBody"></div>
     <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1.25rem">
       <button class="btn-ghost" onclick="closeAnalysisExcludeModal()">ביטול</button>
-      <button class="btn-primary" onclick="applyAnalysisExcludeModal()">החל</button>
+      <button class="btn-primary" onclick="applyAnalysisExcludeModal()">שמירה</button>
     </div>
   </div>
 </div>
@@ -755,11 +751,11 @@
   <div class="modal-box" style="max-width:860px">
     <div class="modal-header">
       <h3 id="vendorDrillTitle">עסקאות ספק</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeVendorDrill()">✕</button>
+      <button class="modal-close" aria-label="סגירה" onclick="closeVendorDrill()">✕</button>
     </div>
     <div id="vendorDrillBody"></div>
     <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1.25rem">
-      <button class="btn-ghost" onclick="closeVendorDrill()">סגור</button>
+      <button class="btn-ghost" onclick="closeVendorDrill()">סגירה</button>
     </div>
   </div>
 </div>
@@ -769,7 +765,7 @@
   <div class="modal-box modal-box-mid">
     <div class="modal-header">
       <h3 id="drillTitle"></h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeRecurringDrill()">✕</button>
+      <button class="modal-close" aria-label="סגירה" onclick="closeRecurringDrill()">✕</button>
     </div>
     <div id="drillBody"></div>
   </div>
@@ -780,11 +776,11 @@
   <div class="modal-box modal-box-wide">
     <div class="modal-header">
       <h3>פירוט תשלומי משכנתא</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeMortgagePaidModal()">✕</button>
+      <button class="modal-close" aria-label="סגירה" onclick="closeMortgagePaidModal()">✕</button>
     </div>
     <div id="mortgagePaidBody"></div>
     <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1.25rem">
-      <button class="btn-ghost" onclick="closeMortgagePaidModal()">סגור</button>
+      <button class="btn-ghost" onclick="closeMortgagePaidModal()">סגירה</button>
     </div>
   </div>
 </div>
@@ -793,7 +789,7 @@
   <div class="modal-box" style="max-width:640px">
     <div class="modal-header">
       <h3>לאיזו קטגוריה?</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeAutocatModal()">✕</button>
+      <button class="modal-close" aria-label="סגירה" onclick="closeAutocatModal()">✕</button>
     </div>
     <div id="autocatModalBody"></div>
     <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1.25rem">
@@ -808,14 +804,14 @@
   <div class="modal-box" style="max-width:900px">
     <div class="modal-header">
       <h3>קובץ במבנה חדש</h3>
-      <button class="modal-close" aria-label="סגור" onclick="cancelTplWizard()">✕</button>
+      <button class="modal-close" aria-label="סגירה" onclick="cancelTplWizard()">✕</button>
     </div>
     <div id="tplWizardBody"></div>
     <div style="display:flex;gap:.75rem;justify-content:space-between;margin-top:1.25rem">
       <div style="font-size:.85rem;color:var(--text-muted)" id="tplWizardStatus"></div>
       <div style="display:flex;gap:.75rem">
         <button class="btn-ghost" onclick="cancelTplWizard()">ביטול</button>
-        <button class="btn-primary" id="tplWizardSaveBtn" onclick="saveTplWizard()">שמור והמשך</button>
+        <button class="btn-primary" id="tplWizardSaveBtn" onclick="saveTplWizard()">שמירה והמשך</button>
       </div>
     </div>
   </div>
@@ -826,7 +822,7 @@
   <div class="modal-box modal-box-mid">
     <div class="modal-header">
       <h3 id="budgetGenTitle">הצעת תקציב</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeBudgetGenModal()">✕</button>
+      <button class="modal-close" aria-label="סגירה" onclick="closeBudgetGenModal()">✕</button>
     </div>
     <div id="budgetGenBody"></div>
     <div style="display:flex;gap:.75rem;justify-content:space-between;margin-top:1.25rem;flex-wrap:wrap">
@@ -844,11 +840,11 @@
   <div class="modal-box modal-box-mid">
     <div class="modal-header">
       <h3>העסקאות שנספרו בתקציב</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeBudgetRowModal()">✕</button>
+      <button class="modal-close" aria-label="סגירה" onclick="closeBudgetRowModal()">✕</button>
     </div>
     <div id="budgetRowBody"></div>
     <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1.25rem">
-      <button class="btn-primary" onclick="closeBudgetRowModal()">סגור</button>
+      <button class="btn-primary" onclick="closeBudgetRowModal()">סגירה</button>
     </div>
   </div>
 </div>
@@ -856,7 +852,7 @@
 <!-- Update Toast -->
 <div id="updateToast" class="update-toast">
   <span>גרסה חדשה זמינה!</span>
-  <button onclick="applyUpdate()">עדכן עכשיו</button>
+  <button onclick="applyUpdate()">עדכון עכשיו</button>
 </div>
 
 <script>const _v = '1.55.0';</script>

@@ -15,7 +15,7 @@ const PROPERTY_TYPES = {
   signing: { label: 'חתימה',     icon: 'ic:signature' },
   payment: { label: 'תשלום',     icon: '' },
   tax:     { label: 'מס רכישה',  icon: 'ic:institution' },
-  other:   { label: 'אחר',       icon: '' },
+  other:   { label: 'תשלום אחר', icon: '' },
 }
 // Text-only — for anything rendered through textContent (sheet titles).
 function _propTypeLabel(row) {
@@ -223,20 +223,33 @@ function propToggleSetupCard(force) {
 function openPropertySetup(focusId = '') {
   propToggleSetupCard(true)
   const el = document.getElementById('propSetupCard')
-  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  if (el) UK_scrollTo(el)
   if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true })
 }
 
+// Every amount field here. "1,250,000", "₪1,250,000" and "1250000" are all the
+// same price. `save` is the code that stores n.
+function _propMoneyText(n) { return n ? Number(n).toLocaleString('en-US') : '' }
+function _propMoneyInput(value, save, attrs = '', cls = '') {
+  return `<input type="text" class="money-input ${cls}" inputmode="decimal" autocomplete="off" placeholder="0" value="${_propMoneyText(value)}" onchange="_onPropMoney(this, n => ${save})" ${attrs}>`
+}
+function _onPropMoney(el, save) {
+  const n = el.value.trim() ? parseAmountValue(el.value) : 0
+  if (n === null || n < 0) { toast('הסכום לא ברור. צריך מספר, למשל 1,250,000', { type: 'error' }); el.focus(); return }
+  el.value = _propMoneyText(n)
+  save(n)
+}
+
 function _propSetupCard(p, cats) {
-  const catOpts = ['<option value="">— בחר קטגוריה —</option>']
+  const catOpts = ['<option value="">לא נבחרה קטגוריה</option>']
     .concat(cats.map(c => `<option value="${c.id}" ${p.mortgageCategoryId===c.id?'selected':''}>${catIconText(c)} ${escHtml(c.name)}</option>`))
     .join('')
     
   const costsHtml = (p.additionalCosts || []).map((c, i) => `
     <div style="display:flex; gap:0.5rem; margin-bottom: 0.35rem; align-items:center;">
       <input type="text" class="form-input" placeholder="למשל מס רכישה" aria-label="שם העלות" value="${escAttr(c.name || '')}" onchange="updatePropCost(${i}, 'name', this.value)">
-      <input type="number" class="form-input" placeholder="סכום" aria-label="סכום העלות" value="${c.amount ? c.amount : ''}" onchange="updatePropCost(${i}, 'amount', this.value)" style="width: 110px;">
-      <button class="btn-ghost" onclick="removePropCost(${i})" style="padding: 0.2rem 0.5rem; color: var(--expense);" title="מחק עלות">✕</button>
+      ${_propMoneyInput(c.amount, `updatePropCost(${i},'amount',n)`, 'aria-label="סכום העלות" style="width:110px;flex-shrink:0"')}
+      <button type="button" class="btn-ghost" onclick="removePropCost(${i})" style="padding: 0.2rem 0.5rem; color: var(--expense);" title="מחיקת העלות" aria-label="מחיקת העלות">✕</button>
     </div>
   `).join('')
 
@@ -247,22 +260,22 @@ function _propSetupCard(p, cats) {
         <label class="form-row"><span class="form-label">כתובת</span>
           <input type="text" value="${escAttr(p.address||'')}" oninput="onPropertyMetaChange('address', this.value)" class="form-input" placeholder="עיר, רחוב, מספר"></label>
         <label class="form-row"><span class="form-label">מחיר חוזה מקורי</span>
-          <input type="text" inputmode="numeric" value="${p.basePrice ? Number(p.basePrice).toLocaleString('en-US') : ''}" onfocus="this.value=this.value.replace(/,/g,'')" onblur="this.value=Number(this.value.replace(/,/g,'')||0).toLocaleString('en-US'); onPropertyMetaChange('basePrice', this.value.replace(/,/g,''))" class="form-input" style="direction:ltr;text-align:left" placeholder="0"></label>
+          ${_propMoneyInput(p.basePrice, `onPropertyMetaChange('basePrice',n)`)}</label>
         <label class="form-row"><span class="form-label">תאריך חתימה</span>
           <input type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy"
             value="${_isoToDmy(p.signedAt||'')}" oninput="_onDateMaskInput(this)"
-            onchange="onPropertyMetaChange('signedAt', _dmyToIso(this.value))" class="form-input" style="min-width: 8.5rem; text-align: center;"></label>
-        <label class="form-row"><span class="form-label">שווי שוק נוכחי (אופציונלי)</span>
-          <input type="text" inputmode="numeric" value="${p.marketValue ? Number(p.marketValue).toLocaleString('en-US') : ''}" onfocus="this.value=this.value.replace(/,/g,'')" onblur="this.value=Number(this.value.replace(/,/g,'')||0).toLocaleString('en-US'); onPropertyMetaChange('marketValue', this.value.replace(/,/g,''))" class="form-input" style="direction:ltr;text-align:left" placeholder="0"></label>
+            onchange="onPropertyMetaChange('signedAt', _dmyToIso(this.value))" class="form-input"></label>
+        <label class="form-row"><span class="form-label">שווי שוק היום, אם ידוע</span>
+          ${_propMoneyInput(p.marketValue, `onPropertyMetaChange('marketValue',n)`)}</label>
         <label class="form-row"><span class="form-label">קטגוריית תשלומי משכנתא חודשיים</span>
           <select onchange="onPropertyMetaChange('mortgageCategoryId', this.value)" class="form-input">${catOpts}</select></label>
         <label class="form-row"><span class="form-label">ריבית שנתית ממוצעת על המשכנתא, באחוזים</span>
-          <input type="number" inputmode="decimal" min="0" max="30" step="0.01" id="propMortgageRate" value="${p.mortgageRate || ''}" onchange="onPropertyMetaChange('mortgageRate', this.value)" class="form-input" style="direction:ltr;text-align:left" placeholder="4.5"></label>
+          <input type="number" inputmode="decimal" min="0" max="30" step="0.01" id="propMortgageRate" value="${p.mortgageRate || ''}" onchange="onPropertyMetaChange('mortgageRate', this.value)" class="form-input" placeholder="4.5"></label>
         
         <div class="form-row" style="grid-column: 1 / -1; margin-top:0.5rem; background: var(--bg-elevated); padding: 0.8rem; border-radius: 8px;">
           <span class="form-label" style="display:flex; justify-content:space-between; margin-bottom:0.75rem;">
             <span>עלויות נוספות לנכס (מס רכישה, עו"ד, תיווך, שמאי וכו')</span>
-            <button class="btn-ghost" onclick="addPropCost()" style="font-size:0.75rem; padding: 0.15rem 0.5rem;">+ הוסף עלות</button>
+            <button type="button" class="btn-ghost" onclick="addPropCost()" style="font-size:0.75rem; padding: 0.15rem 0.5rem;">+ הוספת עלות</button>
           </span>
           <div id="propAdditionalCosts">
             ${costsHtml || '<span style="font-size:0.8rem;color:var(--text-muted);">לא הוגדרו עלויות נוספות</span>'}
@@ -270,7 +283,7 @@ function _propSetupCard(p, cats) {
         </div>
         
         <label class="form-row" style="grid-column: 1 / -1"><span class="form-label">הערות כלליות לנכס</span>
-          <textarea rows="2" onchange="onPropertyMetaChange('notes', this.value)" class="form-input" placeholder="הערות לעצמך — קומה, מ״ר, חניות, מחסן…">${escHtml(p.notes||'')}</textarea></label>
+          <textarea rows="2" onchange="onPropertyMetaChange('notes', this.value)" class="form-input" placeholder="קומה, מ״ר, חניות, מחסן…">${escHtml(p.notes||'')}</textarea></label>
       </div>`
 
   return `
@@ -278,7 +291,7 @@ function _propSetupCard(p, cats) {
       <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap">
         <button class="propdoc-fold" onclick="propToggleSetupCard()"
                 aria-expanded="${_propSetupOpen}" aria-controls="propSetupBody"
-                title="${_propSetupOpen ? 'כווץ' : 'הצג פרטי נכס'}">
+                title="${_propSetupOpen ? 'סגירה' : 'פתיחה'}">
           <span class="propdoc-chev${_propSetupOpen ? ' open' : ''}">›</span>
           <span>פרטי הנכס</span>
         </button>
@@ -300,7 +313,7 @@ function _propEmptyCard() {
     text: 'מזינים את מחיר הדירה ואת לוח התשלומים, והמסך מראה כמה שולם, כמה נשאר ומתי התשלום הבא.',
     actions: [
       { label: 'פרטי הנכס', onclick: 'openPropertySetup()', primary: true },
-      { label: 'הוסף תשלום', onclick: 'addPropertyPayment()' },
+      { label: 'הוספת תשלום', onclick: 'addPropertyPayment()' },
       { label: 'ייבוא לוח תשלומים מאקסל', onclick: "document.getElementById('propXlsxInput').click()" },
     ],
   })}</div>`
@@ -323,7 +336,7 @@ function _propSummaryCards(t) {
     : `<div class="prop-next-date" style="color:var(--text-muted)">אין תשלום פתוח</div>`
   return `
     <div class="prop-summary-grid">
-      <div class="prop-summary-card prop-card-clickable" onclick="openPropertySetup()" title="לחץ לעדכון פרטי הנכס">
+      <div class="prop-summary-card prop-card-clickable" role="button" tabindex="0" onclick="openPropertySetup()" title="עריכת פרטי הנכס">
         <div class="prop-summary-label">מחיר כולל, עם מסים ועלויות</div>
         <div class="prop-summary-val">${formatCurrency(t.totalDue)}</div>
         <div class="prop-summary-sub">מחיר חוזה בסיס: ${formatCurrency(Number(t.p.basePrice) || 0)}</div>
@@ -368,10 +381,10 @@ function _propSplitCell(eq, mo, track, mismatchGap) {
   const sum = eq + mo
   const trackLabel = PROPERTY_TRACKS[track]?.label
   return `
-    <div class="prop-split-nums"><span class="ps-eq">הון ${eq.toLocaleString('en-US')}</span><span class="ps-mo">משכ׳ ${mo.toLocaleString('en-US')}</span></div>
+    <div class="prop-split-nums"><span class="ps-eq">הון <span class="cur">${eq.toLocaleString('en-US')}</span></span><span class="ps-mo">משכ׳ <span class="cur">${mo.toLocaleString('en-US')}</span></span></div>
     <div class="prop-bar"><i class="pb-eq" style="width:${(eq / sum * 100).toFixed(1)}%"></i><i class="pb-mo" style="width:${(mo / sum * 100).toFixed(1)}%"></i></div>
     ${trackLabel && track ? `<div class="prop-track-sub">מסלול: ${trackLabel}</div>` : ''}
-    ${mismatchGap ? `<div class="prop-warn-sub">${uiIcon('alert', 12)} הון+משכנתא ≠ שולם (${mismatchGap > 0 ? 'חסר' : 'עודף'} ${Math.abs(mismatchGap).toLocaleString('en-US')})</div>` : ''}`
+    ${mismatchGap ? `<div class="prop-warn-sub">${uiIcon('alert', 12)} הון+משכנתא ≠ שולם (${mismatchGap > 0 ? 'חסר' : 'עודף'} <span class="cur">${Math.abs(mismatchGap).toLocaleString('en-US')}</span>)</div>` : ''}`
 }
 
 // Folded by default: the payment schedule is long and mostly history. Folded
@@ -384,7 +397,7 @@ let _propExtraOpen = false
 function propToggleExtraCard() { _propExtraOpen = !_propExtraOpen; renderProperty() }
 
 function _propFoldTitle(open, label, onclick) {
-  return `<button class="propdoc-fold" onclick="${onclick}" aria-expanded="${open}" title="${open ? 'כווץ' : 'הרחב'}">
+  return `<button class="propdoc-fold" onclick="${onclick}" aria-expanded="${open}" title="${open ? 'סגירה' : 'פתיחה'}">
           <span class="propdoc-chev${open ? ' open' : ''}">›</span>
           <span>${label}</span>
         </button>`
@@ -401,7 +414,7 @@ function _propPaymentsTable(t) {
 
   const totalsRow = `
     <tr class="prop-totals-row">
-      <td colspan="2">סך הכל</td>
+      <td colspan="2">סך הכול</td>
       <td class="prop-amt">${formatCurrency(t.totalDue)}</td>
       <td class="prop-amt prop-amt-paid">${formatCurrency(t.totalPaid)}</td>
       <td class="prop-split">${_propSplitCell(t.totalEquity, t.totalMortgage, '', 0)}</td>
@@ -412,7 +425,7 @@ function _propPaymentsTable(t) {
     <div class="card">
       <div class="card-title" style="display:flex;justify-content:space-between;align-items:center">
         ${_propFoldTitle(_propPaysOpen, 'טבלת תשלומים', 'propTogglePaysCard()')}
-        <button class="btn-primary" onclick="addPropertyPayment()" style="padding:.4rem .9rem;font-size:.85rem">+ הוסף שורה</button>
+        <button class="btn-primary" onclick="addPropertyPayment()" style="padding:.4rem .9rem;font-size:.85rem">+ הוספת תשלום</button>
       </div>
       <table class="data-table prop-rtable">
         <thead><tr>
@@ -420,7 +433,7 @@ function _propPaymentsTable(t) {
           <th>מועדים</th>
           <th>סכום</th>
           <th>שולם בפועל</th>
-          <th>הון ↔ משכנתא</th>
+          <th>הון ⇄ משכנתא</th>
           <th style="text-align:left">פעולות</th>
         </tr></thead>
         <tbody>
@@ -428,7 +441,7 @@ function _propPaymentsTable(t) {
           ${totalsRow}
         </tbody>
       </table>
-      ${!_propPaysOpen && sorted.length > 1 ? `<div style="font-size:.75rem;color:var(--text-muted);margin-top:.4rem">${t.overdue.length ? 'מוצגים תשלומים באיחור והתשלום הבא.' : 'מוצג רק התשלום הבא.'} <button class="link-btn" onclick="propTogglePaysCard()">הצג את כל ${sorted.length} התשלומים</button></div>` : ''}
+      ${!_propPaysOpen && sorted.length > 1 ? `<div style="font-size:.75rem;color:var(--text-muted);margin-top:.4rem">${t.overdue.length ? 'מוצגים תשלומים באיחור והתשלום הבא.' : 'מוצג רק התשלום הבא.'} <button class="link-btn" onclick="propTogglePaysCard()">לכל ${sorted.length} התשלומים</button></div>` : ''}
       <div style="font-size:.75rem;color:var(--text-muted);margin-top:.6rem">
         לחיצה על שורה פותחת אותה לעריכה. אחרי הזנת "שולם בפועל" ו"הון עצמי", חלק המשכנתא מחושב לבד.
       </div>
@@ -450,14 +463,14 @@ function _propRow(row) {
 
   const docCount = propDocCountForPayment(row.id)
   const docChip = docCount > 0
-    ? `<span class="prop-chip" onclick="propDocShowForPayment('${row.id}')" title="הצג ${docCount} מסמכים מקושרים">${uiIcon('paperclip', 13)}${docCount}</span>`
-    : `<span class="prop-chip prop-chip-dim" onclick="propDocBrowse('${row.id}')" title="צרף מסמך לתשלום זה">${uiIcon('paperclip', 13)}+</span>`
+    ? `<button type="button" class="prop-chip" onclick="propDocShowForPayment('${row.id}')" title="${countOf(docCount, 'מסמך אחד', 'מסמכים')} לתשלום הזה">${uiIcon('paperclip', 13)}${docCount}</button>`
+    : `<button type="button" class="prop-chip prop-chip-dim" onclick="propDocBrowse('${row.id}')" title="צירוף מסמך לתשלום הזה">${uiIcon('paperclip', 13)}+</button>`
   const hasNote = !!row.notes && row.notes.trim() !== ''
   const noteChip = hasNote ? `<span class="prop-chip" title="${escHtml(row.notes)}">${uiIcon('message', 13)}</span>` : ''
 
   return `
     <tr class="prop-rrow ${mismatch ? 'prop-row-mismatch' : ''} ${_propDrawerRowId === row.id ? 'prop-row-selected' : ''}" onclick="openPropDrawer('${row.id}')">
-      <td><span class="prop-status ${st.cls}">${st.label}</span><div class="prop-type-sub">${_propTypeText(row)}</div></td>
+      <td><span class="prop-status ${st.cls}">${st.label}</span><div><button type="button" class="row-open prop-type-sub" data-key="pay-${row.id}">${_propTypeText(row)}</button></div></td>
       <td class="prop-dates">
         <div><span class="prop-dt-lbl">מתוכנן</span> ${formatDate(row.dueDate) || '—'}</div>
         <div><span class="prop-dt-lbl">שולם</span> ${row.paidDate ? formatDate(row.paidDate) : '—'}${variance}</div>
@@ -474,6 +487,9 @@ function _propRow(row) {
 // editable field set. Lives outside #propertyBody so renderProperty() can
 // repaint the table under it without touching focused inputs.
 let _propDrawerRowId = null
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && _propDrawerRowId && !_topOverlay() && !e.defaultPrevented) closePropDrawer()
+})
 
 function _ensurePropDrawer() {
   let el = document.getElementById('propDrawer')
@@ -481,6 +497,9 @@ function _ensurePropDrawer() {
   el = document.createElement('div')
   el.id = 'propDrawer'
   el.className = 'prop-drawer'
+  el.tabIndex = -1
+  el.setAttribute('role', 'region')
+  el.setAttribute('aria-label', 'פרטי תשלום')
   document.body.appendChild(el)
   return el
 }
@@ -503,12 +522,18 @@ function openPropDrawer(id) {
   el.innerHTML = _propDrawerHtml(row)
   el.classList.add('open')
   renderProperty()
+  el.focus({ preventScroll: true })
 }
 
 function closePropDrawer() {
   const el = document.getElementById('propDrawer')
   if (el) el.classList.remove('open')
-  if (_propDrawerRowId) { _propDropBlank(_propDrawerRowId); _propDrawerRowId = null; renderProperty() }
+  const id = _propDrawerRowId
+  if (!id) return
+  _propDropBlank(id)
+  _propDrawerRowId = null
+  renderProperty()
+  document.querySelector(`[data-key="pay-${id}"]`)?.focus({ preventScroll: true })
 }
 
 function openPropDrawerNext() {
@@ -529,37 +554,38 @@ function _propDrawerHtml(row) {
   const trackOpts = Object.entries(PROPERTY_TRACKS)
     .map(([k, v]) => `<option value="${k}" ${row.track === k ? 'selected' : ''}>${v.label}</option>`).join('')
   const id = row.id
-  const dateF = (k, val, lbl) => `<div class="prop-fld"><label>${lbl}</label>
-    <input type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" value="${_isoToDmy(val || '')}" oninput="_onDateMaskInput(this)" onchange="onPropertyRowChange('${id}','${k}',_dmyToIso(this.value))" data-field="${k}"></div>`
-  const numF = (k, val, lbl) => `<div class="prop-fld"><label>${lbl}</label>
-    <input type="number" inputmode="decimal" min="0" value="${val || ''}" placeholder="0" onchange="onPropertyRowChange('${id}','${k}',this.value)" data-field="${k}"></div>`
+  const dateF = (k, val, lbl) => `<label class="prop-fld"><span>${lbl}</span>
+    <input type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" value="${_isoToDmy(val || '')}" oninput="_onDateMaskInput(this)" onchange="onPropertyRowChange('${id}','${k}',_dmyToIso(this.value))" data-field="${k}"></label>`
+  const moneyF = (k, val, lbl) => `<label class="prop-fld"><span>${lbl}</span>
+    ${_propMoneyInput(val, `onPropertyRowChange('${id}','${k}',n)`, `data-field="${k}"`)}</label>`
   const hasNext = (() => { const s = _propSortedPays(); const i = s.findIndex(x => x.id === id); return i >= 0 && i < s.length - 1 })()
 
   return `
     <div class="prop-drawer-head">
-      <h3>עריכת ${_propTypeText(row)}</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closePropDrawer()">✕</button>
+      <h3>${_propTypeText(row)}</h3>
+      <button class="modal-close" aria-label="סגירה" onclick="closePropDrawer()">✕</button>
     </div>
     <div class="prop-fgrid">
       ${dateF('dueDate', row.dueDate, 'מועד מתוכנן')}
       ${dateF('paidDate', row.paidDate, 'תאריך תשלום בפועל')}
-      <div class="prop-fld"><label>סוג</label>
-        <select onchange="onPropertyRowChange('${id}','type',this.value)" data-field="type">${typeOpts}</select></div>
-      ${numF('paymentNumber', row.paymentNumber, 'מספר תשלום')}
-      ${numF('amount', row.amount, 'סכום')}
-      ${numF('paidAmount', row.paidAmount, 'שולם בפועל')}
-      ${numF('equity', row.equity, 'הון עצמי')}
-      ${numF('mortgage', row.mortgage, 'משכנתא')}
-      <div class="prop-fld"><label>מסלול</label>
-        <select onchange="onPropertyRowChange('${id}','track',this.value)" data-field="track">${trackOpts}</select></div>
-      <div class="prop-fld"><label>הערות</label>
-        <input type="text" value="${escHtml(row.notes || '')}" placeholder="—" onchange="onPropertyRowChange('${id}','notes',this.value)" data-field="notes"></div>
+      <label class="prop-fld"><span>סוג</span>
+        <select onchange="onPropertyRowChange('${id}','type',this.value)" data-field="type">${typeOpts}</select></label>
+      <label class="prop-fld"><span>מספר תשלום</span>
+        <input type="text" inputmode="numeric" value="${row.paymentNumber || ''}" onchange="onPropertyRowChange('${id}','paymentNumber',this.value)" data-field="paymentNumber"></label>
+      ${moneyF('amount', row.amount, 'סכום')}
+      ${moneyF('paidAmount', row.paidAmount, 'שולם בפועל')}
+      ${moneyF('equity', row.equity, 'הון עצמי')}
+      ${moneyF('mortgage', row.mortgage, 'משכנתא')}
+      <label class="prop-fld"><span>מסלול</span>
+        <select onchange="onPropertyRowChange('${id}','track',this.value)" data-field="track">${trackOpts}</select></label>
+      <label class="prop-fld"><span>הערות</span>
+        <input type="text" value="${escAttr(row.notes || '')}" onchange="onPropertyRowChange('${id}','notes',this.value)" data-field="notes"></label>
     </div>
     <div class="prop-drawer-docs" id="propDrawerDocs">${_propDrawerDocsHtml(id)}</div>
     <div class="prop-drawer-btns">
-      ${hasNext ? `<button class="btn-primary" onclick="openPropDrawerNext()">שמור ופתח את הבא ↓</button>` : ''}
-      <button class="btn-ghost" onclick="closePropDrawer()">${hasNext ? 'סגור' : 'שמור וסגור'}</button>
-      <button class="btn-ghost" style="color:var(--expense)" onclick="propDrawerDelete('${id}')" title="מחק שורה" aria-label="מחק שורה">${uiIcon('trash', 15)}</button>
+      ${hasNext ? `<button class="btn-primary" onclick="openPropDrawerNext()">שמירה ומעבר לבא</button>` : ''}
+      <button class="btn-ghost" onclick="closePropDrawer()">${hasNext ? 'סגירה' : 'שמירה'}</button>
+      <button class="btn-ghost" style="color:var(--expense)" onclick="propDrawerDelete('${id}')" title="מחיקת התשלום" aria-label="מחיקת התשלום">${uiIcon('trash', 15)}</button>
     </div>`
 }
 
@@ -567,12 +593,12 @@ function _propDrawerDocsHtml(id) {
   const docs = (typeof getPropertyDocs === 'function' ? getPropertyDocs() : []).filter(d => d.linkedPaymentId === id)
   const items = docs.map(d => {
     const c = _pdCat(d.docType)
-    return `<div class="prop-drawer-doc" onclick="propDocView('${d.id}')">${_pdCatIcon(c, 14)} ${escHtml(_pdDisplayName(d))}${d.driveFileId ? ` <span style="opacity:.6">${uiIcon('cloudcheck', 12)}</span>` : ''}</div>`
+    return `<button type="button" class="prop-drawer-doc" onclick="propDocView('${d.id}')">${_pdCatIcon(c, 14)} ${escHtml(_pdDisplayName(d))}${d.driveFileId ? ` <span style="opacity:.6">${uiIcon('cloudcheck', 12, 'currentColor', 'שמור גם ב-Drive')}</span>` : ''}</button>`
   }).join('')
   return `
     <div class="prop-drawer-docs-title">מסמכים מקושרים${docs.length ? ` (${docs.length})` : ''}</div>
     ${items || '<div style="font-size:.75rem;color:var(--text-muted)">אין מסמכים מקושרים</div>'}
-    <div class="prop-drawer-doc" style="color:var(--accent)" onclick="propDocBrowse('${id}')">＋ צרף מסמך</div>`
+    <button type="button" class="prop-drawer-doc" style="color:var(--accent)" onclick="propDocBrowse('${id}')">+ צירוף מסמך</button>`
 }
 
 // Values may change under the drawer (auto-fill of mortgage/equity) — refresh
@@ -582,15 +608,18 @@ function _syncPropDrawer() {
   if (!el || !_propDrawerRowId) return
   const row = getPropertyPayments().find(x => x.id === _propDrawerRowId)
   if (!row) { closePropDrawer(); return }
-  el.querySelectorAll('[data-field]').forEach(inp => {
+  _syncPayFields(el, row)
+  const docsEl = document.getElementById('propDrawerDocs')
+  if (docsEl) docsEl.innerHTML = _propDrawerDocsHtml(_propDrawerRowId)
+}
+function _syncPayFields(box, row) {
+  box.querySelectorAll('[data-field]').forEach(inp => {
     if (inp === document.activeElement) return
     const k = inp.dataset.field
     if (k === 'dueDate' || k === 'paidDate') inp.value = _isoToDmy(row[k] || '')
     else if (k === 'notes' || k === 'type' || k === 'track') inp.value = row[k] || (k === 'notes' ? '' : inp.value)
-    else inp.value = row[k] || ''
+    else inp.value = k === 'paymentNumber' ? row[k] || '' : _propMoneyText(row[k])
   })
-  const docsEl = document.getElementById('propDrawerDocs')
-  if (docsEl) docsEl.innerHTML = _propDrawerDocsHtml(_propDrawerRowId)
 }
 
 function _propMortgageCard(t, mort, p) {
@@ -609,7 +638,7 @@ function _propMortgageCard(t, mort, p) {
       </div>
       <div style="font-size:.85rem;color:var(--text-muted);margin-bottom:.75rem">${subline}</div>
       <div class="prop-summary-grid">
-        <div class="prop-summary-card prop-card-clickable" onclick="openMortgagePaidModal()" title="הצג את כל התשלומים">
+        <div class="prop-summary-card prop-card-clickable" role="button" tabindex="0" onclick="openMortgagePaidModal()" title="כל התשלומים">
           <div class="prop-summary-label">שולם לבנק עד היום ↗</div>
           <div class="prop-summary-val expense-color">${formatCurrency(mort.total)}</div>
           <div class="prop-summary-sub">${mort.count ? countOf(mort.count, 'תשלום אחד', 'תשלומים') : 'עוד לא נרשמו תשלומים'}</div>
@@ -628,7 +657,7 @@ function _propMortgageCard(t, mort, p) {
       </div>
       <div style="font-size:.75rem;color:var(--text-muted);margin-top:.6rem">${rate
         ? `הערכה לפי ריבית של ${p.mortgageRate}% בשנה והתשלומים בפועל. היתרה המדויקת מופיעה בדוח של הבנק.`
-        : `היתרה האמיתית גבוהה יותר, כי חלק מכל תשלום הוא ריבית. <button class="link-btn" onclick="openPropertySetup('propMortgageRate')">הזן ריבית לחישוב מדויק יותר</button>`}</div>
+        : `היתרה האמיתית גבוהה יותר, כי חלק מכל תשלום הוא ריבית. <button class="link-btn" onclick="openPropertySetup('propMortgageRate')">הוספת הריבית תדייק את החישוב</button>`}</div>
     </div>`
 }
 
@@ -662,30 +691,30 @@ function _propExtraExpenses(catIds) {
 function _propExtraCostsCard(p, cats) {
   const selected = (p.extraCategoryIds || []).filter(id => getCategoryById(id))
   const rows = _propExtraExpenses(selected)
-  const addOpts = ['<option value="">+ הוסף קטגוריה…</option>']
+  const addOpts = ['<option value="">+ הוספת קטגוריה…</option>']
     .concat(cats.filter(c => c.id !== p.mortgageCategoryId && !selected.includes(c.id))
       .map(c => `<option value="${c.id}">${catIconText(c)} ${escHtml(c.name)}</option>`))
     .join('')
   const sumTotal = rows.reduce((s, r) => s + r.total, 0)
   const sumYear = rows.reduce((s, r) => s + r.year, 0)
   const body = rows.length === 0
-    ? `<div style="font-size:.85rem;color:var(--text-muted)">בחר את קטגוריות ההוצאה של הדירה (ועד בית, ארנונה, ביטוח מבנה, תיקונים…) — הסכומים יחושבו מהעסקאות.</div>`
+    ? `<div style="font-size:.85rem;color:var(--text-muted)">כאן בוחרים את קטגוריות ההוצאה של הדירה (ועד בית, ארנונה, ביטוח מבנה, תיקונים…), והסכומים מחושבים מהעסקאות.</div>`
     : `<div style="overflow-x:auto"><table class="data-table prop-mort-table">
-        <thead><tr><th>קטגוריה</th><th class="prop-mort-amt">12 חודשים</th><th class="prop-mort-amt">ממוצע חודשי</th><th class="prop-mort-amt">סך הכל</th><th>אחרון</th><th class="prop-mort-act"></th></tr></thead>
+        <thead><tr><th>קטגוריה</th><th class="prop-mort-amt">12 חודשים</th><th class="prop-mort-amt">ממוצע חודשי</th><th class="prop-mort-amt">סך הכול</th><th>אחרון</th><th class="prop-mort-act"></th></tr></thead>
         <tbody>
           ${rows.map(r => {
             const c = getCategoryById(r.catId)
             return `<tr>
-              <td>${catIconHTML(c)} ${escHtml(c.name)} <span class="prop-type-sub">${r.count} חיובים</span></td>
+              <td>${catIconHTML(c)} ${escHtml(c.name)} <span class="prop-type-sub">${countOf(r.count, 'חיוב אחד', 'חיובים')}</span></td>
               <td class="prop-mort-amt">${formatCurrency(r.year)}</td>
               <td class="prop-mort-amt">${formatCurrency(r.year / 12)}</td>
               <td class="prop-mort-amt">${formatCurrency(r.total)}</td>
               <td>${r.last ? formatDate(r.last) : '—'}</td>
-              <td class="prop-mort-act"><button class="prop-mort-del" onclick="propRemoveExtraCat('${r.catId}')" title="הסר מהרשימה" aria-label="הסר מהרשימה">✕</button></td>
+              <td class="prop-mort-act"><button class="prop-mort-del" onclick="propRemoveExtraCat('${r.catId}')" title="הסרה מהרשימה" aria-label="הסרה מהרשימה">✕</button></td>
             </tr>`
           }).join('')}
           ${rows.length > 1 ? `<tr class="prop-totals-row">
-            <td>סך הכל</td>
+            <td>סך הכול</td>
             <td class="prop-mort-amt">${formatCurrency(sumYear)}</td>
             <td class="prop-mort-amt">${formatCurrency(sumYear / 12)}</td>
             <td class="prop-mort-amt">${formatCurrency(sumTotal)}</td>
@@ -765,6 +794,8 @@ function onPropertyRowChange(id, field, value) {
   }
   savePropertyPayments(list)
   renderProperty()
+  const sheet = document.getElementById('mPPDetails')   // the same form on a phone
+  if (sheet) _syncPayFields(sheet, row)
 }
 
 function addPropertyPayment() {
@@ -782,7 +813,7 @@ function addPropertyPayment() {
 }
 
 async function deletePropertyPayment(id) {
-  if (!await confirmDialog('למחוק את התשלום?', { danger: true, confirmText: 'מחק' })) return
+  if (!await confirmDialog('למחוק את התשלום?', { danger: true, confirmText: 'מחיקה' })) return
   const undo = undoable(['finPropertyPayments'], () => savePropertyPayments(getPropertyPayments().filter(x => x.id !== id)))
   renderProperty()
   toast('התשלום נמחק', { type: 'success', action: { label: 'בטל', onClick: undo } })
@@ -807,7 +838,7 @@ function _renderMortgagePaidModal() {
           ? '<span class="prop-status prop-st-tba">ידני</span>'
           : '<span class="prop-status prop-st-paid">מהעסקאות</span>'
         const delBtn = x.source === 'manual'
-          ? `<button class="prop-mort-del" onclick="deleteManualMortgage('${x.id}')" title="מחק" aria-label="מחק">${uiIcon('trash', 13)}</button>`
+          ? `<button class="prop-mort-del" onclick="deleteManualMortgage('${x.id}')" title="מחיקה" aria-label="מחיקה">${uiIcon('trash', 13)}</button>`
           : ''
         return `<tr>
           <td>${formatDate(x.date)}</td>
@@ -834,16 +865,16 @@ function _renderMortgagePaidModal() {
     </div>
 
     <div class="card" style="margin-bottom:1rem">
-      <div class="card-title" style="font-size:1rem">+ הוסף תשלום ידני</div>
-      <div style="font-size:.8rem;color:var(--text-muted);margin-bottom:.6rem">שימושי לתשלומים שנעשו לפני שהתחלת לעקוב באפליקציה.</div>
+      <div class="card-title" style="font-size:1rem">תשלום שלא מופיע בעסקאות</div>
+      <div style="font-size:.8rem;color:var(--text-muted);margin-bottom:.6rem">למשל תשלומים מלפני הנתונים שבאפליקציה.</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.6rem;align-items:end">
         <label class="form-row"><span class="form-label">תאריך</span>
           <input id="manualMortDate" type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" value="${_isoToDmy(today)}" oninput="_onDateMaskInput(this)" class="form-input"></label>
         <label class="form-row"><span class="form-label">סכום</span>
-          <input id="manualMortAmount" type="number" min="0" step="100" placeholder="0" class="form-input"></label>
+          <input id="manualMortAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="0" class="money-input"></label>
         <label class="form-row" style="grid-column: span 2"><span class="form-label">הערה</span>
           <input id="manualMortNotes" type="text" placeholder="לדוגמה: החזר ינואר 2024" class="form-input"></label>
-        <button class="btn-primary" onclick="addManualMortgage()" style="height:2.4rem">הוסף</button>
+        <button class="btn-primary" onclick="addManualMortgage()" style="height:2.4rem">הוספה</button>
       </div>
     </div>
 
@@ -859,8 +890,8 @@ function addManualMortgage() {
   const amtInput  = document.getElementById('manualMortAmount')
   const notesInput= document.getElementById('manualMortNotes')
   const date = _dmyToIso(dateInput.value)
-  const amount = parseFloat(amtInput.value) || 0
-  if (!date || amount <= 0) { toast('נדרשים תאריך וסכום', { type: 'error' }); return }
+  const amount = parseAmountValue(amtInput.value)
+  if (!date || !(amount > 0)) { toast('נדרשים תאריך וסכום', { type: 'error' }); return }
   const list = getPropertyManualMortgage()
   list.push({ id: genId(), date, amount, notes: notesInput.value || '' })
   savePropertyManualMortgage(list)
@@ -869,7 +900,7 @@ function addManualMortgage() {
 }
 
 async function deleteManualMortgage(id) {
-  if (!await confirmDialog('למחוק את התשלום?', { danger: true, confirmText: 'מחק' })) return
+  if (!await confirmDialog('למחוק את התשלום?', { danger: true, confirmText: 'מחיקה' })) return
   const list = getPropertyManualMortgage().filter(x => x.id !== id)
   savePropertyManualMortgage(list)
   _renderMortgagePaidModal()

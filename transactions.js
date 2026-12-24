@@ -3,7 +3,7 @@ const TX_PAGE_SIZE = 40
 
 // formatCurrency with the ₪ and the agorot a size down.
 function _richAmount(n) {
-  const [, sign, whole, dec] = formatCurrencyPlain(n, { sign: true }).match(/^\u200E?([−+]?)₪(.*)(\.\d\d)$/)
+  const [, sign, whole, dec] = formatCurrencyPlain(n, { sign: true }).match(/([−+]?)₪(.*)(\.\d\d)/)
   return `<span class="cur" dir="ltr">${sign}<span class="amt-sym">₪</span><span class="amt-int">${whole}</span><span class="amt-dec">${dec}</span></span>`
 }
 
@@ -42,10 +42,9 @@ function txSetReturnContext(ctx) { _txPendingBack = ctx }
 function _txConsumeBack() { _txBackContext = _txPendingBack; _txPendingBack = null }
 function _txBackBarHTML() {
   if (!_txBackContext) return ''
-  const lbl = _txBackContext.label ? ` · ${_insEscSafe(_txBackContext.label)}` : ''
+  const lbl = _txBackContext.label ? ` · ${escHtml(_txBackContext.label)}` : ''
   return `<div class="tx-back-bar"><button class="tx-back-btn" onclick="txBack()">→ חזרה</button><span class="tx-back-lbl">${_txBackContext.fromLabel || 'חזרה'}${lbl}</span></div>`
 }
-function _insEscSafe(s) { return (typeof _insEsc === 'function') ? _insEsc(s) : String(s == null ? '' : s) }
 function txBack() {
   const c = _txBackContext; _txBackContext = null
   const s = document.getElementById('txSearch'); if (s) s.value = ''
@@ -188,7 +187,7 @@ function _buildTxFlowFilter() {
   if (!sel) return
   const nonLiquid = getAccounts().filter(a => !isLiquidAccount(a))
   const cur = sel.value
-  sel.innerHTML = '<option value="">הכל</option>' +
+  sel.innerHTML = '<option value="">הכול</option>' +
     nonLiquid.map(a => `<option value="${a.id}" ${a.id===cur?'selected':''}>${escHtml(a.name)}</option>`).join('')
   const group = document.getElementById('txFlowGroup')
   if (group) group.style.display = nonLiquid.length === 0 ? 'none' : ''
@@ -270,6 +269,20 @@ function _getFiltered() {
     .sort((a,b) => (b.date||'').localeCompare(a.date||''))
 }
 
+// The sums over the list, on the desktop and on the phone. They add up what is
+// listed, the purchases of a card included, so they are not the dashboard's
+// figures. Seen from one account, money that came into it is income.
+function _txListSums(list, accountId) {
+  const rows = list.filter(t => t.type !== 'transfer').map(t => ({ t, amount: _txViewAmount(t, accountId) }))
+  const sum = pick => rows.reduce((s, r) => s + (pick(r.amount) ? r.amount : 0), 0)
+  const income = sum(a => a > 0), expenses = -sum(a => a < 0)
+  return {
+    income, expenses, net: income - expenses,
+    incomeLabel: rows.some(r => r.t.type === 'refund' && r.amount > 0) ? 'הכנסות והחזרים' : 'הכנסות',
+    note: _txHasFilters() ? '' : spendingGapNote(filterByEffectivePeriod(getTransactions(), getActivePeriod()), expenses),
+  }
+}
+
 function _drawTxTable() {
   if (typeof IS_MOBILE_UI !== 'undefined' && IS_MOBILE_UI && typeof M_drawTxList === 'function') return M_drawTxList()
   const filtered = _getFiltered()
@@ -278,45 +291,22 @@ function _drawTxTable() {
   // Running balance only for checking/cash — CC and savings/investment balances
   // aren't real-time accurate, so showing them is misleading.
   const showRunningBalance = !!(acc && PL_ACCOUNT_TYPES.has(acc.type))
-  // Raw sums of visible rows (not P&L scope) so the summary matches
-  // the table — CC detail and transactions on non-liquid accounts must
-  // be counted here even though they're excluded from the dashboard P&L.
-  // When viewing a single account, flip sign for mirror-side rows so a
-  // CC payment (bank -5,000) shows as +5,000 credit against the CC.
   const viewAmt = t => _txViewAmount(t, accountId)
   // Same set the filter used — rows that look like a CC payment but couldn't be
   // tied to a card are flagged rather than silently listed.
   const _ccDetailAccs = ccDetailByBill()
-  const nonTransfer = filtered.filter(t => t.type !== 'transfer')
-  const totalInc = nonTransfer.filter(t => viewAmt(t) > 0).reduce((s,t) => s + viewAmt(t), 0)
-  const totalExp = nonTransfer.filter(t => viewAmt(t) < 0).reduce((s,t) => s + Math.abs(viewAmt(t)), 0)
-  const net = totalInc - totalExp
-  let runningBalanceInfo = ''
-  if (showRunningBalance) {
-    const bal = getAccountBalance(accountId)
-    runningBalanceInfo = `<span style="color:${bal>=0?'var(--income)':'var(--expense)'};font-weight:600">יתרה: ${formatCurrency(bal)}</span>`
-  }
-
-  // Recurring summary — monthly-equivalent of all non-hidden recurring entries.
-  // Surfaced here so the user sees the "fixed slice" of their flow alongside
-  // the period totals.
-  let recurringInfo = ''
-  if (typeof recurringMonthlyTotals === 'function') {
-    const rt = recurringMonthlyTotals()
-    if (rt.count > 0) {
-      recurringInfo = `<span title="ממוצע לחודש של כל התנועות הקבועות">קבועות בחודש:
-        <span class="income">${formatCurrency(rt.income, { sign: true })}</span>
-        <span class="expense">${formatCurrency(-rt.expense)}</span></span>`
-    }
-  }
-
+  const sums = _txListSums(filtered, accountId)
+  const item = (label, html) => `<span>${label}: ${html}</span>`
+  const colored = n => `<b class="${n >= 0 ? 'net-pos' : 'net-neg'}">${formatCurrency(n)}</b>`
+  const fixed = recurringMonthlyTotals()
   document.getElementById('txSummary').innerHTML = `
     <span>${countOf(filtered.length, 'עסקה אחת', 'עסקאות')}</span>
-    <span class="income">${formatCurrency(totalInc, { sign: true })}</span>
-    <span class="expense">${formatCurrency(-totalExp)}</span>
-    <span class="${net>=0?'net-pos':'net-neg'}">נטו: ${formatCurrency(net)}</span>
-    ${runningBalanceInfo}
-    ${recurringInfo}`
+    ${item(sums.incomeLabel, `<b class="income">${formatCurrency(sums.income, { sign: true })}</b>`)}
+    ${item('הוצאות', `<b class="expense">${formatCurrency(-sums.expenses)}</b>`)}
+    ${item('נטו', colored(sums.net))}
+    ${showRunningBalance ? item('יתרה', colored(getAccountBalance(accountId))) : ''}
+    ${fixed.count ? `<span title="ממוצע לחודש של כל ההכנסות וההוצאות הקבועות">קבועות בחודש: <b class="income">${formatCurrency(fixed.income, { sign: true })}</b> <b class="expense">${formatCurrency(-fixed.expense)}</b></span>` : ''}
+    ${sums.note}`
 
   // Select-mode toolbar — toggling enables checkbox column + merge action.
   _renderTxSelectToolbar(filtered.length)
@@ -437,9 +427,9 @@ function _drawTxTable() {
           if (tx.refundForTxId && _txById[tx.refundForTxId]) {
             const e = _txById[tx.refundForTxId]
             const ev = resolveVendor(e.vendor, e.amount, getTxAliasDay(e)) || e.vendor || '—'
-            refundLine = `<div style="font-size:.72rem;color:var(--accent);margin-top:.1rem">↩ החזר עבור: ${escHtml(ev)}</div>`
+            refundLine = `<div style="font-size:.72rem;color:var(--accent);margin-top:.1rem">${uiIcon('undo', 12)} החזר עבור: ${escHtml(ev)}</div>`
           } else if (_refundedByExpense[tx.id]) {
-            refundLine = `<div style="font-size:.72rem;color:var(--income);margin-top:.1rem">↩ הוחזר ${formatCurrency(_refundedByExpense[tx.id])}</div>`
+            refundLine = `<div style="font-size:.72rem;color:var(--income);margin-top:.1rem">${uiIcon('undo', 12)} הוחזר ${formatCurrency(_refundedByExpense[tx.id])}</div>`
           }
           return `<tr ${isNonCounted||isMirror?'class="tx-noncounted"':''}>
             ${selectCell}
@@ -458,7 +448,7 @@ function _drawTxTable() {
             <td class="${amountCls} tx-cell-amount">${_richAmount(dispAmt)}</td>
             ${balCell}
             ${hasNotes ? `<td class="tx-cell-sec" style="color:var(--text-muted);font-size:.8rem">${escHtml(tx.notes||'')}</td>` : ''}
-            <td class="tx-cell-edit"><button class="edit-btn" onclick="openEditModal('${tx.id}')" title="עריכה" aria-label="עריכת ${escAttr(tx.vendor || 'עסקה')}">${uiIcon('pencil', 15)}</button></td>
+            <td class="tx-cell-edit"><button class="edit-btn" data-key="tx-${tx.id}" onclick="openEditModal('${tx.id}')" title="עריכה" aria-label="עריכת ${escAttr(tx.vendor || 'עסקה')}">${uiIcon('pencil', 15)}</button></td>
           </tr>`
         }).join('')}
       </tbody>
@@ -511,21 +501,12 @@ function _renderEditTxContext(tx, isNew) {
   ctx.style.display = ''
   grid.classList.remove('editm-solo')
   ctx.innerHTML = `
-    <h5>${escHtml(vendorKey)} — חצי שנה אחרונה</h5>
+    <h5>${escHtml(vendorKey)}, חצי שנה אחרונה</h5>
     <div class="editm-spark">${bars}</div>
-    <div class="editm-sim"><b>ממוצע חודשי פעיל</b><span>${formatCurrency(avg)}</span></div>
-    <div class="editm-sim"><b>סה"כ עסקאות</b><span>${all.length + 1}</span></div>
+    <div class="editm-sim"><b>ממוצע לחודש עם חיוב</b><span>${formatCurrency(avg)}</span></div>
+    <div class="editm-sim"><b>מספר העסקאות</b><span>${all.length + 1}</span></div>
     <h5 style="margin-top:1rem">עסקאות אחרונות</h5>
     ${similar}`
-}
-
-// Click-to-filter from a category badge inside the table.
-function filterTxByCategory(catId) {
-  const sel = document.getElementById('txCategoryFilter')
-  if (!sel) return
-  sel.value = catId
-  _txPage = 0
-  _drawTxTable()
 }
 
 // ===== BULK-SELECT + MERGE-TO-RECURRING =====
@@ -578,14 +559,14 @@ function openTxCategoryPicker(txId, onPick) {
   const incCats = cats.filter(c => c.type === 'income')
   const btn = c => `<button class="cat-pick-btn" onclick="_txPickCat('${c.id}')" style="--cc:${c.color}">${catIconHTML(c)} <span>${escHtml(c.name)}</span></button>`
   const html = `
-    <input id="catPickSearch" class="cat-pick-search" placeholder="חיפוש קטגוריה..." oninput="_filterCatPick(this.value)">
+    <input id="catPickSearch" class="cat-pick-search" placeholder="חיפוש קטגוריה…" aria-label="חיפוש קטגוריה" oninput="_filterCatPick(this.value)">
     <div class="cat-pick-grid" id="catPickGrid">
       <div class="cat-pick-section">הוצאות</div>${expCats.map(btn).join('')}
       <div class="cat-pick-section">הכנסות</div>${incCats.map(btn).join('')}
-      <button class="cat-pick-btn cat-pick-none" onclick="_txPickCat('')">— הסר קטגוריה —</button>
+      <button class="cat-pick-btn cat-pick-none" onclick="_txPickCat('')">ללא קטגוריה</button>
     </div>`
   _txCatPickHandler = onPick || (catId => setTxCategory(txId, catId))
-  _txCatPickSheet = (typeof UK_sheet === 'function') ? UK_sheet({ title: 'בחר קטגוריה', content: html }) : null
+  _txCatPickSheet = (typeof UK_sheet === 'function') ? UK_sheet({ title: 'קטגוריה', content: html }) : null
 }
 
 function _txPickCat(catId) {
@@ -607,38 +588,34 @@ function setTxCategory(txId, catId) {
   const txs = getTransactions()
   const tx = txs.find(t => t.id === txId)
   if (!tx) return
-  tx.categoryId = catId || ''
-  if (catId) tx.categorySource = 'manual'
-  else delete tx.categorySource
-  DB.set('finTransactions', txs)
-  if (typeof UK_haptic === 'function') UK_haptic('tap')
-  _drawTxTable()
-  if (typeof renderDashboard === 'function' && typeof _currentScreen !== 'undefined' && _currentScreen === 'dashboard') renderDashboard()
+  const undo = undoable(['finTransactions'], () => {
+    tx.categoryId = catId || ''
+    if (catId) tx.categorySource = 'manual'
+    else delete tx.categorySource
+    DB.set('finTransactions', txs)
+  })
+  UK_haptic('tap')
+  refreshScreen()
   const cat = catId ? getCategoryById(catId) : null
-  const label = cat ? cat.name : 'ללא קטגוריה'
-  let similar = 0
-  if (catId && tx.vendor && typeof normalizeVendorForAutocat === 'function') {
-    const target = normalizeVendorForAutocat(tx.vendor)
-    similar = txs.filter(t => t.id !== txId && !t.categoryId && t.type !== 'transfer' && t.vendor && normalizeVendorForAutocat(t.vendor) === target).length
-  }
-  if (similar > 0) {
-    toast(`סווג כ-${label}`, { type: 'success', action: { label: `החל על ${similar} דומות`, onClick: () => {
+  const target = cat && tx.vendor ? normalizeVendorForAutocat(tx.vendor) : ''
+  const similar = !target ? 0 : txs.filter(t => t.id !== txId && !t.categoryId && t.type !== 'transfer' && t.vendor && normalizeVendorForAutocat(t.vendor) === target).length
+  toast(cat ? `הקטגוריה: ${cat.name}` : 'הקטגוריה הוסרה', { type: 'success', action: !similar ? { label: 'בטל', onClick: undo } : {
+    label: similar === 1 ? 'גם לעסקה הדומה' : `גם ל-${similar} הדומות`,
+    onClick: () => {
       const all = getTransactions()
-      const n = propagateCategoryToSimilar(all, tx.vendor, catId, txId)
-      DB.set('finTransactions', all)
-      _drawTxTable()
-      toast(`סווגו ${n} עסקאות דומות`, { type: 'success' })
-    } } })
-  } else {
-    toast(`סווג כ-${label}`, { type: 'success' })
-  }
+      let n = 0
+      const back = undoable(['finTransactions'], () => { n = propagateCategoryToSimilar(all, tx.vendor, catId, txId); DB.set('finTransactions', all) })
+      refreshScreen()
+      showPropagateToast(n, back)
+    },
+  } })
 }
 
 // ===== BULK ACTIONS =====
 async function bulkDelete() {
   const ids = [..._txSelected]
   if (!ids.length) return
-  if (!await confirmDialog(`למחוק ${ids.length} עסקאות?`, { danger: true, confirmText: 'מחק' })) return
+  if (!await confirmDialog(`למחוק ${countOf(ids.length, 'עסקה אחת', 'עסקאות')}?`, { danger: true, confirmText: 'מחיקה' })) return
   const undo = undoable(['finTransactions'], () => DB.set('finTransactions', getTransactions().filter(t => !_txSelected.has(t.id))))
   _txSelected.clear(); _txSelectMode = false
   _drawTxTable(); _renderTxSelectToolbar()
@@ -651,18 +628,20 @@ function bulkRecategorize() {
   openTxCategoryPicker(null, catId => {
     const txs = getTransactions()
     let n = 0
-    txs.forEach(t => {
-      if (!_txSelected.has(t.id) || t.categoryId === (catId || '')) return
-      t.categoryId = catId || ''
-      if (catId) t.categorySource = 'manual'; else delete t.categorySource
-      n++
+    const undo = undoable(['finTransactions'], () => {
+      txs.forEach(t => {
+        if (!_txSelected.has(t.id) || t.categoryId === (catId || '')) return
+        t.categoryId = catId || ''
+        if (catId) t.categorySource = 'manual'; else delete t.categorySource
+        n++
+      })
+      DB.set('finTransactions', txs)
     })
-    DB.set('finTransactions', txs)
     _txSelected.clear(); _txSelectMode = false
-    _drawTxTable(); _renderTxSelectToolbar()
-    if (typeof renderDashboard === 'function') renderDashboard()
+    refreshScreen()
     const cat = catId ? getCategoryById(catId) : null
-    toast(`${n} עסקאות סווגו כ-${cat ? cat.name : 'ללא קטגוריה'}`, { type: 'success' })
+    toast(cat ? `${countOf(n, 'עסקה אחת עברה', 'עסקאות עברו')} לקטגוריה ${cat.name}` : `${countOf(n, 'עסקה אחת נשארה', 'עסקאות נשארו')} ללא קטגוריה`,
+      { type: 'success', action: { label: 'בטל', onClick: undo } })
   })
 }
 
@@ -715,26 +694,21 @@ function _wireTxSwipe() {
 function _openTxSwipeActions(id) {
   if (typeof UK_sheet !== 'function') { openEditModal(id); return }
   UK_sheet({
-    title: 'פעולות',
+    title: 'מה לעשות עם העסקה?',
     actions: [
-      { label: 'ערוך', onClick: () => { openEditModal(id) } },
-      { label: 'סווג', onClick: () => { openTxCategoryPicker(id) } },
-      { label: 'מחק', className: 'btn-danger', onClick: () => { _deleteTxById(id) } },
+      { label: 'עריכה', onClick: () => { openEditModal(id) } },
+      { label: 'קטגוריה', onClick: () => { openTxCategoryPicker(id) } },
+      { label: 'מחיקה', className: 'btn-danger', onClick: () => { _deleteTxById(id) } },
     ],
   })
 }
 
 async function _deleteTxById(id) {
-  if (!await confirmDialog('למחוק עסקה זו?', { danger: true, confirmText: 'מחק' })) return
-  const snapshot = getTransactions().find(t => t.id === id)
-  DB.set('finTransactions', getTransactions().filter(t => t.id !== id))
-  _drawTxTable()
-  if (typeof renderDashboard === 'function') renderDashboard()
-  toast('העסקה נמחקה', { type: 'success', action: snapshot ? { label: 'בטל', onClick: () => {
-    const cur = getTransactions()
-    if (!cur.some(t => t.id === id)) { cur.push(snapshot); DB.set('finTransactions', cur) }
-    _drawTxTable(); if (typeof renderDashboard === 'function') renderDashboard()
-  } } : null })
+  if (!await confirmDialog('למחוק את העסקה?', { danger: true, confirmText: 'מחיקה' })) return false
+  const undo = undoable(['finTransactions'], () => DB.set('finTransactions', getTransactions().filter(t => t.id !== id)))
+  refreshScreen()
+  toast('העסקה נמחקה', { type: 'success', action: { label: 'בטל', onClick: undo } })
+  return true
 }
 
 async function openMergeRecurringModal() {

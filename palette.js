@@ -18,22 +18,20 @@ function CP_open() {
 
 function CP_close() { if (_cpSheet) { _cpSheet.close(); _cpSheet = null } }
 
-function _cpEsc(s) { return escHtml(s) }
-
 function CP_render(q) {
   q = (q || '').trim()
   const ql = q.toLowerCase()
   const items = []
 
   const actions = [
-    { icon: '+', label: 'עסקה חדשה', run: () => { CP_close(); if (typeof addManualTransaction === 'function') addManualTransaction() } },
-    { icon: uiIcon('download', 15), label: 'ייבוא דוח', run: () => { CP_close(); navigate('import') } },
-    { icon: uiIcon('cloud', 15), label: 'גיבוי ל-Drive', run: () => { CP_close(); if (typeof driveBackup === 'function') driveBackup() } },
-    { icon: uiIcon('moon', 15), label: 'החלף ערכת נושא (בהיר/כהה)', run: () => { UK_setTheme(_UK_resolveTheme(UK_getTheme()) === 'light' ? 'dark' : 'light') } },
-    { icon: uiIcon('eyeoff', 15), label: 'הסתר/הצג סכומים', run: () => { UK_togglePrivacy() } },
+    { icon: '+', label: 'עסקה חדשה', run: () => { CP_close(); addManualTransaction() } },
+    { icon: uiIcon('download', 15), label: 'ייבוא דוחות', run: () => { CP_close(); navigate('import') } },
+    { icon: uiIcon('cloud', 15), label: 'גיבוי ל-Drive', run: () => { CP_close(); driveBackup() } },
+    { icon: uiIcon('moon', 15), label: 'מראה בהיר או כהה', run: () => { UK_setTheme(_UK_resolveTheme(UK_getTheme()) === 'light' ? 'dark' : 'light') } },
+    { icon: uiIcon('eyeoff', 15), label: UK_isPrivacy() ? 'הצגת הסכומים' : 'הסתרת הסכומים', run: () => { UK_togglePrivacy() } },
   ]
   if (typeof SCREENS !== 'undefined') {
-    SCREENS.forEach(s => actions.push({ icon: uiIcon('file', 15), label: 'מעבר: ' + SCREEN_NAMES[s], run: () => { CP_close(); navigate(s) } }))
+    SCREENS.forEach(s => actions.push({ icon: uiIcon('file', 15), label: 'מעבר אל ' + SCREEN_NAMES[s], run: () => { CP_close(); navigate(s) } }))
   }
   actions.forEach(a => { if (!q || a.label.toLowerCase().includes(ql)) items.push(a) })
 
@@ -42,17 +40,16 @@ function CP_render(q) {
     const seen = new Set()
     let added = 0
     for (const t of getTransactions()) {
-      const vn = (typeof resolveVendor === 'function' ? resolveVendor(t.vendor, t.amount, (typeof getTxAliasDay === 'function' ? getTxAliasDay(t) : undefined)) : t.vendor) || t.vendor || ''
+      const vn = resolveVendor(t.vendor, t.amount, getTxAliasDay(t)) || t.vendor || ''
       if (vn && vn.toLowerCase().includes(ql) && !seen.has(vn)) {
         seen.add(vn)
-        const av = (typeof UK_vendorAvatar === 'function') ? UK_vendorAvatar(vn, { size: 26 }) : uiIcon('search', 15)
-        items.push({ html: av, label: vn, sub: 'חיפוש עסקאות', run: () => { CP_close(); CP_gotoTxSearch(vn) } })
+        items.push({ html: UK_vendorAvatar(vn, { size: 26 }), label: vn, sub: 'העסקאות של הספק', run: () => { CP_close(); CP_gotoTxSearch(vn) } })
         if (++added >= 6) break
       }
     }
     if (typeof getCategories === 'function') {
       getCategories().forEach(c => {
-        if (c.name.toLowerCase().includes(ql)) items.push({ icon: uiIcon('tag', 15), label: c.name, sub: 'סנן לפי קטגוריה', run: () => { CP_close(); CP_gotoCategory(c.id) } })
+        if (c.name.toLowerCase().includes(ql)) items.push({ icon: uiIcon('tag', 15), label: c.name, sub: 'העסקאות בקטגוריה', run: () => { CP_close(); CP_gotoCategory(c.id) } })
       })
     }
   }
@@ -65,7 +62,7 @@ function CP_render(q) {
     ? items.map((it, i) => `
       <button class="cp-item ${i === _cpActive ? 'active' : ''}" onmouseenter="_cpActive=${i};CP_syncActive()" onclick="CP_runIndex(${i})">
         <span class="cp-ic">${it.html || it.icon || ''}</span>
-        <span class="cp-label">${_cpEsc(it.label)}</span>
+        <span class="cp-label">${escHtml(it.label)}</span>
         ${it.sub ? `<span class="cp-sub">${it.sub}</span>` : ''}
       </button>`).join('')
     : '<div class="cp-empty">אין תוצאות</div>'
@@ -117,7 +114,7 @@ function CP_showHelp() {
     ['G ואז S', 'הגדרות'],
     ['?', 'רשימת הקיצורים'],
   ]
-  const html = `<div class="cp-help">${rows.map(r => `<div class="cp-help-row"><kbd>${_cpEsc(r[0])}</kbd><span>${_cpEsc(r[1])}</span></div>`).join('')}</div>`
+  const html = `<div class="cp-help">${rows.map(r => `<div class="cp-help-row"><kbd>${escHtml(r[0])}</kbd><span>${escHtml(r[1])}</span></div>`).join('')}</div>`
   UK_sheet({ title: 'קיצורי מקלדת', content: html })
 }
 

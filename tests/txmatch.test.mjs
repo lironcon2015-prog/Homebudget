@@ -5,7 +5,7 @@ import { loadApp } from './helpers.mjs'
 const ctx = loadApp(['txmatch.js'])
 const {
   txmAgorot, txmVendorKey, txmTokenOverlap, txmVendorTokens, txmRowSignature,
-  txmRecord, txmScorePair, reconcileTransactions, txmAddMonths, txmMonthDiff,
+  txmRecord, txmScorePair, reconcileTransactions, txmMonthDiff,
   txmExplain,
 } = ctx
 
@@ -217,8 +217,6 @@ test('identical raw rows match by signature with no scoring at all', () => {
 })
 
 test('month arithmetic wraps years correctly', () => {
-  assert.equal(txmAddMonths('2026-12', 1), '2027-01')
-  assert.equal(txmAddMonths('2026-01', -1), '2025-12')
   assert.equal(txmMonthDiff('2025-12', '2026-01'), 1)
 })
 

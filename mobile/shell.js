@@ -27,7 +27,7 @@ function M_openMore() {
     <button class="m-more-row" onclick="M_openDriveBackup()">
       <span class="m-more-ic">${uiIcon('cloud', 18)}</span>
       <span class="m-more-label">גיבוי וסנכרון (Google Drive)</span>
-      <span class="m-more-status ${driveOn ? 'pos' : ''}">${driveOn ? 'מחובר ✓' : 'התחבר'}</span>
+      <span class="m-more-status ${driveOn ? 'pos' : ''}">${driveOn ? 'מחובר ✓' : 'לא מחובר'}</span>
     </button>`
   const content = `<div class="m-more-list">${rows}${driveRow}</div>`
   if (typeof UK_sheet === 'function') {

@@ -141,6 +141,9 @@ function _xlFormatCol(ws, col, z, fromRow, toRow) {
   }
 }
 
+// "חודש נוכחי" means nothing a month later, so a report carries its dates.
+function _reportPeriodText(p) { return `${formatDate(p.start)} עד ${formatDate(p.end)}` }
+
 function _xlDate(iso) {
   if (!iso) return ''
   const [y, m, dd] = String(iso).split('-').map(Number)
@@ -164,7 +167,7 @@ function _xlFinishSheet(ws, { cols, headerRow = 0, lastCol = 0, lastRow = 0, aut
 }
 
 function _xlSummarySheet(d) {
-  const label = d.period.label || `${d.period.start} – ${d.period.end}`
+  const label = _reportPeriodText(d.period)
   const aoa = [
     ['דוח פיננסי – כספים'],
     [`תקופה: ${label}`],
@@ -323,7 +326,7 @@ async function exportExcel() {
   wb.Workbook = { Views: [{ RTL: true }] }
   wb.Props = {
     Title: 'דוח פיננסי – כספים',
-    Subject: d.period.label || `${d.period.start} – ${d.period.end}`,
+    Subject: _reportPeriodText(d.period),
     Application: 'כספים',
   }
 
@@ -369,7 +372,7 @@ function printReport() {
 
   const kpis = [
     ['הכנסות', f(d.income)],
-    ['הוצאות (ברוטו)', f(d.expenses)],
+    ['הוצאות', f(d.expenses)],
   ]
   if (d.refunds > 0) kpis.push(['החזרים', f(d.refunds)])
   kpis.push(['נטו', f(d.net)], ['אחוז חיסכון', savingsRate + '%'])
@@ -386,7 +389,7 @@ function printReport() {
     <div class="report">
       <div class="report-head">
         <h1>דוח פיננסי – כספים</h1>
-        <div class="report-meta">תקופה: ${d.period.label || (d.period.start + ' – ' + d.period.end)} · הופק: ${generated}</div>
+        <div class="report-meta">${_reportPeriodText(d.period)} · הופק ב-${generated}</div>
       </div>
       <div class="report-summary">
         ${kpis.map(([k, v]) => `<div class="report-kpi"><span>${k}</span><strong>${v}</strong></div>`).join('')}

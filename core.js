@@ -69,12 +69,7 @@ function isCountedIncome(t)  { return isPLTransaction(t) && t.amount > 0 && t.ty
 function isCountedExpense(t) { return isPLTransaction(t) && t.amount < 0 && t.type !== 'transfer' }
 function isCountedRefund(t)  { return isPLTransaction(t) && t.type === 'refund' && t.amount > 0 }
 
-function countedExpenseAmount(t) {
-  if (!isPLTransaction(t)) return 0
-  if (t.type === 'refund' && t.amount > 0) return 0
-  if (t.amount < 0 && t.type !== 'transfer') return Math.abs(t.amount)
-  return 0
-}
+function countedExpenseAmount(t) { return isCountedExpense(t) ? -t.amount : 0 }
 
 // Positive = money that came back. A refund row with a NEGATIVE amount is a
 // mislabelled outflow and stays on the expense side (see countedExpenseAmount).
@@ -83,7 +78,6 @@ function countedRefundAmount(t) { return isCountedRefund(t) ? t.amount : 0 }
 function sumIncome(txs)   { return txs.filter(isCountedIncome).reduce((s,t)=>s+t.amount,0) }
 function sumExpenses(txs) { return txs.reduce((s,t)=>s+countedExpenseAmount(t),0) }
 function sumRefunds(txs)  { return txs.reduce((s,t)=>s+countedRefundAmount(t),0) }
-function sumNet(txs)      { return sumIncome(txs) - sumExpenses(txs) + sumRefunds(txs) }
 
 // ===== "HIDDEN SAVINGS" — expense categories tagged isSavings =====
 // A user can mark any expense category as isSavings=true via the category
@@ -579,20 +573,8 @@ function _onDateMaskInput(input) {
   input.value = out
 }
 
-// Renders a masked dd/mm/yyyy text input. `cb` is the global function name
-// to call on commit (with the ISO string). `extra` is appended HTML attrs
-// (e.g., id, class, style). The change event fires only when the value
-// parses to a valid ISO (or empty).
-function dmyDateInput(value, cb, extra) {
-  const dmy = _isoToDmy(value)
-  const cls = (extra && /class=/.test(extra)) ? '' : ' class="form-input dmy-input"'
-  return `<input type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" value="${dmy}"
-    oninput="_onDateMaskInput(this)"
-    onchange="${cb}(_dmyToIso(this.value), this)"${cls} ${extra||''}>`
-}
 // =====
 function _startOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1) }
-function _endOfMonth(d) { return new Date(d.getFullYear(), d.getMonth()+1, 0) }
 
 function periodPresets() {
   const now = new Date()
@@ -799,7 +781,6 @@ function monthsInPeriod(p) {
   return out
 }
 
-
 // ===== BALANCES =====
 // "Liquid" accounts are those whose balance represents immediate purchasing power
 // (checking, cash, credit_card debt). Savings & investments are tracked separately.
@@ -899,29 +880,11 @@ function cashFlow(all, period) {
   }
 }
 
-function getLiquidBalance(uptoDateISO = null) {
-  return getAccounts().filter(isLiquidAccount).reduce((s, a) => s + getAccountBalance(a.id, uptoDateISO), 0)
-}
-
 // Balance across P&L accounts only (checking + cash). Accurate because it
 // mirrors the bank statements directly — unlike CC balances which depend on
 // timing that the app can't observe.
 function getCheckingCashBalance(uptoDateISO = null) {
   return getAccounts().filter(a => PL_ACCOUNT_TYPES.has(a.type)).reduce((s, a) => s + getAccountBalance(a.id, uptoDateISO), 0)
-}
-
-function getLiquidBalanceTrend(months) {
-  const cutoffs = months.map(mo => {
-    const [y, m] = mo.split('-').map(Number)
-    return _iso(new Date(y, m, 0))
-  })
-  const liquid = getAccounts().filter(isLiquidAccount)
-  const totals = cutoffs.map(() => 0)
-  for (const a of liquid) {
-    const series = getAccountBalanceSeries(a.id, cutoffs)
-    series.forEach((v, i) => { totals[i] += v })
-  }
-  return months.map((mo, i) => ({ month: mo, balance: totals[i] }))
 }
 
 // Flow to/from a specific account during a period.
@@ -1313,35 +1276,6 @@ function saveVendorAliases(list) {
   _vendorAliasIdx = null
 }
 function invalidateVendorAliasCache() { _vendorAliasIdx = null }
-
-function _aliasHasAmountFilter(a) {
-  return typeof a.amountMin === 'number' || typeof a.amountMax === 'number'
-}
-
-function _aliasHasDayFilter(a) {
-  return typeof a.dayMin === 'number' || typeof a.dayMax === 'number'
-}
-
-function _aliasAmountMatches(a, amount) {
-  const hasMin = typeof a.amountMin === 'number'
-  const hasMax = typeof a.amountMax === 'number'
-  if (!hasMin && !hasMax) return true
-  if (typeof amount !== 'number') return false
-  const abs = Math.abs(amount)
-  if (hasMin && abs < a.amountMin) return false
-  if (hasMax && abs > a.amountMax) return false
-  return true
-}
-
-function _aliasDayMatches(a, day) {
-  const hasMin = typeof a.dayMin === 'number'
-  const hasMax = typeof a.dayMax === 'number'
-  if (!hasMin && !hasMax) return true
-  if (typeof day !== 'number' || isNaN(day)) return false
-  if (hasMin && day < a.dayMin) return false
-  if (hasMax && day > a.dayMax) return false
-  return true
-}
 
 // Day-of-month for an alias check. Prefers chargeDate (issuer-supplied billing
 // day) over tx.date so CC bills with explicit charge dates align with the

@@ -72,22 +72,26 @@ function _UK_readable(hex, other, to) {
 
 // Any colour can be picked, and it is used both as text and behind white text.
 // Orange behind white is 2:1, so each use gets the nearest shade that reads.
-function _UK_applyAccent() {
-  const root = document.documentElement
-  const hex = UK_getAccent()
-  const vars = {}
-  if (/^#[0-9a-f]{6}$/i.test(hex)) {
-    const light = root.dataset.theme === 'light'
-    const solid = _UK_readable(hex, '#ffffff', 0)
-    vars['--accent'] = light ? _UK_readable(hex, '#eef0f5', 0) : _UK_readable(hex, '#15161d', 255)
-    vars['--accent-solid'] = solid
-    vars['--accent-dim'] = _UK_hexToRgba(hex, light ? 0.10 : 0.15)
-    vars['--brand-gradient'] = `linear-gradient(120deg, ${solid} 0%, ${_UK_mix(solid, 0, .2)} 100%)`
-    vars['--brand-veil'] = `linear-gradient(150deg, ${_UK_hexToRgba(hex, .18)} 0%, ${_UK_hexToRgba(hex, .08)} 100%)`
+function _UK_accentVars(hex, light) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return {}
+  const solid = _UK_readable(hex, '#ffffff', 0)
+  return {
+    '--accent': light ? _UK_readable(hex, '#eef0f5', 0) : _UK_readable(hex, '#15161d', 255),
+    '--accent-solid': solid,
+    '--accent-dim': _UK_hexToRgba(hex, light ? 0.10 : 0.15),
+    '--brand-gradient': `linear-gradient(120deg, ${solid} 0%, ${_UK_mix(solid, 0, .2)} 100%)`,
+    '--brand-veil': `linear-gradient(150deg, ${_UK_hexToRgba(hex, .18)} 0%, ${_UK_hexToRgba(hex, .08)} 100%)`,
   }
+}
+function _UK_applyAccent() {
+  const root = document.documentElement, hex = UK_getAccent()
+  const vars = _UK_accentVars(hex, root.dataset.theme === 'light')
   for (const n of ['--accent', '--accent-solid', '--accent-dim', '--brand-gradient', '--brand-veil']) {
     if (vars[n]) root.style.setProperty(n, vars[n]); else root.style.removeProperty(n)
   }
+  // For the script in the page's head, so the next start paints them right away.
+  if (hex) localStorage.setItem('uiAccentVars', JSON.stringify({ light: _UK_accentVars(hex, true), dark: _UK_accentVars(hex, false) }))
+  else localStorage.removeItem('uiAccentVars')
 }
 
 function UK_setAccent(hex) {
@@ -168,10 +172,11 @@ function UK_sheet(opts = {}) {
   box.setAttribute('aria-modal', 'true')
 
   if (title) {
+    box.setAttribute('aria-label', title)
     const h = document.createElement('div')
     h.className = 'modal-header'
-    h.innerHTML = '<h3></h3><button class="modal-close" aria-label="סגור">✕</button>'
-    h.querySelector('h3').textContent = title
+    h.innerHTML = '<h3></h3><button class="modal-close" aria-label="סגירה">✕</button>'
+    h.querySelector('h3').innerHTML = moneyHTML(title)
     h.querySelector('.modal-close').onclick = () => close()
     box.appendChild(h)
   }
@@ -199,7 +204,7 @@ function UK_sheet(opts = {}) {
   const close = () => {
     document.removeEventListener('keydown', onKey)
     overlay.remove()
-    if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus()
+    _returnFocus(lastFocused)
     if (onClose) onClose()
   }
   const onKey = e => {
@@ -284,14 +289,27 @@ function UK_onPullToRefresh(target, asyncFn) {
   })
 }
 
+// Smooth, unless the device asks for less motion.
+function UK_scrollTo(el) {
+  el?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
+}
+
+// ===== KEYBOARD =====
+// A card or a row that acts as a button without being one: Enter and Space press it.
+document.addEventListener('keydown', e => {
+  if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.matches?.('[role="button"]:not(button)')) return
+  e.preventDefault()
+  e.target.click()
+})
+
 // ===== FAB (mobile quick actions) =====
 let _UK_fabSheet = null
 function UK_openFab() {
   UK_haptic('tap')
   const html = `<div class="fab-actions">
     <button class="fab-action" onclick="_UK_fabAct('tx')"><span class="fab-action-ic">+</span> עסקה חדשה</button>
-    <button class="fab-action" onclick="_UK_fabAct('import')"><span class="fab-action-ic">${uiIcon('download', 15)}</span> ייבוא דוח</button>
-    <button class="fab-action" onclick="_UK_fabAct('privacy')"><span class="fab-action-ic">${uiIcon(UK_isPrivacy() ? 'eye' : 'eyeoff', 15)}</span> ${UK_isPrivacy() ? 'הצג סכומים' : 'הסתר סכומים'}</button>
+    <button class="fab-action" onclick="_UK_fabAct('import')"><span class="fab-action-ic">${uiIcon('download', 15)}</span> ייבוא דוחות</button>
+    <button class="fab-action" onclick="_UK_fabAct('privacy')"><span class="fab-action-ic">${uiIcon(UK_isPrivacy() ? 'eye' : 'eyeoff', 15)}</span> ${UK_isPrivacy() ? 'הצגת הסכומים' : 'הסתרת הסכומים'}</button>
   </div>`
   _UK_fabSheet = UK_sheet({ title: 'פעולה מהירה', content: html })
 }

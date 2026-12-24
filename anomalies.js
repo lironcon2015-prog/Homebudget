@@ -82,44 +82,44 @@ function setDismissedAnomalies(s) { DB.set('finDismissedAnomalies', [...s]) }
 function getAnomVendorMutes() { return DB.getObj('finAnomVendorMutes', {}) }
 function setAnomVendorMutes(o) { DB.set('finAnomVendorMutes', o) }
 function _anomMuteKey(a) { return a && a.vendorKey ? `${a.rule}:${a.vendorKey}` : '' }
-function ANOM_resetMutes() {
-  DB.set('finAnomVendorMutes', {})
-  DB.set('finDismissedAnomalies', [])
-  if (typeof toast === 'function') toast('ההשתקות אופסו')
+// Every answer to an alert can be taken back: it hides the row for good.
+function _anomChange(text, change) {
+  const undo = undoable(['finDismissedAnomalies', 'finAnomVendorMutes'], change)
   if (ANOM_reviewSheet) ANOM_renderReviewBody()
-  if (typeof renderDashboard === 'function') renderDashboard()
+  refreshScreen()
+  toast(text, { type: 'success', action: { label: 'בטל', onClick: () => { undo(); if (ANOM_reviewSheet) ANOM_renderReviewBody() } } })
+}
+function ANOM_resetMutes() {
+  _anomChange('כל ההתראות שסומנו כתקינות חזרו', () => {
+    DB.set('finAnomVendorMutes', {})
+    DB.set('finDismissedAnomalies', [])
+  })
 }
 function ANOM_muteCount() { return Object.keys(getAnomVendorMutes()).filter(k => getAnomVendorMutes()[k] >= ANOM_CONFIG.vendorMuteAfter).length }
 
 let ANOM_reviewSheet = null
 let ANOM_reviewKeys = []
 
+function _anomDismiss(list) {
+  const seen = getDismissedAnomalies(), mutes = getAnomVendorMutes()
+  list.forEach(({ key, muteKey }) => {
+    seen.add(key)
+    if (muteKey) mutes[muteKey] = (mutes[muteKey] || 0) + 1
+  })
+  setAnomVendorMutes(mutes)
+  setDismissedAnomalies(seen)
+}
+
 function ANOM_dismiss(key, muteKey) {
-  const s = getDismissedAnomalies()
-  s.add(key)
-  setDismissedAnomalies(s)
-  if (muteKey) {
-    const m = getAnomVendorMutes()
-    m[muteKey] = (m[muteKey] || 0) + 1
-    setAnomVendorMutes(m)
-  }
-  if (typeof UK_haptic === 'function') UK_haptic('tap')
-  if (ANOM_reviewSheet) ANOM_renderReviewBody()
-  if (typeof renderDashboard === 'function') renderDashboard()
+  UK_haptic('tap')
+  _anomChange('סומן כתקין', () => _anomDismiss([{ key, muteKey }]))
 }
 
 function ANOM_dismissAllReview() {
-  const s = getDismissedAnomalies()
-  const m = getAnomVendorMutes()
-  ANOM_reviewKeys.forEach(({ key, muteKey }) => {
-    s.add(key)
-    if (muteKey) m[muteKey] = (m[muteKey] || 0) + 1
-  })
-  setAnomVendorMutes(m)
-  setDismissedAnomalies(s)
-  if (typeof UK_haptic === 'function') UK_haptic('success')
+  const list = ANOM_reviewKeys
+  UK_haptic('success')
   if (ANOM_reviewSheet) { ANOM_reviewSheet.close(); ANOM_reviewSheet = null }
-  if (typeof renderDashboard === 'function') renderDashboard()
+  _anomChange(countOf(list.length, 'התראה אחת סומנה כתקינה', 'התראות סומנו כתקינות'), () => _anomDismiss(list))
 }
 
 // ===== helpers =====
@@ -572,13 +572,13 @@ function ANOM_detect() {
 
 // ===== AI double-check =====
 async function ANOM_askAI() {
-  const apiKey = (typeof getApiKey === 'function') ? getApiKey() : null
-  if (!apiKey) { if (typeof toast === 'function') toast('חסר מפתח Gemini API – הזן בהגדרות', { type: 'error' }); return }
+  const apiKey = getApiKey()
+  if (!apiKey) { toast('לבדיקה עם AI צריך מפתח Gemini', { type: 'error', action: { label: 'להגדרות', onClick: () => { ANOM_reviewSheet?.close(); openSettingsTab('api') } } }); return }
   const resultEl = document.getElementById('anomAIResult')
-  if (resultEl) resultEl.innerHTML = `<div class="anom-ai-loading">${uiIcon('clock', 14)} בודק עם AI…</div>`
+  if (resultEl) resultEl.innerHTML = `<div class="anom-ai-loading">${uiIcon('clock', 14)} הבדיקה עם AI נמשכת…</div>`
   const list = ANOM_detect()
   if (!list.length) { if (resultEl) resultEl.innerHTML = ''; return }
-  const allTx = (typeof getTransactions === 'function') ? getTransactions() : []
+  const allTx = getTransactions()
   // The vendor's real history, matched on the SAME normalized key the detector
   // grouped by. Matching on the first word of the display name (what this did
   // before) is near-useless in Hebrew, where that word is usually generic:
@@ -586,7 +586,7 @@ async function ANOM_askAI() {
   // the model as this vendor's past. The model then reasoned confidently about
   // history that never happened — which is what read as hallucination.
   const lines = list.slice(0, 20).map(a => {
-    const peers = a.vendorKey && typeof _txVendorKey === 'function'
+    const peers = a.vendorKey
       ? allTx.filter(t => t.date < a.date && t.id !== a.txId && _txVendorKey(t) === a.vendorKey)
       : []
     const amts = peers.filter(t => t.amount < 0).map(t => Math.abs(t.amount))
@@ -615,14 +615,14 @@ async function ANOM_askAI() {
 ${lines}`
   try {
     const body = { contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 8192 } }
-    const data = await (typeof callGemini === 'function' ? callGemini(apiKey, body) : Promise.reject(new Error('callGemini not available')))
+    const data = await callGemini(apiKey, body)
     const allParts = data.candidates?.[0]?.content?.parts || []
     let text = ''
     for (const p of allParts) { if (!p.thought && p.text) { text = p.text; break } }
     if (!text) text = allParts.filter(p => !p.thought).map(p => p.text || '').join('')
-    if (resultEl) resultEl.innerHTML = `<div class="anom-ai-result">${(typeof _insEsc === 'function' ? _insEsc(text) : text).replace(/\n/g, '<br>').replace(/(^|<br>)\s*(לא מוצדק|מוצדק|ייתכן)/g, '$1<b>$2</b>')}</div>`
+    if (resultEl) resultEl.innerHTML = `<div class="anom-ai-result">${escHtml(text).replace(/\n/g, '<br>').replace(/(^|<br>)\s*(לא מוצדק|מוצדק|ייתכן)/g, '$1<b>$2</b>')}</div>`
   } catch (err) {
-    if (resultEl) resultEl.innerHTML = `<div class="anom-ai-error">שגיאת AI: ${err.message}</div>`
+    if (resultEl) resultEl.innerHTML = `<div class="anom-ai-error">הבדיקה עם AI לא הצליחה. ${escHtml(err.message)}</div>`
   }
 }
 
@@ -630,7 +630,7 @@ ${lines}`
 // Anomaly keys/vendors can contain Hebrew/quotes that break inline onclick
 // strings, so render-time we map a safe idx ('r0','r1'…) → anomaly and the
 // handlers look it up.
-const _ANOM_SEV_CLS = { high: 'sev-high', med: 'sev-med', low: 'sev-low' }
+const _ANOM_SEV = { high: ['sev-high', 'חשוב לבדוק'], med: ['sev-med', 'כדאי לבדוק'], low: ['sev-low', 'לידיעה'] }
 let ANOM_rowMap = {}
 
 function ANOM_actIdx(idx) {
@@ -656,16 +656,17 @@ function ANOM_goToTxCategory(catId, dateIso) {
 }
 
 function _anomRowHTML(a, idx) {
-  return `<div class="ins-anom-row" onclick="ANOM_actIdx('${idx}')">
-    <span class="ins-anom-sev"><i class="sev-dot ${_ANOM_SEV_CLS[a.severity] || 'sev-low'}" title="חומרה: ${a.severity || 'low'}"></i></span>
-    <div class="ins-anom-main">
-      <div class="ins-anom-vendor">${_insEsc(a.vendor)} <span class="ins-anom-tag">${_insEsc(a.title)}</span></div>
-      <div class="ins-anom-detail">${_insEsc(a.detail)} · ${formatDate(a.date)}</div>
-    </div>
-    <div class="ins-anom-side">
+  const [cls, meaning] = _ANOM_SEV[a.severity] || _ANOM_SEV.low
+  return `<div class="ins-anom-row">
+    <button type="button" class="ins-anom-open" onclick="ANOM_actIdx('${idx}')">
+      <i class="sev-dot ${cls}" role="img" aria-label="${meaning}" title="${meaning}"></i>
+      <span class="ins-anom-main">
+        <span class="ins-anom-vendor">${escHtml(a.vendor)} <span class="ins-anom-tag">${escHtml(a.title)}</span></span>
+        <span class="ins-anom-detail">${moneyHTML(a.detail)} · ${formatDate(a.date)}</span>
+      </span>
       <span class="ins-anom-amt expense-color">${formatCurrency(Math.abs(a.amount))}</span>
-      <button class="ins-anom-ok" onclick="event.stopPropagation();ANOM_dismissIdx('${idx}')">תקין</button>
-    </div>
+    </button>
+    <button type="button" class="ins-anom-ok" aria-label="סימון ${escAttr(a.vendor)} כתקין" onclick="ANOM_dismissIdx('${idx}')">תקין</button>
   </div>`
 }
 
@@ -675,15 +676,12 @@ function ANOM_cardHTML() {
   if (!list.length) return ''
   list.forEach((a, i) => { ANOM_rowMap['c' + i] = a })   // 'c' prefix so it won't clobber the review map
   const n = list.length
-  const more = n - ANOM_CONFIG.cardPreview
-  const preview = list.slice(0, ANOM_CONFIG.cardPreview)
   return `<div class="card ins-anomalies">
-    <div class="card-title ins-anom-titlerow" ${n > ANOM_CONFIG.cardPreview ? 'onclick="ANOM_openReview()"' : ''}>
+    <div class="card-title ins-anom-titlerow">
       <span>${uiIcon('siren', 14)} עסקאות לבדיקה · ${n}</span>
-      ${n > ANOM_CONFIG.cardPreview ? '<span class="ins-anom-expand">הצג הכל ›</span>' : ''}
+      ${n > ANOM_CONFIG.cardPreview ? `<button type="button" class="card-link" onclick="ANOM_openReview()">כל ה-${n} ›</button>` : ''}
     </div>
-    ${preview.map((a, i) => _anomRowHTML(a, 'c' + i)).join('')}
-    ${more > 0 ? `<button class="ins-anom-all" onclick="ANOM_openReview()">הצג עוד ${more} ›</button>` : ''}
+    ${list.slice(0, ANOM_CONFIG.cardPreview).map((a, i) => _anomRowHTML(a, 'c' + i)).join('')}
   </div>`
 }
 
@@ -694,7 +692,7 @@ const _ANOM_GROUPS = {
   'recurring-spike': 'spike', 'price-creep': 'spike', 'vendor-spike': 'spike', 'large-expense': 'spike',
   'category-spike': 'period', 'freq': 'period', 'missing-recurring': 'period',
 }
-const _ANOM_GROUP_LABELS = { all: 'הכל', dup: 'כפילויות', new: 'חדש', spike: 'קפיצות', period: 'תקופתי' }
+const _ANOM_GROUP_LABELS = { all: 'הכול', dup: 'כפילויות', new: 'חדש', spike: 'קפיצות', period: 'תקופתי' }
 let ANOM_reviewFilter = 'all'
 function ANOM_setReviewFilter(g) { ANOM_reviewFilter = g; ANOM_renderReviewBody() }
 
@@ -705,12 +703,11 @@ function ANOM_renderInto(id) {
 
 // ===== review sheet (full list + bulk dismiss) =====
 function ANOM_openReview() {
-  if (typeof UK_sheet !== 'function') { return }
   ANOM_reviewFilter = 'all'
   ANOM_reviewSheet = UK_sheet({
     title: 'עסקאות לבדיקה',
     content: '<div id="anomReviewBody"></div>',
-    onClose: () => { ANOM_reviewSheet = null; if (typeof renderDashboard === 'function') renderDashboard() },
+    onClose: () => { ANOM_reviewSheet = null; refreshScreen() },
   })
   ANOM_renderReviewBody()
 }
@@ -725,7 +722,7 @@ function ANOM_renderReviewBody() {
   full.forEach(a => { const g = _ANOM_GROUPS[a.rule] || 'period'; counts[g] = (counts[g] || 0) + 1 })
   const chips = ['all', 'dup', 'new', 'spike', 'period']
     .filter(g => g === 'all' || counts[g])
-    .map(g => `<button class="ins-anom-fchip ${ANOM_reviewFilter === g ? 'active' : ''}" onclick="ANOM_setReviewFilter('${g}')">${_ANOM_GROUP_LABELS[g]} ${counts[g] || 0}</button>`).join('')
+    .map(g => `<button type="button" class="ins-anom-fchip ${ANOM_reviewFilter === g ? 'active' : ''}" aria-pressed="${ANOM_reviewFilter === g}" onclick="ANOM_setReviewFilter('${g}')">${_ANOM_GROUP_LABELS[g]} ${counts[g] || 0}</button>`).join('')
 
   const list = ANOM_reviewFilter === 'all' ? full : full.filter(a => (_ANOM_GROUPS[a.rule] || 'period') === ANOM_reviewFilter)
   ANOM_reviewKeys = list.map(a => ({ key: a.key, muteKey: _anomMuteKey(a) }))
@@ -734,13 +731,13 @@ function ANOM_renderReviewBody() {
   body.innerHTML = `
     <div class="ins-anom-fchips">${chips}</div>
     <div class="ins-anom-reviewtop">
-      <span>${list.length} התראות</span>
+      <span>${countOf(list.length, 'התראה אחת', 'התראות')}</span>
       <div style="display:flex;gap:.5rem">
-        <button class="btn-ghost" onclick="ANOM_askAI()">בדוק עם AI</button>
-        <button class="btn-ghost" onclick="ANOM_dismissAllReview()">סמן הכל כתקין</button>
+        <button type="button" class="btn-ghost" onclick="ANOM_askAI()">בדיקה עם AI</button>
+        <button type="button" class="btn-ghost" onclick="ANOM_dismissAllReview()">הכול תקין</button>
       </div>
     </div>
-    ${muted ? `<div class="ins-anom-muted-note">${muted} כללים מושתקים לספקים שסימנת כתקינים <button class="btn-ghost" onclick="ANOM_resetMutes()">אפס</button></div>` : ''}
+    ${muted ? `<div class="ins-anom-muted-note"><span>${countOf(muted, 'סוג אחד של התראות', 'סוגי התראות')} לא מוצגים עוד, אחרי שסומנו כתקינים כמה פעמים.</span> <button type="button" class="btn-ghost" onclick="ANOM_resetMutes()">להציג שוב</button></div>` : ''}
     <div id="anomAIResult"></div>
     ${list.map((a, i) => _anomRowHTML(a, 'v' + i)).join('')}`
 }

@@ -87,7 +87,7 @@ async function openAccountForm(id) {
       { key: 'name', label: 'שם החשבון', value: acc.name, placeholder: 'למשל: עו"ש משותף' },
       ...(id ? [] : [{ key: 'type', label: 'סוג', type: 'select', value: acc.type, options: Object.entries(ACCOUNT_TYPE_NAMES) }]),
       { key: 'institution', label: 'בנק או חברה', value: acc.institution, placeholder: 'לא חובה' },
-      { key: 'openingBalance', label: 'יתרת פתיחה', type: 'number', value: acc.openingBalance || 0, show: isType('checking', 'cash'),
+      { key: 'openingBalance', label: 'יתרת פתיחה', type: 'number', money: true, value: acc.openingBalance || 0, show: isType('checking', 'cash'),
         hint: 'כמה היה בחשבון לפני העסקה הראשונה שיובאה.' },
       { key: 'billingDay', label: 'יום החיוב בחודש', type: 'number', value: acc.billingDay || 10, show: isType('credit_card'),
         hint: 'עסקאות מהיום הזה והלאה נספרות בחודש הבא.' },
@@ -201,7 +201,7 @@ function renderReconcileTable() {
   const gap = rows.find(r => r.gap)
   const checked = rows.filter(r => r.gap === 0)
   const summary = gap
-    ? `<p class="rec-summary is-gap">הפער מתחיל ב-${formatMonth(gap.month)}: בבנק ${formatCurrencyPlain(Math.abs(gap.gap))} ${gap.gap > 0 ? 'יותר' : 'פחות'} מאשר באפליקציה.</p>`
+    ? `<p class="rec-summary is-gap">הפער מתחיל ב-${formatMonth(gap.month)}: בבנק ${formatCurrency(Math.abs(gap.gap))} ${gap.gap > 0 ? 'יותר' : 'פחות'} מאשר באפליקציה.</p>`
     : checked.length ? `<p class="rec-summary is-ok">✓ היתרות זהות עד ${formatMonth(checked[checked.length - 1].month)}.</p>` : ''
   const row = r => `
     <div class="rec-row ${r === gap ? 'is-gap' : ''}">
@@ -588,7 +588,7 @@ function renderAliasList() {
   const limit = (min, max, what, show) => min == null && max == null ? ''
     : min === max ? `רק ${what} ${show(min)}`
     : [`רק ${what}`, min == null ? '' : `מ-${show(min)}`, max == null ? '' : `עד ${show(max)}`].filter(Boolean).join(' ')
-  const limits = a => [limit(a.amountMin, a.amountMax, 'סכום', formatCurrencyPlain), limit(a.dayMin, a.dayMax, 'יום', String)].filter(Boolean)
+  const limits = a => [limit(a.amountMin, a.amountMax, 'סכום', n => formatCurrency(n)), limit(a.dayMin, a.dayMax, 'יום', String)].filter(Boolean)
   _fillList('aliasList', getVendorAliases().map(a => _setRow({
     key: a.id, name: escHtml(a.displayName), sub: [...(a.patterns || []).map(escHtml), ...limits(a)].join(' · '), open: `openAliasForm('${a.id}')`,
   })).join(''), 'עוד לא אוחדו ספקים.')

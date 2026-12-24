@@ -20,6 +20,8 @@ function core(transactions = [], aliases = []) {
 }
 
 // ===== P&L counting =====
+const net = (c, txs) => c.sumIncome(txs) - c.sumExpenses(txs) + c.sumRefunds(txs)
+
 test('isCountedIncome/Expense respect account scope and type', () => {
   const c = core()
   assert.equal(c.isCountedIncome({ accountId: 'chk', amount: 100, type: 'income' }), true)
@@ -47,7 +49,7 @@ test('countedExpenseAmount is GROSS; refunds report through countedRefundAmount'
   assert.equal(c.countedRefundAmount({ accountId: 'chk', amount: -40, type: 'refund' }), 0)
 })
 
-test('sumIncome/sumExpenses/sumRefunds/sumNet: three separate flows', () => {
+test('sumIncome/sumExpenses/sumRefunds: three separate flows', () => {
   const c = core()
   const txs = [
     { accountId: 'chk', amount: 1000, type: 'income' },
@@ -60,7 +62,6 @@ test('sumIncome/sumExpenses/sumRefunds/sumNet: three separate flows', () => {
   assert.equal(c.sumExpenses(txs), 300)   // gross: the refund no longer shrinks it
   assert.equal(c.sumRefunds(txs), 50)
   // Net is unchanged from the old netting behaviour — only the sides split.
-  assert.equal(c.sumNet(txs), 750)
 })
 
 test('sumHiddenSavings counts only isSavings categories; sumCapitalIncome only isSavingsReduction', () => {
@@ -550,7 +551,7 @@ test('neutralizing savings moves expenses by exactly the hidden-savings amount',
   assert.equal(c.sumExpenses(txs) - c.sumExpenses(lensed), hidden)
   // Income is untouched, so the "true savings rate" the analysis screen shows
   // (net + hiddenSavings) is the same number through the lens as without it.
-  assert.equal(c.sumNet(lensed), c.sumNet(txs) + hidden)
+  assert.equal(net(c, lensed), net(c, txs) + hidden)
   assert.equal(c.sumHiddenSavings(lensed), 0)
 })
 
@@ -567,7 +568,7 @@ test('the savings-lens invariant survives a refund inside the savings category',
   const lensed = c.applyAnalysisExclusions(txs, new Set(['cat_invest_out']))
   // Splitting refunds out of the expense side must not move the true savings
   // rate: net + hiddenSavings has to come out identical with and without lens.
-  assert.equal(c.sumNet(lensed), c.sumNet(txs) + hidden)
+  assert.equal(net(c, lensed), net(c, txs) + hidden)
   assert.equal(c.sumHiddenSavings(lensed), 0)
   assert.equal(c.sumRefunds(lensed), 0)
 })

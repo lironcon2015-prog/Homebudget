@@ -434,7 +434,7 @@ function _recurringWhen(r) {
 }
 
 function _recurringRowHTML(r, i, isHidden) {
-  const notes = [r.plan ? _planText(r.plan) : '', r.fixedAmount ? 'סכום קבוע' : '', r.cadence !== 'monthly' ? `${formatCurrencyPlain(Math.abs(r.avgAmount))} ${r.cadenceLabel}` : ''].filter(Boolean)
+  const notes = [r.plan ? _planText(r.plan) : '', r.fixedAmount ? 'סכום קבוע' : '', r.cadence !== 'monthly' ? `${formatCurrency(Math.abs(r.avgAmount))} ${r.cadenceLabel}` : ''].filter(Boolean)
   return `<div class="rc-row" data-i="${i}">
     <button type="button" class="rc-open" onclick="openRecurringDrill(_recList[${i}].key)">
       ${UK_vendorAvatar(r.vendor, { size: 38 })}
@@ -496,10 +496,10 @@ function _renderDrillModal() {
 
   const basis = !r ? 'אחרי השינויים כבר אין מספיק חיובים דומים כדי לזהות אותו כקבוע.'
     : r.stopped ? `לא היה חיוב מאז ${formatDate(r.lastSeen)}, ולכן הוא לא נספר בסכום החודשי.`
-    : r.fixedAmount ? `סכום קבוע שנקבע ידנית: ${formatCurrencyPlain(Math.abs(r.avgAmount))} ${r.cadenceLabel}.`
+    : r.fixedAmount ? `סכום קבוע שנקבע ידנית: ${formatCurrency(Math.abs(r.avgAmount))} ${r.cadenceLabel}.`
     : r.source === 'installment' ? `${_planText(r.plan)}.`
-    : r.oldPrice ? `המחיר השתנה: ${formatCurrencyPlain(Math.abs(r.avgAmount))} בשני החיובים האחרונים, ${formatCurrencyPlain(Math.abs(r.oldPrice))} לפניהם.`
-    : `הסכום הוא ממוצע של ${countOf(r.periods, 'חיוב אחד', 'חיובים')}${r.cadence === 'monthly' ? '' : `, ${formatCurrencyPlain(Math.abs(r.avgAmount))} ${r.cadenceLabel}`}.`
+    : r.oldPrice ? `המחיר השתנה: ${formatCurrency(Math.abs(r.avgAmount))} בשני החיובים האחרונים, ${formatCurrency(Math.abs(r.oldPrice))} לפניהם.`
+    : `הסכום הוא ממוצע של ${countOf(r.periods, 'חיוב אחד', 'חיובים')}${r.cadence === 'monthly' ? '' : `, ${formatCurrency(Math.abs(r.avgAmount))} ${r.cadenceLabel}`}.`
   document.getElementById('drillBody').innerHTML = `
     ${r ? v2ModalHero({
       icon: cat ? catIconHTML(cat, 20) : uiIcon('refresh', 20), tileBg: cat ? cat.color + '22' : undefined,
@@ -536,7 +536,7 @@ async function editRecurring() {
           ...Object.entries(RECURRING_CADENCES).filter(([c]) => c !== r.foundCadence).map(([c, x]) => [c, x.label])] },
       { key: 'mode', label: 'הסכום שנספר', type: 'select', value: r.fixedAmount ? 'fixed' : getIgnoreOutliersSet().has(key) ? 'usual' : 'avg',
         options: [['avg', plan ? 'התשלום האחרון' : 'ממוצע החיובים בשנה האחרונה'], ...(plan ? [] : [['usual', 'ממוצע, בלי חיובים חריגים']]), ['fixed', 'סכום קבוע']] },
-      { key: 'sum', label: 'סכום של חיוב אחד', type: 'number', value: r.fixedAmount ? Math.abs(r.avgAmount) : '', show: x => x.mode === 'fixed',
+      { key: 'sum', label: 'סכום של חיוב אחד', type: 'number', money: true, value: r.fixedAmount ? Math.abs(r.avgAmount) : '', show: x => x.mode === 'fixed',
         hint: 'מתאים לחיוב שהולך וגדל, כמו משכנתא, כי הממוצע נמוך ממה שיורד היום.' },
     ],
     remove: group ? 'פירוק הקבוצה' : marked ? 'ביטול הסימון' : '',

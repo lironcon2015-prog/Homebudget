@@ -28,7 +28,7 @@ function toast(msg, opts = {}) {
 
   const span = document.createElement('span')
   span.className = 'toast-msg'
-  span.textContent = msg
+  span.innerHTML = moneyHTML(msg)
   el.appendChild(span)
 
   let timer
@@ -94,7 +94,7 @@ function confirmDialog(message, opts = {}) {
 
     const h3 = document.createElement('h3')
     h3.className = 'confirm2-title'
-    h3.textContent = headline
+    h3.innerHTML = moneyHTML(headline)
     h3.id = 'confirmDlgTitle' + Date.now()
     box.setAttribute('aria-labelledby', h3.id)
     box.appendChild(h3)
@@ -102,7 +102,7 @@ function confirmDialog(message, opts = {}) {
     if (rest && rest.trim()) {
       const body = document.createElement('div')
       body.className = 'confirm2-body'
-      body.textContent = rest
+      body.innerHTML = moneyHTML(rest)
       box.appendChild(body)
     }
 
@@ -122,13 +122,13 @@ function confirmDialog(message, opts = {}) {
     const close = val => {
       document.removeEventListener('keydown', onKey)
       overlay.remove()
-      if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus()
+      _returnFocus(lastFocused)
       resolve(val)
     }
     const onKey = e => {
       if (_topOverlay() !== overlay) return
       if (e.key === 'Escape') { close(false); return }
-      if (e.key === 'Enter') { close(true); return }
+      if (e.key === 'Enter' && !e.target.closest('button')) { close(true); return }
       if (e.key === 'Tab') _trapFocus(e, box)
     }
     overlay.addEventListener('click', e => { if (e.target === overlay) close(false) })
@@ -165,17 +165,17 @@ function choiceDialog(message, { title = '', choices = [], cancelText = 'ביט�
     const h3 = document.createElement('h3')
     h3.className = 'confirm2-title'
     h3.id = 'choiceDlgTitle' + Date.now()
-    h3.textContent = title
+    h3.innerHTML = moneyHTML(title)
     box.setAttribute('aria-labelledby', h3.id)
     const body = document.createElement('div')
     body.className = 'confirm2-body'
-    body.textContent = message
+    body.innerHTML = moneyHTML(message)
     box.append(ico, h3, body)
 
     const close = val => {
       document.removeEventListener('keydown', onKey)
       overlay.remove()
-      if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus()
+      _returnFocus(lastFocused)
       resolve(val)
     }
     const list = document.createElement('div')
@@ -248,9 +248,8 @@ function refundBucketLineHTML(bucket, opts = {}) {
   const names = bucket.rows.slice(0, 3).map(r => r.name).join(' · ')
   const more = bucket.rows.length > 3 ? ` +${bucket.rows.length - 3}` : ''
   return `
-    <div class="refund-bucket ${compact ? 'refund-bucket-compact' : ''}" role="button" tabindex="0"
-         onclick="openRefundBucketSheet()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openRefundBucketSheet()}"
-         title="החזרים בתקופה. אינם מקטינים את ההוצאות — ההוצאות מוצגות ברוטו. לחץ לפירוט">
+    <div class="refund-bucket ${compact ? 'refund-bucket-compact' : ''}" role="button" tabindex="0" onclick="openRefundBucketSheet()"
+         title="כסף שחזר בתקופה. הוא לא מנוכה מההוצאות. לחיצה מציגה לפי קטגוריה">
       <div class="refund-bucket-head">
         <span class="refund-bucket-name">${uiIcon('undo', 15)} ${REFUND_BUCKET_NAME}</span>
         <span class="refund-bucket-amt">${formatCurrency(-bucket.total)}</span>
@@ -261,27 +260,26 @@ function refundBucketLineHTML(bucket, opts = {}) {
 
 function openRefundBucketSheet() {
   const bucket = _refundBucketLast
-  if (!bucket || typeof UK_sheet !== 'function') return
+  if (!bucket) return
   const rows = bucket.rows.map(r => `
-    <div class="refund-sheet-row" role="button" tabindex="0"
-         onclick="_refundSheetGo('${r.catId}')" onkeydown="if(event.key==='Enter'){_refundSheetGo('${r.catId}')}">
+    <div class="refund-sheet-row" role="button" tabindex="0" onclick="_refundSheetGo('${r.catId}')">
       <span class="refund-sheet-cat">${escHtml(r.name)}</span>
       <span class="refund-sheet-count">${r.count}</span>
       <span class="refund-sheet-amt">${formatCurrency(r.total)}</span>
     </div>`).join('')
   UK_sheet({
-    title: `${REFUND_BUCKET_NAME} — ${formatCurrencyPlain(bucket.total)}`,
+    title: `${REFUND_BUCKET_NAME}, ${formatCurrencyPlain(bucket.total)}`,
     content: `
-      <p class="refund-sheet-note">הקטגוריה של כל החזר היא מה שהוחזר — לא בהכרח הוצאה מהתקופה הזו.
-      ההחזרים אינם מקוזזים מההוצאות: ההוצאות מוצגות ברוטו, וההחזרים נספרים בנטו ובתזרים.</p>
+      <p class="refund-sheet-note">הקטגוריה אומרת על מה היה ההחזר, גם אם ההוצאה עצמה הייתה בתקופה אחרת.
+      ההחזרים לא מנוכים מההוצאות. הם נספרים בנטו ובתזרים.</p>
       <div class="refund-sheet-list">${rows}</div>`,
-    actions: [{ label: 'סגור' }],
+    actions: [{ label: 'סגירה' }],
   })
 }
 
 function _refundSheetGo(catId) {
   document.querySelectorAll('.uk-sheet-overlay').forEach(o => o.remove())
-  if (typeof goToTransactionsByCategory === 'function') goToTransactionsByCategory(catId)
+  goToTransactionsByCategory(catId)
 }
 
 // Keeps Tab/Shift+Tab cycling inside `container` (focus trap for modals).
@@ -303,7 +301,41 @@ function _topOverlay() {
   return open[open.length - 1] || null
 }
 
+// The same control after its part of the screen was drawn again. One that should
+// be found carries an id or a data-key.
+function _twinOf(el) {
+  if (!el || el.isConnected) return el
+  return el.id ? document.getElementById(el.id) : el.dataset.key ? document.querySelector(`[data-key="${CSS.escape(el.dataset.key)}"]`) : null
+}
+
+// A window that closes gives the focus back to what opened it. What it changed
+// may have redrawn the screen, hence the second look.
+function _returnFocus(el, closed = null) {
+  if (!el?.focus || el === document.body) return
+  if (el.isConnected) el.focus({ preventScroll: true })
+  queueMicrotask(() => {
+    const at = document.activeElement
+    if (at === document.body || closed?.contains(at)) _twinOf(el)?.focus({ preventScroll: true })
+  })
+}
+
 // The windows that are written in index.html; the ones made here handle their own.
+document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('.modal-overlay').forEach(overlay => {
+  const box = overlay.querySelector('.modal-box'), title = box.querySelector('h3')
+  box.tabIndex = -1
+  box.setAttribute('role', 'dialog')
+  box.setAttribute('aria-modal', 'true')
+  if (title) { title.id = title.id || overlay.id + 'Title'; box.setAttribute('aria-labelledby', title.id) }
+  let opener = null, wasOpen = false
+  overlay.addEventListener('focusin', e => { if (e.relatedTarget && !overlay.contains(e.relatedTarget)) opener = e.relatedTarget })
+  new MutationObserver(() => {
+    const isOpen = overlay.classList.contains('open')
+    if (isOpen === wasOpen) return
+    wasOpen = isOpen
+    if (!isOpen) { _returnFocus(opener, overlay); opener = null }
+    else if (!overlay.contains(document.activeElement)) { opener = document.activeElement; box.focus({ preventScroll: true }) }
+  }).observe(overlay, { attributes: true, attributeFilter: ['class'] })
+}))
 document.addEventListener('keydown', e => {
   const top = _topOverlay()
   if (!top || !top.id || e.defaultPrevented) return
@@ -312,7 +344,7 @@ document.addEventListener('keydown', e => {
 })
 
 // One form in one window, to add and to edit. `fields`:
-//   { key, label, value, type: 'text' | 'number' | 'lines' | 'select', options: [[value, text]], hint, half, show: values => bool }
+//   { key, label, value, type: 'text' | 'number' | 'lines' | 'select', options: [[value, text]], hint, half, money, show: values => bool }
 // `check(values)` returns the text of an error. Resolves to the values, to
 // { remove: true } when `remove` (a button's text) was pressed, or to null.
 function formDialog({ title, fields, confirmText = 'שמירה', check = null, remove = '' }) {
@@ -323,7 +355,7 @@ function formDialog({ title, fields, confirmText = 'שמירה', check = null, r
       if (f.type === 'select') return `<select ${attrs}>${f.options.map(([v, text]) => `<option value="${escAttr(v)}" ${v === f.value ? 'selected' : ''}>${escHtml(text)}</option>`).join('')}</select>`
       if (f.type === 'lines') return `<textarea ${attrs} rows="3">${escHtml((f.value || []).join('\n'))}</textarea>`
       if (f.type === 'area') return `<textarea ${attrs} rows="5">${escHtml(f.value || '')}</textarea>`
-      return `<input type="text" ${attrs} ${f.type === 'number' ? 'inputmode="decimal" dir="ltr"' : ''} value="${escAttr(f.value ?? '')}" autocomplete="off">`
+      return `<input type="text" ${attrs} ${f.money ? 'class="money-input"' : ''} ${f.type === 'number' ? 'inputmode="decimal" dir="ltr"' : ''} value="${escAttr(f.value ?? '')}" autocomplete="off">`
     }
     const sheet = UK_sheet({
       title, width: 'min(520px,95vw)', onClose: () => resolve(result),
@@ -397,7 +429,7 @@ function promptDialog(message, opts = {}) {
       h.className = 'modal-header'
       h.innerHTML = '<h3></h3>'
       const h3 = h.querySelector('h3')
-      h3.textContent = title
+      h3.innerHTML = moneyHTML(title)
       h3.id = 'promptDlgTitle' + Date.now()
       box.setAttribute('aria-labelledby', h3.id)
       box.appendChild(h)
@@ -406,7 +438,7 @@ function promptDialog(message, opts = {}) {
     const label = document.createElement('label')
     label.className = 'form-label'
     label.style.cssText = 'display:block;white-space:pre-line;margin-bottom:.5rem'
-    label.textContent = message
+    label.innerHTML = moneyHTML(message)
     box.appendChild(label)
 
     const field = document.createElement(multiline ? 'textarea' : 'input')
@@ -432,13 +464,13 @@ function promptDialog(message, opts = {}) {
     const close = val => {
       document.removeEventListener('keydown', onKey)
       overlay.remove()
-      if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus()
+      _returnFocus(lastFocused)
       resolve(val)
     }
     const onKey = e => {
       if (_topOverlay() !== overlay) return
       if (e.key === 'Escape') { close(null); return }
-      if (e.key === 'Enter' && !multiline) { close(field.value); return }
+      if (e.key === 'Enter' && e.target === field && !multiline) { close(field.value); return }
       if (e.key === 'Tab') _trapFocus(e, box)
     }
     overlay.addEventListener('click', e => { if (e.target === overlay) close(null) })
@@ -489,13 +521,11 @@ function emptyStateHTML({ icon = '', title = '', text = '', actions = [] } = {})
   </div>`
 }
 
-// Redraws part of a screen without losing the field the person stands in. A
-// field that should be found again carries an id or a data-key.
+// Redraws part of a screen without losing the field the person stands in.
 function keepFocus(container, redraw) {
   const el = container.contains(document.activeElement) ? document.activeElement : null
-  const find = el?.id ? `#${CSS.escape(el.id)}` : el?.dataset.key ? `[data-key="${CSS.escape(el.dataset.key)}"]` : ''
   redraw()
-  const next = find && container.querySelector(find)
+  const next = _twinOf(el)
   if (!next || next === el) return
   next.focus({ preventScroll: true })
   if (next.select) next.select()

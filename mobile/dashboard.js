@@ -106,7 +106,7 @@ function M_txRow(tx) {
   return `<div class="m-tx-row" data-id="${tx.id}" onclick="openEditModal('${tx.id}')">
     ${avatar}
     <div class="m-tx-mid">
-      <div class="m-tx-name">${name}</div>
+      <div class="m-tx-name"><button type="button" class="row-open">${name}</button></div>
       <div class="m-tx-sub">${formatDate(tx.date)} · ${cat ? escHtml(cat.name) : NO_CATEGORY}</div>
     </div>
     <div class="m-tx-amt ${cls}">${formatCurrency(tx.amount, { sign: true })}</div>

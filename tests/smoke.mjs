@@ -83,7 +83,6 @@ async function behaviorSnapshot(page) {
       balChkUpto: getAccountBalance('acc1', '2026-06-20'),
       flowSav: getAccountFlow('sav1', p),
       byCat,
-      liquidTrend: getLiquidBalanceTrend(['2026-06', '2026-07']),
     }
   })
 }

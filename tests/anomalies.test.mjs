@@ -42,6 +42,7 @@ function frozenDate() {
 function detect(transactions, { accounts = ACCOUNTS, categories = CATEGORIES, db = {}, dom = null } = {}) {
   const store = makeDbStub(db)
   const ctx = loadApp(['core.js', 'autocat.js', 'recurring.js', 'anomalies.js'], {
+    undoable: (keys, change) => { change(); return () => {} }, refreshScreen: () => {}, toast: () => {}, UK_haptic: () => {}, escHtml: s => s, moneyHTML: s => s, escAttr: s => s, countOf: (n, one, many) => n === 1 ? one : `${n} ${many}`,
     Date: frozenDate(),
     document: dom || { addEventListener: () => {}, getElementById: () => null, querySelectorAll: () => [] },
     _insEsc: s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
