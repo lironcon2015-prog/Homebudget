@@ -477,6 +477,8 @@ html:not(.m-ui) .stack .period-selector, .stack-inner > .gap-note { margin-block
    the start instead of two half-width slabs with their content on one edge.
    An auto-fit grid can only do one of those two. */
 .bento-rail { display: flex; flex-wrap: wrap; gap: .7rem; }
+/* Up to three tiles stay small; four and more share the whole row. */
+.bento-rail > :first-child:nth-last-child(n+4), .bento-rail > :first-child:nth-last-child(n+4) ~ * { max-width: none; }
 .bento-hero {
   background: rgba(var(--tint),0.025);
   border: 1px solid rgba(var(--tint),0.06);

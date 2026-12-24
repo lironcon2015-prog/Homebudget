@@ -60,7 +60,7 @@ function _renderFigures(periodTx) {
   cards.push({ label: 'אחוז חיסכון', text: pct(f.savingsRate), tone: sign(f.savingsRate), icon: kept ? 'vault' : 'percent',
     tip: kept ? 'הפקדות לחיסכון נחשבות כסף שנשמר, והכנסות הוניות לא נספרות' : 'הנטו חלקי ההכנסות' })
   const rec = recurringMonthlyTotals()
-  if (rec.count > 0) cards.push({ label: 'קבועות בחודש', text: formatCurrency(rec.net), tone: sign(rec.net), icon: 'refresh', tip: `${countOf(rec.count, 'תנועה קבועה אחת', 'תנועות קבועות')}, בממוצע לחודש` })
+  if (rec.count > 0) cards.push({ label: 'נשאר אחרי הקבועות', text: formatCurrency(rec.net), tone: sign(rec.net), icon: 'refresh', tip: `${countOf(rec.count, 'תנועה קבועה אחת', 'תנועות קבועות')}: ההכנסות פחות ההוצאות, בממוצע לחודש` })
   document.getElementById('pnlStats').innerHTML = statTilesHTML(cards)
 }
 

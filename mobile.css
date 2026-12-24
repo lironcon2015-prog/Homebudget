@@ -317,6 +317,7 @@ html.m-ui .ins-anomalies {
 html.m-ui .mhero2 { flex-wrap: wrap; }
 html.m-ui .ins-anomalies .card-title { font-size: .98rem; font-weight: 700; margin-bottom: .4rem; }
 html.m-ui .ins-anom-ok { min-height: 32px; }
+html.m-ui .ins-anom-tag { display: block; }
 html.m-ui .ins-anom-open { padding: .6rem 0; }
 
 /* back bar above the mobile transactions top bar */
