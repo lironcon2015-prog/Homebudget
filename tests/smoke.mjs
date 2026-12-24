@@ -272,6 +272,42 @@ async function main() {
   check('spreadsheet: loaded on demand, a date survives the round trip',
     xl.before === 'undefined' && xl.plain === '0.20.3' && xl.isGlobal && xl.day === '2026-11-05', JSON.stringify(xl))
 
+  // ===== two statements dropped together, down to the saved rows =====
+  const ip = await newPage(browser)
+  await seed(ip)
+  const imported = await ip.evaluate(async () => {
+    const X = await loadXlsx()
+    const book = rows => {
+      const wb = X.utils.book_new()
+      X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(rows, { cellDates: true }), 'א')
+      return new File([X.write(wb, { type: 'array', bookType: 'xlsx' })], rows[0][0] + '.xlsx')
+    }
+    const until = async test => { for (let i = 0; i < 60 && !test(); i++) await new Promise(r => setTimeout(r, 50)) }
+    const shown = id => document.getElementById(id).style.display === 'block'
+    const before = getTransactions().length
+    navigate('import')
+    importFiles([
+      book([['חשבון עוש'], ['תאריך', 'תיאור', 'סכום'], [new Date(2026, 10, 5), 'עירייה', -610], [new Date(2026, 10, 25), 'החזר מס', 150]]),
+      book([['דוח כרטיס'], ['תאריך עסקה', 'שם בית עסק', 'סכום חיוב'], [new Date(2026, 10, 6), 'ספרים', 88.5]]),
+    ])
+    for (const account of ['acc1', 'cc1']) {
+      await until(() => document.getElementById('tplWizardModal').classList.contains('open'))
+      saveTplWizard()
+      await until(() => shown('importStepAccount'))
+      document.getElementById('importAccountPromptSel').value = account
+      confirmImportAccount()
+      await until(() => shown('importStep3'))
+      saveImport()
+    }
+    await until(() => shown('importStep4'))
+    return { done: document.getElementById('importDoneMsg').textContent,
+      rows: getTransactions().slice(before).map(t => [t.accountId, t.date, t.amount].join(' ')) }
+  })
+  check('import: two spreadsheets, mapped, assigned and saved',
+    imported.rows.join() === 'acc1 2026-11-05 -610,acc1 2026-11-25 150,cc1 2026-11-06 -88.5' && !ip._errors.length,
+    JSON.stringify(imported) + ip._errors.join(' | '))
+  await ip.close()
+
   // ===== mobile =====
   const mp = await newPage(browser, { mobile: true })
   await seed(mp)

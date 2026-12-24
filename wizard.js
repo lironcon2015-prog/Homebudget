@@ -3,38 +3,40 @@
 // saved template. Lets the user map columns → fields, then parses.
 
 let _wizardState = null
-// { rows, file, accountId, headerRowIndex, columns, dateFormat, amountMode, name, lockToAccount }
+// { rows, headerRowIndex, columns, dateFormat, name, lockToAccount, flipAmountSign, onSave, onCancel }
 
 const ROLE_OPTIONS = [
   { v: 'ignore',      l: 'התעלם' },
   { v: 'date',        l: 'תאריך עסקה' },
-  { v: 'chargeDate',  l: 'תאריך חיוב (כרטיס אשראי)' },
-  { v: 'amount',      l: 'סכום (חתום)' },
+  { v: 'chargeDate',  l: 'תאריך חיוב' },
+  { v: 'amount',      l: 'סכום' },
   { v: 'debit',       l: 'חובה / הוצאה' },
   { v: 'credit',      l: 'זכות / הכנסה' },
   { v: 'vendor',      l: 'ספק' },
   { v: 'description', l: 'תיאור' },
   { v: 'category',    l: 'קטגוריה' },
-  { v: 'balance',     l: 'יתרה (להתעלמות)' },
+  { v: 'balance',     l: 'יתרה (לא נקראת)' },
 ]
 
 const DATE_FORMAT_OPTIONS = [
-  { v: 'DD/MM/YYYY', l: 'DD/MM/YYYY' },
-  { v: 'DD/MM/YY',   l: 'DD/MM/YY' },
-  { v: 'MM/DD/YYYY', l: 'MM/DD/YYYY' },
-  { v: 'YYYY-MM-DD', l: 'YYYY-MM-DD' },
+  { v: 'DD/MM/YYYY', l: 'יום/חודש/שנה' },
+  { v: 'DD/MM/YY',   l: 'יום/חודש/שנה בשתי ספרות' },
+  { v: 'MM/DD/YYYY', l: 'חודש/יום/שנה' },
+  { v: 'YYYY-MM-DD', l: 'שנה-חודש-יום' },
 ]
 
-function openTplWizard(file, accountId, rows) {
+// Maps one sheet ({ name, rows }). `onSave(template, lock)` gets the saved
+// template and whether the user ticked "always the same account".
+function openTplWizard(filename, sheet, { onSave, onCancel = null } = {}) {
+  const rows = sheet.rows
   const headerRowIndex = guessHeaderRow(rows)
+  const columns = _guessColumnMapping(rows, headerRowIndex)
   _wizardState = {
-    file, accountId, rows,
-    headerRowIndex,
-    columns: _guessColumnMapping(rows, headerRowIndex),
+    rows, headerRowIndex, columns, onSave, onCancel,
     dateFormat: 'DD/MM/YYYY',
-    name: _guessTemplateName(file.name, rows, headerRowIndex),
+    name: _guessTemplateName(filename),
     lockToAccount: false,
-    flipAmountSign: false,
+    flipAmountSign: _guessFlipSign(rows, headerRowIndex, columns),
   }
   document.getElementById('tplWizardModal').classList.add('open')
   _renderWizard()
@@ -44,6 +46,22 @@ function closeTplWizard() {
   document.getElementById('tplWizardModal').classList.remove('open')
   _wizardState = null
 }
+
+function cancelTplWizard() {
+  const onCancel = _wizardState?.onCancel
+  closeTplWizard()
+  if (onCancel) onCancel()
+}
+
+// Card statements print purchases as plain positive amounts.
+function _guessFlipSign(rows, headerRowIndex, columns) {
+  const col = columns.indexOf('amount')
+  if (col < 0 || !(rows[headerRowIndex] || []).some(h => /בית עסק|חיוב/.test(String(h ?? '')))) return false
+  const amounts = rows.slice(headerRowIndex + 1).map(r => parseAmountValue(r?.[col])).filter(Boolean)
+  return amounts.filter(n => n > 0).length > amounts.length / 2
+}
+
+function _wizardCell(c) { return c instanceof Date ? formatDate(parseDateValue(c)) : String(c ?? '') }
 
 function _guessColumnMapping(rows, headerRowIndex) {
   const header = (rows[headerRowIndex] || []).map(_normHeaderCell)
@@ -62,7 +80,9 @@ function _guessColumnMapping(rows, headerRowIndex) {
   matchOne(['זכות', 'credit'], 'credit')
   // If no debit/credit split, look for signed amount
   if (!mapping.includes('debit') && !mapping.includes('credit')) {
-    matchOne(['סכום', 'amount'], 'amount')
+    // A purchase abroad has two amounts; the one charged is the one that counts.
+    matchOne(['סכום חיוב', 'סכום החיוב', 'סכום לחיוב'], 'amount')
+    if (!mapping.includes('amount')) matchOne(['סכום', 'amount'], 'amount')
   }
   matchOne(['ספק', 'תיאור', 'פירוט', 'עסקה', 'שם', 'vendor', 'description', 'merchant'], 'vendor')
   matchOne(['הערה', 'נוסף', 'comment', 'notes'], 'description')
@@ -71,7 +91,7 @@ function _guessColumnMapping(rows, headerRowIndex) {
   return mapping
 }
 
-function _guessTemplateName(filename, rows, headerRowIndex) {
+function _guessTemplateName(filename) {
   const base = filename.replace(/\.[^.]+$/, '').replace(/[_\-]+/g, ' ').trim()
   return base.slice(0, 40) || 'תבנית חדשה'
 }
@@ -86,10 +106,10 @@ function _renderWizard() {
 
   const headerRowSelector = `
     <div class="form-row">
-      <label class="form-label">שורת כותרות</label>
+      <label class="form-label" for="tplHeaderRow">שורת הכותרות</label>
       <select id="tplHeaderRow" onchange="_wizardChangeHeaderRow(this.value)">
         ${rows.slice(0, Math.min(15, rows.length)).map((r, i) =>
-          `<option value="${i}" ${i===headerRowIndex?'selected':''}>שורה ${i+1} — ${escHtml(r.slice(0,4).map(c => String(c??'').slice(0,18)).join(' | '))}</option>`
+          `<option value="${i}" ${i===headerRowIndex?'selected':''}>שורה ${i+1} — ${escHtml(r.slice(0,4).map(c => _wizardCell(c).slice(0,18)).join(' | '))}</option>`
         ).join('')}
       </select>
     </div>`
@@ -101,20 +121,20 @@ function _renderWizard() {
           <tr>${header.map((h, i) => `<th>${escHtml(String(h ?? '').slice(0,30)) || `עמודה ${i+1}`}</th>`).join('')}</tr>
           <tr>${header.map((_, i) => `
             <th>
-              <select class="tpl-role-select" data-col="${i}" onchange="_wizardChangeRole(${i}, this.value)">
+              <select class="tpl-role-select" data-col="${i}" aria-label="תפקיד העמודה ${escAttr(_wizardCell(header[i]) || String(i + 1))}" onchange="_wizardChangeRole(${i}, this.value)">
                 ${ROLE_OPTIONS.map(o => `<option value="${o.v}" ${columns[i]===o.v?'selected':''}>${o.l}</option>`).join('')}
               </select>
             </th>`).join('')}</tr>
         </thead>
         <tbody>
-          ${preview.map(r => `<tr>${header.map((_, i) => `<td>${escHtml(String(r?.[i] ?? '').slice(0,40))}</td>`).join('')}</tr>`).join('')}
+          ${preview.map(r => `<tr>${header.map((_, i) => `<td>${escHtml(_wizardCell(r?.[i]).slice(0,40))}</td>`).join('')}</tr>`).join('')}
         </tbody>
       </table>
     </div>`
 
   const dateFormatRow = `
     <div class="form-row" style="display:${columns.includes('date') ? 'block' : 'none'}">
-      <label class="form-label">פורמט תאריך</label>
+      <label class="form-label" for="tplDateFormat">איך כתוב התאריך</label>
       <select id="tplDateFormat" onchange="_wizardState.dateFormat=this.value;_wizardRenderPreview()">
         ${DATE_FORMAT_OPTIONS.map(o => `<option value="${o.v}" ${dateFormat===o.v?'selected':''}>${o.l}</option>`).join('')}
       </select>
@@ -125,27 +145,28 @@ function _renderWizard() {
       <label style="display:flex;align-items:center;gap:.5rem;cursor:pointer">
         <input type="checkbox" id="tplFlipSign" ${flipAmountSign?'checked':''}
           onchange="_wizardState.flipAmountSign=this.checked;_wizardRenderPreview()" style="width:auto">
-        <span>הפוך סימן (אם סכומים חיוביים = הוצאות)</span>
+        <span>הסכומים בקובץ הם הוצאות, גם בלי סימן מינוס</span>
       </label>
     </div>`
 
   const nameRow = `
     <div class="form-row">
-      <label class="form-label">שם התבנית</label>
+      <label class="form-label" for="tplName">שם למבנה הזה</label>
       <input type="text" id="tplName" value="${(typeof escAttr === 'function' ? escAttr(name) : name)}" oninput="_wizardState.name=this.value">
     </div>
     <div class="form-row">
       <label style="display:flex;align-items:center;gap:.5rem;cursor:pointer">
         <input type="checkbox" id="tplLock" ${lockToAccount?'checked':''}
           onchange="_wizardState.lockToAccount=this.checked" style="width:auto">
-        <span>נעל תבנית זו לחשבון הנוכחי</span>
+        <span>קבצים במבנה הזה שייכים תמיד לאותו חשבון</span>
       </label>
+      <div class="form-hint">קובץ שכתוב בו מספר של חשבון או כרטיס אחר ישויך לפי המספר.</div>
     </div>`
 
   body.innerHTML = `
     ${headerRowSelector}
     <div style="font-size:.85rem;color:var(--text-muted);margin:.5rem 0">
-      בחר לכל עמודה את התפקיד שלה. המערכת תזכור את המיפוי הזה לפי חתימת שורת הכותרות.
+      מה יש בכל עמודה? התשובה תיזכר לכל קובץ עם אותן כותרות.
     </div>
     ${columnTable}
     ${dateFormatRow}
@@ -196,11 +217,14 @@ function _buildTemplateFromWizard() {
     balance:     findIdx('balance') >= 0 ? { index: findIdx('balance') } : null,
   }
 
+  // Mapping a known layout again replaces it: files are matched by the header, so
+  // a second template for the same header would never be used.
+  const known = findTemplateForHeaderRow(header)
   return {
-    id: genId(),
+    id: known?.id || genId(),
     name: _wizardState.name || 'תבנית',
     signature: computeHeaderSignature(header),
-    accountId: _wizardState.lockToAccount ? _wizardState.accountId : null,
+    accountId: known?.accountId || null,
     headerRowIndex,
     skipFooterRows: 0,
     columns: tplColumns,
@@ -222,7 +246,7 @@ function _wizardRenderPreview() {
   if (!columns.includes('vendor')) missing.push('ספק')
 
   if (missing.length) {
-    el.innerHTML = `<div class="tpl-preview-warn">חסר מיפוי: ${missing.join(', ')}</div>`
+    el.innerHTML = `<div class="tpl-preview-warn">צריך לבחור עמודה עבור: ${missing.join(', ')}</div>`
     document.getElementById('tplWizardSaveBtn').disabled = true
     document.getElementById('tplWizardStatus').textContent = ''
     return
@@ -232,17 +256,17 @@ function _wizardRenderPreview() {
   const { transactions, stats } = parseWithTemplate(rows, tpl)
   document.getElementById('tplWizardSaveBtn').disabled = false
   document.getElementById('tplWizardStatus').textContent =
-    `${stats.parsed} תנועות יחולצו${stats.skipped ? `, ${stats.skipped} ידולגו` : ''}`
+    `${stats.parsed === 1 ? 'תיקרא' : 'ייקראו'} ${countOf(stats.parsed, 'עסקה אחת', 'עסקאות')}`
 
   const sample = transactions.slice(0, 3)
   el.innerHTML = `
-    <div class="tpl-preview-ok">תצוגה מקדימה — 3 תנועות ראשונות:</div>
+    <div class="tpl-preview-ok">${sample.length ? 'כך ייראו העסקאות הראשונות:' : 'לא נמצאו עסקאות בבחירה הזו.'}</div>
     <div class="tpl-preview-list">
       ${sample.map(t => `
         <div class="tpl-preview-tx">
-          <span>${t.date}</span>
+          <span>${formatDate(t.date)}</span>
           <span style="font-weight:500">${escHtml(t.vendor)}</span>
-          <span style="font-weight:700;color:${t.amount > 0 ? 'var(--income)' : 'var(--expense)'}">${t.amount > 0 ? '+' : ''}${t.amount}</span>
+          <span style="font-weight:700;color:${t.amount > 0 ? 'var(--income)' : 'var(--expense)'}">${formatCurrency(t.amount, { sign: true })}</span>
         </div>`).join('')}
     </div>`
 }
@@ -251,8 +275,7 @@ function saveTplWizard() {
   if (!_wizardState) return
   const tpl = _buildTemplateFromWizard()
   upsertTemplate(tpl)
-  const { file, accountId, rows } = _wizardState
+  const { onSave, lockToAccount } = _wizardState
   closeTplWizard()
-  // Hand control back to import flow with the freshly-saved template
-  continueImportWithTemplate(file, accountId, rows, tpl)
+  if (onSave) return onSave(tpl, lockToAccount)
 }

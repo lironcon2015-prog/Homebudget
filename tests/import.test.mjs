@@ -1,47 +1,32 @@
 import { test } from 'node:test'
 import assert from 'node:assert'
-import { loadApp, makeDbStub } from './helpers.mjs'
+import { loadApp } from './helpers.mjs'
 
-// Drives the real import pipeline (core + txmatch + source + detect + import)
-// with the DOM stubbed out, so the reconciliation is exercised end to end.
-function makeImport({ accounts = [], categories = [], transactions = [] } = {}) {
-  const state = { accounts, categories, transactions }
-  const db = makeDbStub()
+// Drives the real import pipeline with only the DOM stubbed out, so reading,
+// reconciliation and saving are exercised end to end.
+function makeImport({ accounts = [], categories = [], transactions = [], templates = [], aliases = [], globals = {} } = {}) {
   const els = new Map()
-  const ctx = loadApp(['core.js', 'txmatch.js', 'detect.js', 'autocat.js', 'source.js', 'import.js'], {
-    DB: {
-      get: (k, d) => {
-        if (k === 'finTransactions') return state.transactions
-        if (k === 'finAccounts') return state.accounts
-        if (k === 'finCategories') return state.categories
-        return db.get(k, d)
-      },
-      set: (k, v) => {
-        if (k === 'finTransactions') { state.transactions = v; return true }
-        if (k === 'finAccounts') { state.accounts = v; return true }
-        return db.set(k, v)
-      },
-      getObj: (k, d = {}) => db.get(k, d),
-    },
+  const ctx = loadApp(['app.js', 'core.js', 'txmatch.js', 'detect.js', 'autocat.js', 'source.js', 'templates.js', 'import.js'], {
+    setTimeout: () => 0, window: { addEventListener: () => {} }, uiIcon: () => '', catIconHTML: () => '', toast: () => {},
+    TextDecoder, Uint8Array, crypto: globalThis.crypto,
+    indexedDB: undefined,
     document: {
-      addEventListener: () => {}, querySelectorAll: () => [],
+      addEventListener: () => {}, querySelectorAll: () => [], querySelector: () => null,
       getElementById: id => {
         if (!els.has(id)) els.set(id, { style: {}, textContent: '', innerHTML: '', value: '', disabled: false })
         return els.get(id)
       },
     },
-    getAccounts: () => state.accounts,
-    getCategories: () => state.categories,
-    getTransactions: () => state.transactions,
-    genId: (() => { let n = 0; return () => 'gen' + (++n) })(),
-    getApiKey: () => '',                 // keeps the AI rung out of these tests
-    matchVendorToCategory: () => '',
-    CC_KEYWORDS: ['ויזה', 'visa', 'כאל'],
-    formatDate: s => s, formatCurrency: n => String(n), escHtml: s => String(s),
-    catIconHTML: () => '', toast: () => {},
-    indexedDB: undefined,
+    FileReader: class {
+      readAsArrayBuffer(f) { f.arrayBuffer().then(b => this.onload({ target: { result: b } })) }
+    },
+    ...globals,
   })
-  ctx._state = state
+  const db = ctx._eval('DB')
+  db.set('finAccounts', accounts); db.set('finCategories', categories); db.set('finTransactions', transactions)
+  db.set('finImportTemplates', templates); db.set('finVendorAliases', aliases)
+  ctx._state = { get transactions() { return ctx.getTransactions() } }
+  ctx._el = id => ctx.document.getElementById(id)
   return ctx
 }
 

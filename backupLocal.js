@@ -114,7 +114,7 @@ async function _snapPrune(db) {
   inWindow.slice(0, SNAP_KEEP_RECENT).forEach(m => keep.add(m.id))
   const seenDays = new Set()
   for (const m of inWindow) {
-    if (/^(pre-restore|cloud-replaced)/.test(String(m.reason || ''))) { keep.add(m.id); continue }
+    if (/^(pre-restore|pre-dates|cloud-replaced)/.test(String(m.reason || ''))) { keep.add(m.id); continue }
     const day = new Date(m.createdAt).toDateString()
     if (!seenDays.has(day)) { seenDays.add(day); keep.add(m.id) }
   }
@@ -163,7 +163,7 @@ const _SNAP_REASON_LABEL = {
   'auto': 'אוטומטי', 'manual': 'ידני', 'exit': 'ביציאה',
   'pre-restore-drive': 'לפני שחזור מהענן', 'pre-restore-local': 'לפני שחזור מקובץ או מגיבוי מקומי',
   'pre-pull': 'לפני עדכון מהענן', 'cloud-replaced': 'הגרסה שהוחלפה בענן',
-  'pre-billing-month-migration': 'לפני עדכון מבנה הנתונים',
+  'pre-billing-month-migration': 'לפני עדכון מבנה הנתונים', 'pre-dates': 'לפני תיקון תאריכים מקובצי אקסל',
 }
 
 async function renderLocalSnapshots() {

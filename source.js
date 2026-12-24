@@ -122,6 +122,108 @@ async function pruneSourceRows() {
   } catch { return 0 }
 }
 
+// ---------- dates an earlier version misread ----------
+// Until 1.55.0 two kinds of date cells were read wrong, and stored that way:
+//   * in Israel's time zone a real date cell came out as 23:59:20 of the day
+//     before, so every row of an .xlsx was stored one day early;
+//   * in a web page saved as .xls, "05/11/2026" came out as 11 May, while the
+//     dates whose day is above 12 stayed text and were read right.
+// The raw rows are still on the device that imported them, so a stored date can
+// be checked against its own cell. Only a date that is still exactly what the
+// misread cell gave is changed — one that was corrected by hand is left alone.
+
+const _MISREAD_KEY = 'excelDateDocs'   // ids of the documents with such cells; stays on this device
+
+// The columns read month-first, or null when nothing in the file was misread.
+function _misreadColumns(rows) {
+  const swapped = new Set()
+  let late = false
+  const width = Math.max(0, ...rows.map(r => (r || []).length))
+  const lines = rows.filter(_looksLikeTxRow)
+  for (let c = 0; c < width; c++) {
+    const cells = lines.map(r => r[c])
+    const dates = cells.filter(v => v instanceof Date)
+    if (dates.some(d => d.getHours() === 23 && d.getMinutes() === 59)) late = true
+    // Every date that came out as a date has a month for a day, and the rest of
+    // the column is text with a day above 12: the mark of a month-first reading.
+    const text = cells.some(v => /^(1[3-9]|2\d|3[01])[\/.\-](0?[1-9]|1[0-2])[\/.\-]\d{2,4}$/.test(String(v ?? '').trim()))
+    if (text && dates.length && dates.every(d => Number(parseDateValue(d).slice(8)) <= 12)) swapped.add(c)
+  }
+  return late || swapped.size ? swapped : null
+}
+
+async function repairExcelDates() {
+  let ids = null
+  try { ids = JSON.parse(localStorage.getItem(_MISREAD_KEY)) } catch {}
+  const docs = getSourceDocs()
+  const found = new Map()
+  for (const doc of Array.isArray(ids) ? docs.filter(d => ids.includes(d.id)) : docs) {
+    const rows = await getSourceRows(doc.id)
+    const swapped = rows && _misreadColumns(rows)
+    if (swapped) found.set(doc.id, { doc, rows, swapped, txs: [] })
+  }
+  if (!Array.isArray(ids)) localStorage.setItem(_MISREAD_KEY, JSON.stringify([...found.keys()]))
+  if (!found.size) return 0
+
+  // From here on nothing waits, so no change made meanwhile can be lost.
+  const all = getTransactions()
+  const known = new Set(docs.map(d => d.id))
+  const byName = new Map([...found.values()].map(f => [f.doc.filename, f]))
+  for (const t of all) {
+    if (t.srcRow == null) continue
+    const f = found.get(t.srcDoc) || (known.has(t.srcDoc) ? null : byName.get(t.sourceFile))
+    if (f && f.rows[t.srcRow]) f.txs.push(t)
+  }
+  const accounts = new Map(getAccounts().map(a => [a.id, a]))
+  const fixed = new Map()
+  for (const f of found.values()) {
+    // The column a field was read from is the one that agrees with it most often.
+    const columnOf = field => {
+      const hits = new Map()
+      for (const t of f.txs) f.rows[t.srcRow].forEach((c, i) => {
+        if (c instanceof Date && _iso(c) === t[field]) hits.set(i, (hits.get(i) || 0) + 1)
+      })
+      return [...hits].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? -1
+    }
+    const right = (t, field, col) => {
+      const cell = f.rows[t.srcRow][col]
+      if (!(cell instanceof Date) || _iso(cell) !== t[field]) return t[field]
+      const iso = parseDateValue(cell)
+      return f.swapped.has(col) ? `${iso.slice(0, 4)}-${iso.slice(8)}-${iso.slice(5, 7)}` : iso
+    }
+    const dateCol = columnOf('date'), chargeCol = columnOf('chargeDate')
+    for (const t of f.txs) {
+      const date = right(t, 'date', dateCol)
+      let chargeDate = right(t, 'chargeDate', chargeCol)
+      if (date === t.date && chargeDate === t.chargeDate) continue
+      const acc = accounts.get(t.accountId)
+      const card = acc?.type === 'credit_card'
+      // The billing month and an instalment's charge date follow only if they
+      // were themselves derived from the date that was wrong.
+      const cycle = (d, c) => c ? billingMonthForChargeDate(c, acc.billingDay)
+        : card && !t.immediateCharge ? getTxEffectiveMonth({ date: d, accountId: t.accountId }) : d.slice(0, 7)
+      const stated = card && !t.immediateCharge && (f.doc.billingMonths || []).length < 2
+      const fromCharge = card && chargeCol >= 0 && t.chargeDate && !t.immediateCharge
+      let billingMonth = t.billingMonth
+      if (billingMonth && !stated && billingMonth === cycle(t.date, fromCharge ? t.chargeDate : '')) {
+        billingMonth = cycle(date, fromCharge ? chargeDate : '')
+      }
+      if (t.installmentCurrent && chargeCol < 0 && t.chargeDate && t.billingMonth
+          && t.chargeDate === _installmentChargeDate(t.date, t.billingMonth, acc?.billingDay)) {
+        chargeDate = _installmentChargeDate(date, billingMonth, acc?.billingDay)
+      }
+      fixed.set(t.id, { ...t, date, ...(chargeDate ? { chargeDate } : {}), ...(billingMonth ? { billingMonth } : {}) })
+    }
+  }
+  if (!fixed.size) return 0
+  if (typeof writeLocalSnapshot === 'function') writeLocalSnapshot('pre-dates', collectBackupData())
+  if (!DB.set('finTransactions', all.map(t => fixed.get(t.id) || t))) return 0
+  if (typeof UK_rerenderActiveScreen === 'function') UK_rerenderActiveScreen()
+  toast(fixed.size === 1 ? 'תוקן תאריך של עסקה אחת שנקרא לא נכון מקובץ אקסל'
+    : `תוקנו התאריכים של ${countOf(fixed.size, '', 'עסקאות')} שנקראו לא נכון מקובצי אקסל`, { duration: 9000 })
+  return fixed.size
+}
+
 // ---------- statement scope ----------
 // A credit-card statement states which bill it is, in its own preamble. Reading
 // it is far better than the old approach of guessing the cycle from the latest

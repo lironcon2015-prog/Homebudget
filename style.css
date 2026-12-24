@@ -692,11 +692,13 @@ select option { background-color: #141417; color: var(--text-primary); }
 .page-info { font-size: .85rem; color: var(--text-secondary); padding: 0 .75rem; }
 
 /* ===== DROP ZONE ===== */
-.drop-zone { text-align: center; padding: 3rem 2rem; cursor: pointer; border: 2px dashed var(--border); transition: all .2s; }
+.drop-zone { display: block; width: 100%; font: inherit; color: inherit; text-align: center; padding: 3rem 2rem; cursor: pointer; border: 2px dashed var(--border-bright); transition: all .2s; }
 .drop-zone:hover, .drop-zone.drag-over { border-color: var(--accent); background: var(--accent-dim); }
 .drop-zone svg { display: block; margin: 0 auto 1rem; color: var(--text-muted); }
-.drop-title { font-weight: 600; margin-bottom: .3rem; }
-.drop-sub { color: var(--text-muted); font-size: .85rem; }
+.drop-title { display: block; font-weight: 600; margin-bottom: .3rem; }
+.for-touch { display: none; }
+@media (hover: none) { .for-mouse { display: none; } .for-touch { display: inline; } }
+.drop-sub { display: block; color: var(--text-secondary); font-size: .85rem; }
 
 /* ===== IMPORT ===== */
 .import-chips { display: flex; gap: .75rem; margin-bottom: 1rem; flex-wrap: wrap; }
@@ -705,6 +707,25 @@ select option { background-color: #141417; color: var(--text-primary); }
 .import-chip .chip-value { font-size: 1.3rem; font-weight: 700; margin-top: .1rem; }
 .import-account-banner { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: .6rem 1rem; margin-bottom: .75rem; font-size: .85rem; }
 .import-account-banner-weak { border-color: #f59e0b; background: rgba(245,158,11,.06); }
+.import-account-banner select { width: auto; min-width: 200px; max-width: 100%; }
+.import-account-pick { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin-top: 1rem; }
+.import-account-pick .form-label { margin: 0; }
+.import-account-pick select { width: auto; min-width: 220px; max-width: 100%; }
+.import-account-pick .form-hint { margin: 0; }
+.import-queue-bar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; background: var(--accent-dim); border-radius: var(--radius-lg); padding: .55rem .9rem; margin-bottom: 1rem; font-size: .88rem; }
+.import-queue-bar .btn-ghost { font-size: .78rem; padding: .3rem .7rem; }
+.import-status { margin-top: 1.5rem; }
+.import-status-row { display: grid; grid-template-columns: auto minmax(110px, 1fr) minmax(0, 1.4fr) auto; align-items: center; gap: .3rem .75rem; padding: .6rem 0; border-top: 1px solid var(--border); font-size: .88rem; }
+.import-status-name { font-weight: 600; }
+.import-status-when { color: var(--text-secondary); font-size: .8rem; }
+.sev-dot.import-ok { color: var(--income); }
+.import-note { padding: .55rem .8rem; border-radius: 10px; margin-bottom: .6rem; font-size: .85rem; line-height: 1.5; background: var(--bg-elevated); border: 1px solid var(--border); }
+.import-note-warn { border-color: #f59e0b; }
+.import-results { display: grid; gap: .5rem; max-width: 620px; margin: 1rem auto 0; text-align: start; }
+.import-result { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.2fr) auto; align-items: center; gap: .75rem; padding: .6rem .8rem; border: 1px solid var(--border); border-radius: 12px; font-size: .86rem; }
+.import-result-name { font-weight: 600; overflow-wrap: anywhere; }
+.import-result-name small { display: block; font-weight: 400; color: var(--text-secondary); }
+.import-result .btn-ghost { font-size: .78rem; padding: .3rem .7rem; }
 .import-orphans summary { list-style: none; }
 .import-orphans summary::-webkit-details-marker { display: none; }
 .import-billing-month-input { font-size: .78rem; padding: .15rem .3rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--text); width: 7.5rem; }
@@ -1655,9 +1676,14 @@ select option { background-color: #141417; color: var(--text-primary); }
   .drop-title { font-size: .95rem; }
   .drop-sub { font-size: .8rem; }
 
-  /* ---- Import chips: 2 per row ---- */
+  /* ---- Import: chips in one row, status on two lines ---- */
   .import-chips { gap: .5rem; }
-  .import-chip { flex: 1 1 calc(50% - .25rem); min-width: 0; padding: .55rem .75rem; }
+  .import-chip { flex: 1 1 0; min-width: 64px; padding: .5rem .55rem; }
+  .import-chip .chip-label { font-size: .68rem; }
+  .import-status-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .import-status-text { grid-column: 2 / -1; grid-row: 2; color: var(--text-secondary); }
+  .import-result { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .import-result-text { grid-column: 2 / -1; }
   .import-chip .chip-value { font-size: 1.05rem; }
 
   /* ---- Pagination touch ---- */
@@ -1693,7 +1719,6 @@ select option { background-color: #141417; color: var(--text-primary); }
   .modal-box, .modal-box-wide { padding: .85rem; padding-bottom: calc(.85rem + env(safe-area-inset-bottom, 0px)); }
   .modal-header { top: -.85rem; margin: -.85rem -.85rem 1rem; }
   .modal-foot { margin-inline: -.85rem; }
-  .import-chip { flex: 1 1 100%; }
 }
 
 /* ===== Tap highlight cleanup on iOS ===== */

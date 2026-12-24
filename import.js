@@ -16,45 +16,70 @@
 let _parsedTx = []
 let _importFileName = ''
 let _importAccountId = ''
-let _importDoc = null          // { contentHash, filename, scope, identifier }
+let _importDoc = null          // what is known about the open file: hash, period, sheets, how it was read
 let _importScopeMonths = []
 let _importOrphans = []
-let _importPendingFile = null  // parked while the user picks an account
+let _importTxRev = 0           // revision of the transactions the review was compared with
 let _lastParseStats = null
 let _lastTemplateName = ''
 
-function initImport() {
-  resetImport()
-  _renderImportAccountPicker()
-}
+// ---------- files ----------
+// Any number of files at once. They are opened one after the other, each with an
+// account of its own, and every one ends in a line of result — a file never
+// drops out without a word.
+let _importQueue = []          // { file, chosen, sheets?, part?, again? } waiting to be opened
+let _importCurrent = null      // the one being read or reviewed
+let _importTotal = 0
+let _importResults = []        // { name, account?, text, kind: 'ok' | 'skip' | 'error', item? }
+let _importRun = 0             // changes with every file, so an answer that arrives late is dropped
 
-function _renderImportAccountPicker(selectedId) {
-  const accounts = getAccounts()
-  const sel = document.getElementById('importAccount')
-  if (!sel) return
-  sel.innerHTML = accounts.length === 0
-    ? '<option value="">אין חשבונות – צור חשבון בהגדרות</option>'
-    : ['<option value="">— זיהוי אוטומטי מהקובץ —</option>',
-       ...accounts.map(a => `<option value="${a.id}"${a.id === selectedId ? ' selected' : ''}>${escHtml(a.name)}${a.institution ? ' – ' + escHtml(a.institution) : ''}</option>`)].join('')
+const _IMPORT_TYPES = /\.(pdf|xlsx?|csv|txt)$/i
+
+function initImport() {
+  // Coming back to an import that was left in the middle finds it as it was. If
+  // the data changed meanwhile, the comparison is made again.
+  if (_importCurrent) {
+    if (_importPendingParsed) _showAccountPrompt(_importPendingParsed.parsed, _importPendingParsed.scope)
+    else if (_parsedTx.length && _importTxRev !== DB.rev('finTransactions')) _reconcileAgain()
+    return
+  }
+  resetImport()
 }
 
 function resetImport() {
+  _importQueue = []; _importResults = []; _importTotal = 0
+  _clearImportFile()
+  _renderImportAccountPicker()
+  _renderImportStatus()
+  _renderImportQueue()
+  _importShowStep('importStep1')
+}
+
+function _clearImportFile() {
+  _importRun++
+  _importCurrent = null
   _parsedTx = []
+  _importFileName = ''
   _importAccountId = ''
   _importDoc = null
   _importScopeMonths = []
   _importOrphans = []
-  _importPendingFile = null
-  ;['importStep2','importStep3','importStep4','importStepError','importStepKnown','importStepAccount'].forEach(id => {
-    const el = document.getElementById(id)
-    if (el) el.style.display = 'none'
-  })
-  const s1 = document.getElementById('importStep1')
-  if (s1) s1.style.display = 'block'
-  const err = document.getElementById('importError')
-  if (err) err.textContent = ''
-  const fi = document.getElementById('fileInput')
-  if (fi) fi.value = ''
+  _importPendingParsed = null
+  _importAiIdentifiers = []
+  const input = document.getElementById('fileInput')
+  if (input) input.value = ''
+}
+
+function _renderImportAccountPicker() {
+  const sel = document.getElementById('importAccount')
+  if (!sel) return
+  const keep = sel.value
+  const accounts = getAccounts()
+  sel.innerHTML = '<option value="">זיהוי אוטומטי מהקובץ</option>' + _accountOptions(accounts, keep)
+}
+
+function _accountOptions(accounts, selectedId) {
+  return accounts.map(a => `<option value="${a.id}"${a.id === selectedId ? ' selected' : ''}>${escHtml(a.name)}${a.institution ? ' – ' + escHtml(a.institution) : ''}</option>`).join('')
 }
 
 function _importShowStep(id) {
@@ -62,211 +87,440 @@ function _importShowStep(id) {
     .forEach(s => { const el = document.getElementById(s); if (el) el.style.display = s === id ? 'block' : 'none' })
 }
 
-function _importFail(msg) {
+function _importLoading(text) {
+  _importShowStep('importStep2')
+  const msg = document.getElementById('importLoadingMsg')
+  if (msg) msg.textContent = text
+  const name = document.getElementById('importFilename')
+  if (name) name.textContent = _importFileName
+}
+
+// `sheet`: the file was read but its columns gave nothing — offer to map them again.
+function _importFail(msg, sheet = null) {
   _importShowStep('importStepError')
   const el = document.getElementById('importErrMsg')
   if (el) el.textContent = msg
+  const remap = document.getElementById('importRemapBtn')
+  if (remap) {
+    remap.style.display = sheet ? '' : 'none'
+    remap.onclick = sheet ? () => _mapLayout(_importCurrent, sheet) : null
+  }
 }
 
-// ---------- entry point ----------
-// The account is no longer required up front. The file is parsed first and the
-// account is resolved from the file itself; if that fails the rows are still
-// shown and the account is picked there.
+function handleFileSelect(input) { return importFiles(input.files) }
 
-async function handleFileSelect(input) {
-  const file = input.files?.[0]
-  if (!file) return
-  _importFileName = file.name
+function importFiles(files) {
+  const list = [...(files || [])]
+  if (!list.length) return
   const chosen = document.getElementById('importAccount')?.value || ''
+  const waiting = !!_importCurrent
+  if (!waiting) { _importQueue = []; _importResults = []; _importTotal = 0 }
+  for (const file of list) {
+    if (_IMPORT_TYPES.test(file.name)) { _importQueue.push({ file, chosen: waiting ? '' : chosen }); _importTotal++ }
+    else _importResults.push({ name: file.name, kind: 'error', text: 'סוג הקובץ לא נתמך. אפשר PDF, Excel ו-CSV' })
+  }
+  if (waiting) { _renderImportQueue(); toast('הקבצים נוספו וייפתחו אחרי הקובץ הנוכחי'); return }
+  return _openNextFile()
+}
 
-  _importShowStep('importStep2')
-  const nameEl = document.getElementById('importFilename')
-  if (nameEl) nameEl.textContent = file.name
-  const msgEl = document.getElementById('importLoadingMsg')
-  if (msgEl) msgEl.textContent = 'בודק את הקובץ...'
-
+async function _openNextFile() {
+  _clearImportFile()
+  const item = _importQueue.shift()
+  if (!item) { _finishImport(); return }
+  _importCurrent = item
+  _importFileName = item.file.name
+  const run = _importRun
+  _renderImportQueue()
+  _importLoading('פותח את הקובץ...')
   try {
     // Has this exact file been imported before? Answered from the document log
     // before a single row is interpreted.
-    const contentHash = (typeof fileContentHash === 'function') ? await fileContentHash(file) : ''
-    const known = (typeof findSourceDocByHash === 'function') ? findSourceDocByHash(contentHash) : null
-    _importDoc = { contentHash, filename: file.name }
-    if (known) { _importPendingFile = { file, chosen }; _showKnownDocument(known); return }
-    await _routeFile(file, chosen)
+    const hash = await fileContentHash(item.file) + (item.part ? '#' + item.part : '')
+    if (run !== _importRun) return
+    _importDoc = { contentHash: hash, filename: item.file.name }
+    const known = item.again ? null : findSourceDocByHash(hash)
+    if (known) {
+      // One file: ask. Several: say so in the summary and go on to the next.
+      if (_importTotal === 1) { _showKnownDocument(known); return }
+      _importResults.push({ name: item.file.name, account: known.accountId, kind: 'skip', text: _knownText(known), item })
+      return _openNextFile()
+    }
+    if (/\.pdf$/i.test(item.file.name)) await _readWithAi(item, run)
+    else await _readStructured(item, run)
   } catch (err) {
+    if (run !== _importRun) return
     console.error('Import error:', err)
     _importFail(err.message)
   }
+}
+
+function _knownText(doc) {
+  const when = doc.importedAt ? ' ב-' + formatDate(_iso(new Date(doc.importedAt))) : ''
+  return `הקובץ כבר יובא${when}`
 }
 
 function _showKnownDocument(doc) {
   const acc = getAccounts().find(a => a.id === doc.accountId)
-  const when = doc.importedAt ? formatDate(new Date(doc.importedAt).toISOString().slice(0, 10)) : ''
   const el = document.getElementById('importKnownMsg')
   if (el) {
-    el.innerHTML = `הקובץ <b>${escHtml(doc.filename || '')}</b> כבר יובא${when ? ' ב-' + when : ''}` +
-      `${acc ? ' לחשבון <b>' + escHtml(acc.name) + '</b>' : ''}` +
-      `${doc.txCount ? ` (${doc.txCount} עסקאות)` : ''}.`
+    el.innerHTML = `${escHtml(_knownText(doc))}${acc ? ` לחשבון <b>${escHtml(acc.name)}</b>` : ''}` +
+      `${doc.txCount ? ` (${countOf(doc.txCount, 'עסקה אחת', 'עסקאות')})` : ''}.`
   }
   _importShowStep('importStepKnown')
 }
 
-// "Compare anyway" — re-runs the reconciliation. Safe by construction: matched
-// rows are not re-imported, so the worst case is confirming there is nothing new.
-async function reimportKnownDocument() {
-  const parked = _importPendingFile
-  if (!parked) { resetImport(); return }
-  _importPendingFile = null
-  _importShowStep('importStep2')
-  try { await _routeFile(parked.file, parked.chosen) }
-  catch (err) { console.error('Import error:', err); _importFail(err.message) }
+// Opens the same file again: "compare anyway" on a file that was already
+// imported, another try after an error, a re-read after a sheet was mapped.
+// Matched rows are not imported twice, so the worst case is "nothing new".
+function reopenImportFile() {
+  if (!_importCurrent) return
+  _importQueue.unshift({ ..._importCurrent, again: true })
+  return _openNextFile()
 }
 
-async function _routeFile(file, chosenAccountId) {
-  const isStructured = /\.(xlsx?|csv|txt)$/i.test(file.name)
-  if (isStructured) return handleStructuredFile(file, chosenAccountId)
-  const apiKey = getApiKey()
-  if (!apiKey) { _importFail('חסר מפתח Gemini API – הזן בהגדרות'); return }
-  return parseWithGemini(file, chosenAccountId, apiKey)
+function skipImportFile() {
+  if (_importTotal <= 1) { resetImport(); return }
+  _importResults.push({ name: _importFileName, kind: 'skip', text: 'דילגת על הקובץ', item: _importCurrent })
+  return _openNextFile()
+}
+
+// Leaves the files that were not opened yet.
+function stopImport() {
+  for (const item of [_importCurrent, ..._importQueue]) {
+    if (item) _importResults.push({ name: item.file.name, kind: 'skip', text: 'לא יובא', item })
+  }
+  _importQueue = []
+  _clearImportFile()
+  _finishImport()
+}
+
+function _finishImport() {
+  _renderImportQueue(true)
+  if (!_importResults.length) { resetImport(); return }
+  const one = _importResults.length === 1 && !_importResults[0].item
+  const saved = _importResults.reduce((n, r) => n + (r.saved || 0), 0)
+  document.getElementById('importDoneMsg').textContent = one ? _importResults[0].text
+    : saved ? `${saved === 1 ? 'נשמרה' : 'נשמרו'} ${countOf(saved, 'עסקה אחת', 'עסקאות')} מ-${countOf(_importResults.filter(r => r.saved).length, 'קובץ אחד', 'קבצים')}`
+    : 'לא נוספו עסקאות'
+  document.getElementById('importDoneList').innerHTML = one ? '' : _importResults.map((r, i) => {
+    const acc = getAccounts().find(a => a.id === r.account)
+    return `<div class="import-result">
+      <span class="sev-dot ${r.kind === 'error' ? 'sev-high' : r.kind === 'skip' ? 'sev-low' : 'import-ok'}"></span>
+      <span class="import-result-name">${escHtml(r.name)}${acc ? `<small>${escHtml(acc.name)}</small>` : ''}</span>
+      <span class="import-result-text">${escHtml(r.text)}</span>
+      ${r.item ? `<button class="btn-ghost" onclick="openResultAgain(${i})">פתח</button>` : ''}
+    </div>`
+  }).join('')
+  _importShowStep('importStep4')
+}
+
+function openResultAgain(i) {
+  const item = _importResults[i]?.item
+  if (!item) return
+  _importQueue = [{ ...item, again: true }]
+  _importResults = []
+  _importTotal = 1
+  return _openNextFile()
+}
+
+// "קובץ 2 מתוך 3", and what the buttons mean while there are more to come.
+function _renderImportQueue(done = false) {
+  const many = _importTotal > 1 && !done
+  const bar = document.getElementById('importQueueBar')
+  if (bar) {
+    bar.style.display = many ? 'flex' : 'none'
+    if (many) bar.innerHTML = `<span>קובץ ${_importTotal - _importQueue.length} מתוך ${_importTotal} · <b>${escHtml(_importFileName)}</b></span>
+      <button class="btn-ghost" onclick="stopImport()">עצור כאן</button>`
+  }
+  document.querySelectorAll('[data-import-cancel]').forEach(b => { b.textContent = many ? 'דלג על הקובץ' : 'ביטול' })
+}
+
+// Files can be dropped anywhere on the import screen, and on the other screens
+// too — that opens it. Not on the property screen, where a PDF is a document to
+// file, and not over an open dialog.
+function initImportDrop() {
+  const zone = document.getElementById('dropZone')
+  const accepts = e => [...(e.dataTransfer?.types || [])].includes('Files')
+    && _currentScreen !== 'property' && _currentScreen !== 'invest'
+    && !document.querySelector('.modal-overlay.open')
+  const mark = on => zone?.classList.toggle('drag-over', on)
+  document.addEventListener('dragover', e => { if (accepts(e)) { e.preventDefault(); mark(true) } })
+  document.addEventListener('dragleave', e => { if (!e.relatedTarget) mark(false) })
+  document.addEventListener('drop', e => {
+    mark(false)
+    if (!accepts(e)) return
+    e.preventDefault()
+    const files = [...e.dataTransfer.files]
+    if (_currentScreen !== 'import') navigate('import')
+    importFiles(files)
+  })
+}
+
+// ---------- how up to date each account is ----------
+
+// { lastImport, until, missing }: when a file was last read for the account, how
+// far its data reaches (a day for a bank account, a bill for a card), and which
+// of a card's last three bills have no detail.
+function accountImportStatus(acc, txs, docs, today) {
+  let lastImport = 0, until = ''
+  const bills = new Set()
+  for (const d of docs) if (d.accountId === acc.id) lastImport = Math.max(lastImport, d.importedAt || 0)
+  for (const t of txs) {
+    if (t.accountId !== acc.id) continue
+    lastImport = Math.max(lastImport, t.importedAt || 0)
+    if (acc.type === 'credit_card') bills.add(getTxEffectiveMonth(t))
+    else if (t.date > until && t.date <= today) until = t.date
+  }
+  if (acc.type !== 'credit_card') return { lastImport, until, missing: [] }
+  // The bill of this month exists once its charge day has passed.
+  const month = today.slice(0, 7)
+  const last = Number(today.slice(8, 10)) > (acc.billingDay || 10) ? month : shiftMonth(month, -1)
+  const known = [...bills].filter(Boolean).sort()
+  const missing = [-2, -1, 0].map(n => shiftMonth(last, n)).filter(m => known.length && m > known[0] && !bills.has(m))
+  return { lastImport, until: known[known.length - 1] || '', missing }
+}
+
+function _renderImportStatus() {
+  const el = document.getElementById('importStatus')
+  if (!el) return
+  const txs = getTransactions(), docs = getSourceDocs(), today = _iso(new Date())
+  const rows = getAccounts()
+    .map(acc => ({ acc, ...accountImportStatus(acc, txs, docs, today) }))
+    .filter(r => r.lastImport || ['checking', 'credit_card'].includes(r.acc.type))
+    .map(r => {
+      const card = r.acc.type === 'credit_card'
+      const days = !card && r.until ? Math.round((new Date(today) - new Date(r.until)) / 86400000) : 0
+      const late = r.missing.length > 0 || days > 35 || !r.lastImport
+      const text = !r.lastImport ? 'עוד לא יובא קובץ'
+        : r.missing.length ? `חסר פירוט לחיוב ${r.missing.map(formatMonth).join(', ')}`
+        : card ? `פירוט עד חיוב ${formatMonth(r.until)}`
+        : `עסקאות עד ${formatDate(r.until)}`
+      return { ...r, late, text }
+    })
+    .sort((a, b) => b.late - a.late)
+  el.innerHTML = !rows.length ? '' : `<div class="card-title">מה כבר יובא</div>` + rows.map(r => `
+    <div class="import-status-row">
+      <span class="sev-dot ${r.late ? 'sev-med' : 'import-ok'}"></span>
+      <span class="import-status-name">${escHtml(r.acc.name)}</span>
+      <span class="import-status-text">${r.text}</span>
+      <span class="import-status-when">${r.lastImport ? 'יובא ' + formatDate(_iso(new Date(r.lastImport))) : ''}</span>
+    </div>`).join('')
 }
 
 // ---------- structured files ----------
 
-async function handleStructuredFile(file, chosenAccountId) {
-  _importShowStep('importStep2')
-  const msgEl = document.getElementById('importLoadingMsg')
-  if (msgEl) msgEl.textContent = 'קורא את הקובץ...'
-  try {
-    const rows = await extractRowsFromFile(file)
-    const maxTry = Math.min(rows.length, 15)
-    let matched = null
-    for (let i = 0; i < maxTry; i++) {
-      const tpl = findTemplateForHeaderRow(rows[i] || [])
-      // The header is at row `i` in THIS file — that is what the signature just
-      // matched. The index saved with the template is where it sat in whichever
-      // file created the template, and issuers move it: a "מועד חיוב" line
-      // appears in some months and not others. Trusting the saved index shifted
-      // the data window by a row, so the header got parsed as a transaction and
-      // the preamble scan read the wrong lines. The detected index wins.
-      if (tpl) { matched = { ...tpl, headerRowIndex: i }; break }
-    }
-    if (matched) {
-      continueImportWithTemplate(file, chosenAccountId, rows, matched)
-    } else {
-      _importShowStep('importStep1')
-      openTplWizard(file, chosenAccountId, rows)
-    }
-  } catch (err) {
-    console.error('Structured import error:', err)
-    _importFail(err.message)
+async function _readStructured(item, run) {
+  _importLoading('קורא את הקובץ...')
+  if (!item.sheets) item.sheets = await extractSheetsFromFile(item.file)
+  if (run !== _importRun) return
+  if (!item.sheets.length) throw new Error('הקובץ ריק')
+  let read = readSheets(item.sheets)
+
+  // A layout seen for the first time: the user maps it once, on the sheet that
+  // holds most of the transactions.
+  if (!read.tables.length) {
+    _mapLayout(item, read.unread.sort((a, b) => b.count - a.count)[0] || item.sheets[0])
+    return
   }
+  const groups = item.chosen ? [] : _splitByAccount(read.tables)
+  if (groups.length > 1) {
+    const only = names => item.sheets.filter(s => names.has(s.name))
+    groups.slice(1).reverse().forEach((names, i, all) =>
+      _importQueue.unshift({ ...item, sheets: only(names), part: all.length - i + 1 }))
+    _importTotal += groups.length - 1
+    // Sheets nobody claimed stay with the first part, where they are reported.
+    const taken = new Set(groups.slice(1).flatMap(names => [...names]))
+    item.sheets = item.sheets.filter(s => !taken.has(s.name))
+    read = readSheets(item.sheets)
+    _renderImportQueue()
+  }
+  await _reviewTables(item, read, run)
 }
 
-function continueImportWithTemplate(file, chosenAccountId, rows, template) {
-  try {
-    _importShowStep('importStep2')
-    const msgEl = document.getElementById('importLoadingMsg')
-    if (msgEl) msgEl.textContent = `פרסור דטרמיניסטי לפי תבנית "${template.name}"...`
-    const { transactions, stats } = parseWithTemplate(rows, template)
-    _lastParseStats = stats
-    _lastTemplateName = template.name
-
-    // What the statement says about itself. The preamble first — it is the most
-    // likely place and the least ambiguous — then every other non-transaction
-    // row in the file, because a multi-section statement states its billing
-    // period between sections or in a footer, far below the first header.
-    const headerRowIndex = template.headerRowIndex ?? 0
-    const preamble = (typeof statementPreamble === 'function') ? statementPreamble(rows, headerRowIndex) : ''
-    const chrome = (typeof statementChromeText === 'function')
-      ? statementChromeText(rows, new Set(transactions.map(t => t._rowIndex).filter(i => i != null)))
-      : ''
-    // A labelled period first. Failing that, a bare date sitting in the file's
-    // chrome that is too late to be a purchase — which is how MAX prints its
-    // charge date: alone in a cell, with no keyword beside it.
-    const maxTxDate = transactions.map(t => t.date).filter(Boolean).sort().pop() || ''
-    const scope = (typeof detectStatementScope === 'function')
-      ? (detectStatementScope(preamble)
-         || detectStatementScope(chrome)
-         || (typeof detectScopeFromLooseDates === 'function'
-             ? (detectScopeFromLooseDates(preamble, maxTxDate) || detectScopeFromLooseDates(chrome, maxTxDate))
-             : null)
-         || detectStatementScope(file.name))
-      : null
-
-    const ident = (typeof identifyAccountForFile === 'function')
-      ? identifyAccountForFile({ preamble, filename: file.name, template, accounts: getAccounts() })
-      : null
-
-    bumpTemplateUsage(template.id, transactions.length)
-    _importDoc = { ..._importDoc, scope, preamble, template: template.id, rows }
-    _resolveAccountThenReconcile(transactions, chosenAccountId, ident, scope)
-      .catch(err => { console.error('Import error:', err); _importFail(err.message) })
-  } catch (err) {
-    console.error('Template parse error:', err)
-    _importFail(err.message)
+// A workbook can hold a sheet per card. Sheets that name different accounts are
+// imported apart; a sheet that names none belongs with the one before it.
+// Returns sets of sheet names.
+function _splitByAccount(tables) {
+  const groups = []
+  for (const t of tables) {
+    const known = matchAccountByIdentifiers(t.numbers.map(value => ({ value })), getAccounts())
+    const key = known?.accountId || t.numbers.map(n => n.slice(-4)).sort().join()
+    let home = key ? groups.find(g => g.key === key) : groups[groups.length - 1]
+    if (!home && groups.length && !groups[groups.length - 1].key) { home = groups[groups.length - 1]; home.key = key }
+    if (home) home.names.add(t.name)
+    else groups.push({ key, names: new Set([t.name]) })
   }
+  return groups.map(g => g.names)
+}
+
+function _mapLayout(item, sheet) {
+  _importShowStep('importStep2')
+  _importLoading('ממתין להגדרת העמודות...')
+  openTplWizard(item.file.name, sheet, {
+    onSave: (template, lock) => {
+      if (lock) item.lockTemplate = template.id
+      return reopenImportFile()
+    },
+    onCancel: skipImportFile,
+  })
+}
+
+async function _reviewTables(item, { rows, tables, copies, unread, stats }, run) {
+  const transactions = tables.flatMap(t => t.transactions)
+  if (!transactions.length) {
+    const why = Object.entries(stats.skippedReasons).filter(([r]) => !_QUIET_SKIPS.has(r)).sort((a, b) => b[1] - a[1])[0]
+    _importFail(`לא נמצאו עסקאות בקובץ${why ? ` (${countOf(why[1], 'שורה אחת', 'שורות')}: ${why[0]})` : ''}. ייתכן שהעמודות בקובץ השתנו.`,
+      item.sheets.find(s => s.name === tables[0].name))
+    return
+  }
+  _lastParseStats = stats
+  _lastTemplateName = [...new Set(tables.map(t => t.template.name))].join(', ')
+
+  // What the statement says about itself. The preamble first — it is the most
+  // likely place and the least ambiguous — then every other non-transaction
+  // row in the file, because a multi-section statement states its billing
+  // period between sections or in a footer, far below the first header.
+  const preamble = [statementPreamble(rows, tables[0].headerRowIndex), ...tables.slice(1).map(t => t.preamble),
+    ...tables.flatMap(t => t.numbers).map(n => 'כרטיס ' + n)].filter(Boolean).join(' | ')
+  const chrome = statementChromeText(rows, new Set(transactions.map(t => t._rowIndex)))
+  // A labelled period first. Failing that, a bare date sitting in the file's
+  // chrome that is too late to be a purchase — which is how MAX prints its
+  // charge date: alone in a cell, with no keyword beside it.
+  const maxTxDate = transactions.map(t => t.date).filter(Boolean).sort().pop() || ''
+  const scope = detectStatementScope(preamble)
+    || detectStatementScope(chrome)
+    || detectScopeFromLooseDates(preamble, maxTxDate)
+    || detectScopeFromLooseDates(chrome, maxTxDate)
+    || detectStatementScope(item.file.name)
+
+  const template = tables[0].template
+  const ident = identifyAccountForFile({ preamble, filename: item.file.name, template, accounts: getAccounts() })
+  for (const t of tables) bumpTemplateUsage(t.template.id, t.transactions.length)
+  const brief = t => ({ name: t.name, count: t.transactions ? t.transactions.length : t.count })
+  _importDoc = { ..._importDoc, scope, preamble, template: template.id, rows,
+    sheets: tables.map(brief), copies: copies.map(brief), unread }
+  await _resolveAccountThenReconcile(transactions, item.chosen, ident, scope, run)
+}
+
+// A sheet in a layout of its own was left out; map it and read the file again.
+function mapUnreadSheet(i) {
+  const sheet = _importDoc?.unread?.[i]
+  if (sheet && _importCurrent) openTplWizard(_importFileName, sheet, { onSave: reopenImportFile })
 }
 
 // ---------- AI parsing ----------
 
-async function parseWithGemini(file, chosenAccountId, apiKey) {
-  _importShowStep('importStep2')
-  const nameEl = document.getElementById('importFilename')
-  if (nameEl) nameEl.textContent = file.name
-  const msgEl = document.getElementById('importLoadingMsg')
-  if (msgEl) msgEl.textContent = 'מנתח עם Gemini AI...'
+async function _readWithAi(item, run) {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new Error('כדי לקרוא PDF צריך מפתח AI, שמוסיפים בהגדרות. אפשר גם להוריד מהבנק את אותו דוח כקובץ אקסל')
+  _importLoading('ה-AI קורא את הדוח...')
+  const source = [{ text: getPrompt() }, { inline_data: { mime_type: 'application/pdf', data: await fileToBase64(item.file) } }]
+  const { rows, meta, whole, parts } = await readStatementWithAi(apiKey, source, part => {
+    if (run === _importRun) _importLoading(`הדוח ארוך, קורא את ההמשך (חלק ${part})...`)
+  })
+  if (run !== _importRun) return
+  if (!rows.length) throw new Error('ה-AI לא מצא עסקאות בקובץ')
 
-  try {
-    const isExcel = /\.xlsx?$/i.test(file.name)
-    const isText = /\.(csv|txt)$/i.test(file.name)
-    let parts
-    const prompt = getPrompt()
+  _lastParseStats = null
+  _lastTemplateName = ''
+  const scope = /^\d{4}-\d{2}$/.test(meta.billingMonth || '') ? { month: meta.billingMonth, source: 'ai' } : null
+  const ids = [meta.cardLast4, meta.accountNumber].filter(Boolean).map(v => normalizeAccountIdentifier(String(v))).filter(Boolean)
+  let ident = matchAccountByIdentifiers(ids.map(value => ({ value, confidence: 'high' })), getAccounts())
+  if (ident) ident = { ...ident, via: 'ai' }
+  else _importAiIdentifiers = ids
+  _importDoc = { ..._importDoc, scope, parser: 'ai', aiWhole: whole, aiParts: parts }
+  await _resolveAccountThenReconcile(rows, item.chosen, ident, scope, run)
+}
 
-    if (isExcel) {
-      parts = [{ text: prompt + '\n\nנתוני הקובץ:\n' + await excelToCSV(file) }]
-    } else if (isText) {
-      parts = [{ text: prompt + '\n\nנתוני הקובץ:\n' + await readTextFile(file) }]
-    } else {
-      const base64 = await fileToBase64(file)
-      parts = [{ text: prompt }, { inline_data: { mime_type: getMimeType(file.name), data: base64 } }]
+// A long statement hits the limit on the length of one answer and stops in the
+// middle of a row. The complete rows are kept and the rest is asked for, until
+// an answer ends by itself. `whole` is false when that never happened.
+const AI_MAX_PARTS = 5
+async function readStatementWithAi(apiKey, source, onPart = () => {}) {
+  let rows = [], meta = {}, whole = false, part = 0
+  while (!whole && part < AI_MAX_PARTS) {
+    part++
+    let got
+    try {
+      if (part > 1) onPart(part)
+      const data = await callGemini(apiKey, {
+        contents: [{ parts: part === 1 ? source : [...source, { text: _aiContinuePrompt(rows) }] }],
+        generationConfig: { temperature: 0.1, maxOutputTokens: 65536 },
+      })
+      const answer = data.candidates?.[0]
+      const all = (answer?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('')
+      if (!all.trim()) throw new Error(`ה-AI החזיר תשובה ריקה (${answer?.finishReason || 'בלי סיבה'}). כדאי לנסות שוב`)
+      got = parseAiRows(all)
+      if (answer.finishReason === 'MAX_TOKENS') got.whole = false
+    } catch (err) {
+      // What was already read is worth more than an error; the review says it is partial.
+      if (part > 1) { console.warn('Statement continuation failed:', err); break }
+      throw err
     }
-
-    const data = await callGemini(apiKey, { contents: [{ parts }], generationConfig: { temperature: 0.1, maxOutputTokens: 65536 } })
-    const candidate = data.candidates?.[0]
-    const allParts = candidate?.content?.parts || []
-    let text = ''
-    for (const p of allParts) { if (!p.thought && p.text) { text = p.text; break } }
-    if (!text) text = allParts.filter(p => !p.thought).map(p => p.text || '').join('')
-    if (!text) text = allParts.map(p => p.text || '').join('')
-    text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
-    if (!text) throw new Error(`תשובה ריקה מ-AI (סיבה: ${candidate?.finishReason || 'unknown'}) – נסה שוב`)
-
-    const parsed = tryParseJSON(text)
-    // The model may return a leading metadata object describing the statement.
-    let scope = null, aiIdentifiers = []
-    let rowsOut = parsed
-    if (!Array.isArray(parsed) && parsed && typeof parsed === 'object') {
-      rowsOut = parsed.transactions || parsed.rows || []
-      if (parsed.billingMonth && /^\d{4}-\d{2}$/.test(parsed.billingMonth)) scope = { month: parsed.billingMonth, source: 'ai' }
-      if (parsed.cardLast4)     aiIdentifiers.push(String(parsed.cardLast4))
-      if (parsed.accountNumber) aiIdentifiers.push(String(parsed.accountNumber))
-    }
-    if (!Array.isArray(rowsOut)) rowsOut = []
-
-    _lastParseStats = null
-    _lastTemplateName = ''
-
-    let ident = (typeof matchAccountByIdentifiers === 'function' && aiIdentifiers.length)
-      ? matchAccountByIdentifiers(aiIdentifiers.map(v => ({ value: (typeof normalizeAccountIdentifier === 'function' ? normalizeAccountIdentifier(v) : v), confidence: 'high' })), getAccounts())
-      : null
-    if (ident) ident = { ...ident, via: 'ai' }
-
-    _importDoc = { ..._importDoc, scope, parser: 'ai' }
-    await _resolveAccountThenReconcile(rowsOut, chosenAccountId, ident, scope)
-  } catch (err) {
-    console.error('Import error:', err)
-    _importFail(err.message)
+    if (part === 1) meta = got.meta
+    const fresh = part === 1 ? got.rows : got.rows.slice(_repeatedRows(rows, got.rows))
+    rows = rows.concat(fresh)
+    whole = got.whole
+    if (part > 1 && !fresh.length) break
   }
+  return { rows, meta, whole, parts: part }
+}
+
+function _aiContinuePrompt(rows) {
+  const last = rows.slice(-3).map(({ date, amount, vendor }) => ({ date, amount, vendor }))
+  return `התשובה הקודמת נקטעה כי הדוח ארוך. התקבלו כבר ${rows.length} עסקאות, והאחרונות הן, לפי הסדר:\n${JSON.stringify(last)}\n` +
+    'המשך מהעסקה שאחרי האחרונה, באותו סדר ובאותו פורמט JSON, בלי לחזור על עסקאות שכבר התקבלו. אם אין עוד עסקאות, החזר {"transactions":[]}.'
+}
+
+// The model may open the next part with the rows that closed the last one.
+function _repeatedRows(before, next) {
+  const key = t => `${t?.date}|${t?.amount}|${t?.vendor}`
+  for (let n = Math.min(before.length, next.length, 20); n > 0; n--) {
+    if (before.slice(-n).every((t, i) => key(t) === key(next[i]))) return n
+  }
+  return 0
+}
+
+// The model's answer as { rows, meta, whole }. An answer that was cut keeps
+// every complete row, with `whole` false.
+function parseAiRows(text) {
+  const clean = String(text || '').replace(/```(json)?\n?/g, '').trim()
+  const from = clean.search(/[[{]/)
+  if (from < 0) throw new Error('תשובת ה-AI לא הכילה עסקאות. כדאי לנסות שוב')
+  const body = clean.slice(from)
+  try {
+    const parsed = JSON.parse(body.slice(0, body.lastIndexOf(body[0] === '{' ? '}' : ']') + 1))
+    if (Array.isArray(parsed)) return { rows: parsed, meta: {}, whole: true }
+    const { transactions, rows, ...meta } = parsed
+    const list = transactions || rows
+    return { rows: Array.isArray(list) ? list : [], meta, whole: true }
+  } catch {}
+
+  const listAt = body[0] === '[' ? 0 : body.search(/\[/)
+  const rows = listAt < 0 ? [] : _completeObjects(body.slice(listAt + 1))
+  if (!rows.length) throw new Error('תשובת ה-AI נקטעה או לא תקינה. כדאי לנסות שוב')
+  const head = body.slice(0, listAt)
+  const meta = {}
+  for (const k of ['billingMonth', 'cardLast4', 'accountNumber']) {
+    const m = head.match(new RegExp(`"${k}"\\s*:\\s*"([^"]*)"`))
+    if (m) meta[k] = m[1]
+  }
+  return { rows, meta, whole: false }
+}
+
+// The objects that are complete in a list that may stop anywhere.
+function _completeObjects(s) {
+  const out = []
+  let depth = 0, start = 0, inText = false
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (inText) { if (c === '\\') i++; else if (c === '"') inText = false }
+    else if (c === '"') inText = true
+    else if (c === '{') { if (depth++ === 0) start = i }
+    else if (c === '}') { if (--depth === 0) { try { out.push(JSON.parse(s.slice(start, i + 1))) } catch {} } }
+    else if (c === ']' && depth === 0) break
+  }
+  return out
 }
 
 // ---------- account resolution ----------
@@ -304,15 +558,15 @@ async function _aiIdentifyAccount(preamble, filename) {
   }
 }
 
-async function _resolveAccountThenReconcile(parsed, chosenAccountId, ident, scope) {
+async function _resolveAccountThenReconcile(parsed, chosenAccountId, ident, scope, run = _importRun) {
   const accounts = getAccounts()
-  if (!accounts.length) { _importFail('אין חשבונות – צור חשבון בהגדרות'); return }
+  if (!accounts.length) throw new Error('עוד אין חשבונות. מוסיפים חשבון בהגדרות, וחוזרים לכאן')
 
   let resolved = ident
   if (!chosenAccountId && !resolved?.accountId && typeof _aiIdentifyAccount === 'function') {
-    const msgEl = document.getElementById('importLoadingMsg')
-    if (msgEl) msgEl.textContent = 'מזהה את החשבון...'
+    _importLoading('מזהה את החשבון...')
     const aiIds = await _aiIdentifyAccount(_importDoc?.preamble, _importFileName)
+    if (run !== _importRun) return
     if (aiIds.length && typeof matchAccountByIdentifiers === 'function') {
       const hit = matchAccountByIdentifiers(
         aiIds.map(v => ({ value: normalizeAccountIdentifier(v), confidence: 'high' })), accounts)
@@ -325,7 +579,7 @@ async function _resolveAccountThenReconcile(parsed, chosenAccountId, ident, scop
 
   const accountId = chosenAccountId || resolved?.accountId || ''
   if (!accountId) {
-    _importPendingParsed = { parsed, scope, ident: resolved }
+    _importPendingParsed = { parsed, scope }
     _showAccountPrompt(parsed, scope)
     return
   }
@@ -334,7 +588,7 @@ async function _resolveAccountThenReconcile(parsed, chosenAccountId, ident, scop
     learnAccountIdentifier(accountId, ident.identifier)
   }
   _importDoc = { ..._importDoc, detectedVia: ident?.via || (chosenAccountId ? 'user' : ''), identifier: ident?.identifier || null }
-  _reconcileParsed(parsed, accountId, scope)
+  return _reconcileParsed(parsed, accountId, scope)
 }
 
 let _importPendingParsed = null
@@ -350,12 +604,12 @@ function _showAccountPrompt(parsed, scope) {
     const dates = parsed.map(t => t.date).filter(Boolean).sort()
     el.innerHTML = `
       <div style="color:var(--text-muted);font-size:.9rem;margin-bottom:.75rem">
-        ${parsed.length} עסקאות נקראו מהקובץ${dates.length ? ` (${dates[0]} → ${dates[dates.length - 1]})` : ''}.
-        ${scope?.month ? `חודש חיוב שזוהה: <b>${scope.month}</b>. ` : ''}
-        לא הצלחתי לזהות את החשבון — בחר אותו, והמערכת תזכור לפעם הבאה.
+        בקובץ ${parsed.length === 1 ? 'עסקה אחת' : `${parsed.length} עסקאות`}${dates.length ? `, ${formatDate(dates[0])} עד ${formatDate(dates[dates.length - 1])}` : ''}.
+        ${scope?.month ? `חודש החיוב: <b>${formatMonth(scope.month)}</b>. ` : ''}
       </div>
+      <label class="form-label" for="importAccountPromptSel">לאיזה חשבון הקובץ שייך? הבחירה תיזכר לפעם הבאה</label>
       <select id="importAccountPromptSel">
-        ${accounts.map(a => `<option value="${a.id}">${escHtml(a.name)}${a.institution ? ' – ' + escHtml(a.institution) : ''}</option>`).join('')}
+        <option value="">בחירת חשבון</option>${_accountOptions(accounts, '')}
       </select>`
   }
   _importShowStep('importStepAccount')
@@ -363,7 +617,8 @@ function _showAccountPrompt(parsed, scope) {
 
 function confirmImportAccount() {
   const accountId = document.getElementById('importAccountPromptSel')?.value
-  if (!accountId || !_importPendingParsed) return
+  if (!accountId) { toast('צריך לבחור חשבון', { type: 'error' }); return }
+  if (!_importPendingParsed) return
   const { parsed, scope } = _importPendingParsed
   _importPendingParsed = null
   // Turn this one manual answer into a rule: whatever identifier the file
@@ -508,6 +763,9 @@ function _installmentChargeDate(purchaseDate, billingMonth, billingDay) {
 
 function _reconcileParsed(parsed, accountId, declaredScope) {
   _importAccountId = accountId
+  _importTxRev = DB.rev ? DB.rev('finTransactions') : 0
+  // "This layout belongs to this account" was ticked before the account was known.
+  if (_importCurrent?.lockTemplate) learnTemplateAccount(_importCurrent.lockTemplate, accountId, { replace: true })
   const account = getAccounts().find(a => a.id === accountId)
   const cats = getCategories()
   const existingAll = getTransactions()
@@ -622,12 +880,22 @@ function _reconcileParsed(parsed, accountId, declaredScope) {
     }
   })
 
+  // One of several files, with nothing in it to decide or to know: on to the next.
+  if (_importTotal > 1 && !_importOrphans.length && !_importDoc?.unread?.length && _importDoc?.aiWhole !== false
+      && _parsedTx.length && _parsedTx.every(t => t._state === 'matched')) return saveImport()
   showImportReview()
+}
+
+// The same rows, compared again: another account, another bill, or data that
+// changed meanwhile. Nothing was saved yet, so this costs nothing.
+function _reconcileAgain(accountId = _importAccountId, scope = _importDoc?.scope || null) {
+  _reconcileParsed(_parsedTx.map(_stripImportState), accountId, scope)
 }
 
 // ---------- review ----------
 
 function showImportReview() {
+  document.getElementById('importSaveError').textContent = ''
   const counts = {
     fresh:   _parsedTx.filter(t => t._state === 'fresh').length,
     matched: _parsedTx.filter(t => t._state === 'matched').length,
@@ -677,7 +945,7 @@ function showImportReview() {
     } else if (matched && t._matchAgainst) {
       hint = `<div style="font-size:.72rem;color:var(--text-muted);margin-top:.15rem">תואם עסקה קיימת מ-${formatDate(t._matchAgainst.date)}</div>`
     } else if (t._state === 'fresh') {
-      hint = `<div style="margin-top:.15rem"><button class="btn-ghost" style="font-size:.7rem;padding:.1rem .4rem" onclick="explainImportRow(${i})">למה חדשה?</button></div>`
+      hint = `<div><button class="link-btn" onclick="explainImportRow(${i})">למה חדשה?</button></div>`
     }
 
     const billingCell = showBillingMonth ? `<td>
@@ -759,15 +1027,14 @@ function explainImportRow(i) {
   const body = `
     <div style="font-size:.9rem">
       <div style="margin-bottom:.5rem">${formatDate(src.date)} · <b>${escHtml(src.vendor || '')}</b> · ${formatCurrency(src.amount)}
-        ${src._billingMonth ? `<span style="color:var(--text-muted);font-size:.78rem"> · חודש חיוב ${src._billingMonth}</span>` : ''}</div>
+        ${src._billingMonth ? `<span style="color:var(--text-muted);font-size:.78rem"> · חודש חיוב ${formatMonth(src._billingMonth)}</span>` : ''}</div>
       <div style="color:var(--text-muted)">${escHtml(label)}</div>
       <div style="color:var(--text-muted);font-size:.78rem;margin-top:.25rem">
         ההשוואה רצה מול ${_importExistingRecords.length} עסקאות בחשבון "${escHtml(accName(_importAccountId))}".
       </div>
       ${detail}
     </div>`
-  if (typeof UK_sheet === 'function') UK_sheet({ title: 'למה זו עסקה חדשה?', content: body })
-  else alert(label)
+  UK_sheet({ title: 'למה זו עסקה חדשה?', content: body })
 }
 
 // The account is chosen for the user now, so it has to be visible and
@@ -776,7 +1043,7 @@ function explainImportRow(i) {
 const _IMPORT_VIA_LABEL = {
   statement: 'זוהה מתוך הדוח',
   filename:  'זוהה משם הקובץ',
-  template:  'לפי התבנית השמורה',
+  template:  'לפי מבנה הקובץ',
   ai:        'זוהה על ידי AI',
   user:      'נבחר על ידך',
 }
@@ -790,8 +1057,8 @@ function _buildAccountBanner() {
   const weak = _importDoc?.detectedVia === 'template'
   const accountRow = `
     <div class="import-account-banner${weak ? ' import-account-banner-weak' : ''}">
-      <span>חשבון: <b>${escHtml(acc.name)}</b>${via ? ` <span style="color:var(--text-muted)">· ${via}</span>` : ''}</span>
-      <button class="btn-ghost" style="font-size:.75rem;padding:.25rem .6rem" onclick="changeImportAccount()">החלף חשבון</button>
+      <label for="importAccountChange">חשבון${via ? ` <span style="color:var(--text-muted)">· ${via}</span>` : ''}</label>
+      <select id="importAccountChange" onchange="setImportAccount(this.value)">${_accountOptions(getAccounts(), acc.id)}</select>
     </div>`
 
   if (acc.type !== 'credit_card') return accountRow
@@ -803,38 +1070,27 @@ function _buildAccountBanner() {
   const spread = [...new Set(_parsedTx.map(t => t._billingMonth).filter(Boolean))].sort()
   const unknown = !scopeMonth && spread.length > 1
   const label = scopeMonth
-    ? `חודש חיוב הדוח: <b>${scopeMonth}</b> <span style="color:var(--text-muted)">· ${
+    ? `חודש חיוב הדוח: <b>${formatMonth(scopeMonth)}</b> <span style="color:var(--text-muted)">· ${
         _importDoc.scope.source === 'user' ? 'נקבע על ידך' : 'מתוך הדוח'}</span>`
     : `<b style="color:#f59e0b">לא זוהה חודש חיוב לדוח</b> <span style="color:var(--text-muted)">· השורות חולקו ל-${spread.length} חודשים לפי תאריך הרכישה</span>`
   return accountRow + `
     <div class="import-account-banner${unknown ? ' import-account-banner-weak' : ''}">
       <span>${label}</span>
       <span style="display:flex;align-items:center;gap:.4rem">
-        <span style="font-size:.75rem;color:var(--text-muted)">קבע לכל הדוח:</span>
-        <input type="month" class="import-billing-month-input" value="${scopeMonth || spread[spread.length - 1] || ''}"
+        <label for="importBillMonth" style="font-size:.75rem;color:var(--text-muted);white-space:nowrap">קבע לכל הדוח:</label>
+        <input type="month" id="importBillMonth" class="import-billing-month-input" value="${scopeMonth || spread[spread.length - 1] || ''}"
           title="כל שורות הדוח יסווגו לחודש הזה, למעט עסקאות מיידיות"
           onchange="setImportBillMonth(this.value)">
       </span>
     </div>`
 }
 
-// Re-runs the reconciliation against a different account. Nothing has been
-// saved at this point, so this is free.
-async function changeImportAccount() {
-  const accs = getAccounts()
-  const options = accs.map(a => `${a.name}${a.institution ? ' – ' + a.institution : ''}`).join('\n')
-  const v = await promptDialog(
-    `לאיזה חשבון לשייך את הדוח?\n\n${options}\n\nהקלד את שם החשבון:`,
-    { defaultValue: accs.find(a => a.id === _importAccountId)?.name || '', title: 'החלפת חשבון' })
-  if (v === null) return
-  const target = accs.find(a => a.name.trim() === v.trim())
-  if (!target) { toast('לא נמצא חשבון בשם הזה', { type: 'error' }); return }
-  if (target.id === _importAccountId) return
-  // Re-derive from the original parsed rows: cycle resolution and matching both
-  // depend on the account, so neither can be patched in place.
-  const scope = _importDoc?.scope || null
+// Re-derived from the original parsed rows: cycle resolution and matching both
+// depend on the account, so neither can be patched in place.
+function setImportAccount(accountId) {
+  if (!accountId || accountId === _importAccountId) return
   _importDoc = { ..._importDoc, detectedVia: 'user' }
-  _reconcileParsed(_parsedTx.map(_stripImportState), target.id, scope)
+  _reconcileAgain(accountId)
 }
 
 // Drop the fields the previous reconciliation added, so a re-run starts clean.
@@ -860,7 +1116,7 @@ function setImportBillMonth(month) {
   const acc = getAccounts().find(a => a.id === _importAccountId)
   const scope = { month, source: 'user', chargeDay: acc?.billingDay || 10 }
   _importDoc = { ..._importDoc, scope }
-  _reconcileParsed(_parsedTx.map(_stripImportState), _importAccountId, scope)
+  _reconcileAgain()
 }
 
 // The rows already stored inside the cycles this file covers, that the file
@@ -888,38 +1144,52 @@ function _overrideBillingMonth(i, monthVal) {
   showImportReview()
 }
 
+// Skipped rows that are part of any statement and say nothing about it.
+const _QUIET_SKIPS = new Set(['ריקה', 'כותרת מקטע'])
+
 function _buildParseSummary() {
-  const txs = _parsedTx.filter(t => t._state !== 'matched')
   const all = _parsedTx
   if (all.length === 0) return ''
-  const fileSum = all.reduce((s, t) => s + (t.amount || 0), 0)
+  const sum = list => formatCurrency(list.reduce((s, t) => s + (t.amount || 0), 0))
   const dates = all.map(t => t.date).filter(Boolean).sort()
-  const tplBadge = _lastTemplateName
-    ? `<span class="parse-summary-badge">תבנית: ${escHtml(_lastTemplateName)}</span>`
-    : `<span class="parse-summary-badge parse-summary-ai">AI</span>`
-  const stats = _lastParseStats
-  const skippedNote = stats && stats.skipped > 0
-    ? ` · דולגו ${stats.skipped} שורות (${Object.entries(stats.skippedReasons).map(([r, n]) => `${r}: ${n}`).join(', ')})`
-    : ''
-  const scopeNote = _importScopeMonths.length
-    ? ` · חודשי חיוב: ${_importScopeMonths.slice().sort().join(', ')}`
-    : ''
+  const months = _importScopeMonths.slice().sort()
+  const isCard = getAccounts().find(a => a.id === _importAccountId)?.type === 'credit_card'
+  const skipped = Object.entries(_lastParseStats?.skippedReasons || {}).filter(([why]) => !_QUIET_SKIPS.has(why))
+  const skippedCount = skipped.reduce((n, [, c]) => n + c, 0)
   return `
     <div class="parse-summary">
-      ${tplBadge}
-      <span>סה"כ בדוח: <b>${formatCurrency(fileSum)}</b></span>
-      <span>לייבוא: <b>${formatCurrency(txs.filter(t => t._keep).reduce((s, t) => s + (t.amount || 0), 0))}</b></span>
-      <span>טווח: ${dates[0] || '—'} → ${dates[dates.length - 1] || '—'}</span>
-      <span style="color:var(--text-muted)">${scopeNote}${skippedNote}</span>
-    </div>`
+      ${_lastTemplateName ? `<span class="parse-summary-badge">מבנה: ${escHtml(_lastTemplateName)}</span>`
+                          : '<span class="parse-summary-badge parse-summary-ai">נקרא על ידי AI</span>'}
+      <span>סה"כ בדוח: <b>${sum(all)}</b></span>
+      <span>לייבוא: <b>${sum(all.filter(t => t._keep))}</b></span>
+      ${dates.length ? `<span>${formatDate(dates[0])} עד ${formatDate(dates[dates.length - 1])}</span>` : ''}
+      ${isCard && months.length ? `<span>חודשי חיוב: ${months.map(formatMonth).join(', ')}</span>` : ''}
+      ${skippedCount ? `<span style="color:var(--text-secondary)" title="${escAttr(skipped.map(([why, n]) => `${why}: ${n}`).join(', '))}">${countOf(skippedCount, 'שורה אחת', 'שורות')} בלי תאריך או סכום לא נקראו</span>` : ''}
+    </div>${_buildReadNotes()}`
+}
+
+// What was read from the file and what was not. Anything left out is said here.
+function _buildReadNotes() {
+  const { sheets = [], copies = [], unread = [], aiWhole = true, aiParts = 1 } = _importDoc || {}
+  const rows = n => countOf(n, 'שורה אחת', 'שורות')
+  const quoted = s => `"${escHtml(s.name)}"`
+  const last = _parsedTx[_parsedTx.length - 1]
+  const notes = []
+  if (!aiWhole) notes.push(['warn', `הדוח ארוך וה-AI לא קרא אותו עד הסוף. נקראו ${countOf(_parsedTx.length, 'עסקה אחת', 'עסקאות')}, והאחרונה היא מ-${formatDate(last?.date)}. אפשר לשמור אותן, ולהשלים מקובץ אקסל של אותו דוח.`])
+  else if (aiParts > 1) notes.push(['info', `הדוח ארוך ונקרא ב-${aiParts} חלקים. כדאי לוודא שהסכום הכולל זהה לסכום שבדוח.`])
+  if (sheets.length > 1) notes.push(['info', `נקראו ${sheets.length} גיליונות: ${sheets.map(s => `${quoted(s)} (${rows(s.count)})`).join(', ')}.`])
+  for (const s of copies) notes.push(['info', `הגיליון ${quoted(s)} חוזר על שורות של גיליון אחר, ולכן לא נספר שוב.`])
+  unread.forEach((s, i) => notes.push(['warn', `הגיליון ${quoted(s)} לא נקרא, כי הוא במבנה אחר (${rows(s.count)}).`,
+    `<button class="link-btn" onclick="mapUnreadSheet(${i})">הגדר את העמודות שלו</button>`]))
+  return notes.map(([kind, text, action = '']) => `<div class="import-note import-note-${kind}">${text} ${action}</div>`).join('')
 }
 
 function _updateSaveBtn() {
   const n = _parsedTx.filter(t => t._keep).length
   const btn = document.getElementById('importSaveBtn')
   if (!btn) return
-  btn.textContent = n ? `שמור ${n} עסקאות` : 'אין מה לייבא'
-  btn.disabled = n === 0
+  const next = _importQueue.length ? ' ולקובץ הבא' : ''
+  btn.textContent = n ? `שמור ${countOf(n, 'עסקה אחת', 'עסקאות')}${next}` : next ? 'המשך לקובץ הבא' : 'סיום, אין מה לשמור'
 }
 
 // ---------- save ----------
@@ -929,7 +1199,8 @@ function saveImport() {
   const existing = getTransactions()
   const batchId = genId()
   const importedAt = Date.now()
-  const docId = _importDoc?.id || genId()
+  // The same file again keeps its first id, so its old and new rows point at one document.
+  const docId = findSourceDocByHash(_importDoc?.contentHash)?.id || genId()
 
   const newTx = toSave.map(t => ({
     id:          genId(),
@@ -967,7 +1238,11 @@ function saveImport() {
     createdAt:   importedAt,
   }))
 
-  DB.set('finTransactions', [...existing, ...newTx])
+  if (newTx.length && !DB.set('finTransactions', [...existing, ...newTx])) {
+    const err = document.getElementById('importSaveError')
+    if (err) err.textContent = 'לא נשמרה אף עסקה: נגמר מקום האחסון בדפדפן. השורות עדיין כאן.'
+    return
+  }
 
   // Link the rows we just wrote to their destination account (CC / savings /
   // investment) NOW. The link is STORED on the row, not re-derived from the
@@ -1001,38 +1276,22 @@ function saveImport() {
     }
   }
 
-  _importShowStep('importStep4')
-  const msg = document.getElementById('importDoneMsg')
-  if (msg) {
-    const skipped = _parsedTx.length - newTx.length
-    msg.textContent = `${newTx.length} עסקאות נשמרו` + (skipped ? ` · ${skipped} כבר היו במערכת` : '')
-  }
+  _importResults.push({
+    name: _importFileName, account: _importAccountId, kind: newTx.length ? 'ok' : 'skip', saved: newTx.length,
+    text: _importResultText(newTx.length),
+  })
+  return _openNextFile()
 }
 
-// ===== JSON PARSER =====
-function tryParseJSON(text) {
-  try { return JSON.parse(text) } catch {}
-
-  // An object wrapper (metadata + transactions) is valid too.
-  const objStart = text.indexOf('{')
-  const arrStart = text.indexOf('[')
-  const start = (objStart >= 0 && (arrStart < 0 || objStart < arrStart)) ? objStart : arrStart
-  if (start < 0) throw new Error('תשובת AI לא הכילה נתונים – נסה שוב')
-  let jsonPart = text.slice(start)
-
-  const closer = text[start] === '{' ? '}' : ']'
-  const end = jsonPart.lastIndexOf(closer)
-  if (end > 0) {
-    try { return JSON.parse(jsonPart.slice(0, end + 1)) } catch {}
-  }
-
-  // Truncated JSON – recover up to the last complete object.
-  const lastBrace = jsonPart.lastIndexOf('}')
-  if (lastBrace > 0) {
-    const fixed = jsonPart.slice(0, lastBrace + 1).replace(/,\s*$/, '') + ']'
-    try { return JSON.parse(fixed.startsWith('[') ? fixed : '[' + fixed) } catch {}
-  }
-  throw new Error('שגיאה בפרסור תשובת AI – נסה שוב')
+// What really happened to the rows of the file: saved, already here, left out.
+function _importResultText(saved) {
+  const known = _parsedTx.filter(t => !t._keep && t._state === 'matched').length
+  const left = _parsedTx.filter(t => !t._keep && t._state !== 'matched').length
+  return [
+    saved === 1 ? 'נשמרה עסקה אחת' : saved ? `נשמרו ${countOf(saved, '', 'עסקאות')}` : 'אין עסקאות חדשות',
+    known === 1 ? 'אחת כבר הייתה במערכת' : known ? `${known} כבר היו במערכת` : '',
+    left === 1 ? 'אחת לא סומנה ולא נשמרה' : left ? `${left} לא סומנו ולא נשמרו` : '',
+  ].filter(Boolean).join(' · ')
 }
 
 // ===== HELPERS =====
@@ -1043,29 +1302,6 @@ function fileToBase64(file) {
     r.onerror = rej
     r.readAsDataURL(file)
   })
-}
-function excelToCSV(file) {
-  return new Promise((res, rej) => {
-    const r = new FileReader()
-    r.onload = e => {
-      try {
-        const wb = XLSX.read(e.target.result, { type: 'array' })
-        const parts = []
-        for (const name of wb.SheetNames) {
-          const csv = XLSX.utils.sheet_to_csv(wb.Sheets[name]).trim()
-          if (!csv) continue
-          parts.push(wb.SheetNames.length > 1 ? `=== גיליון: ${name} ===\n${csv}` : csv)
-        }
-        res(parts.join('\n\n'))
-      } catch (err) { rej(err) }
-    }
-    r.onerror = rej
-    r.readAsArrayBuffer(file)
-  })
-}
-function getMimeType(filename) {
-  if (filename.endsWith('.pdf')) return 'application/pdf'
-  return 'application/octet-stream'
 }
 
 // Read a text file with encoding detection: UTF-8 first, fallback to

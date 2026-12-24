@@ -106,10 +106,12 @@ function _txmHash(str) {
 // before any interpretation). Two exports of the same statement from the same
 // system produce byte-identical rows, so this catches re-imports outright with
 // no scoring at all. Whitespace is collapsed because CSV and XLSX round-trips
-// differ on padding.
+// differ on padding, and a date cell signs as its day: the text of a Date
+// changes with the time zone and with the library that read it.
 function txmRowSignature(cells) {
   if (!Array.isArray(cells)) return ''
-  const parts = cells.map(c => String(c ?? '').replace(/\s+/g, ' ').trim())
+  const parts = cells.map(c => (c instanceof Date && typeof parseDateValue === 'function' ? parseDateValue(c) : String(c ?? ''))
+    .replace(/\s+/g, ' ').trim())
   return parts.some(Boolean) ? _txmHash(parts.join('\u001f')) : ''
 }
 

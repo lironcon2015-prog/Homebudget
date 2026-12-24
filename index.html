@@ -240,24 +240,25 @@
   <!-- IMPORT -->
   <section class="screen" id="screen-import">
     <div class="page-header">
-      <h1 class="page-title">ייבוא קובץ</h1>
-      <span class="page-subtitle">PDF, Excel או CSV מהבנק</span>
+      <h1 class="page-title">ייבוא דוחות</h1>
+      <span class="page-subtitle">מהבנק ומחברות האשראי</span>
     </div>
     <div class="card">
-      <div class="modal-row">
-        <label class="form-label">חשבון</label>
-        <select id="importAccount"></select>
-        <div class="drop-sub" style="margin-top:.35rem">בדרך כלל אין צורך לבחור — החשבון מזוהה מתוך הדוח עצמו.</div>
-        <div class="error-msg" id="importError"></div>
-      </div>
+      <div class="import-queue-bar" id="importQueueBar" style="display:none"></div>
 
       <div id="importStep1">
-        <div class="drop-zone card" id="dropZone" onclick="document.getElementById('fileInput').click()">
-          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <div class="drop-title">גרור קובץ לכאן או לחץ לבחירה</div>
-          <div class="drop-sub">PDF, Excel (.xlsx / .xls), CSV, TXT</div>
-          <input type="file" id="fileInput" accept=".pdf,.xlsx,.xls,.csv,.txt" style="display:none" onchange="handleFileSelect(this)">
+        <button type="button" class="drop-zone card" id="dropZone" onclick="document.getElementById('fileInput').click()">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span class="drop-title"><span class="for-mouse">גרירת דוחות לכאן, או לחיצה לבחירה</span><span class="for-touch">לחיצה לבחירת דוחות</span></span>
+          <span class="drop-sub">אפשר כמה קבצים יחד: Excel, ‏CSV או PDF</span>
+        </button>
+        <input type="file" id="fileInput" accept=".pdf,.xlsx,.xls,.csv,.txt" multiple style="display:none" onchange="handleFileSelect(this)">
+        <div class="import-account-pick">
+          <label class="form-label" for="importAccount">חשבון</label>
+          <select id="importAccount"></select>
+          <span class="form-hint">בדרך כלל אין צורך לבחור. החשבון מזוהה מתוך הדוח.</span>
         </div>
+        <div id="importStatus" class="import-status"></div>
       </div>
 
       <div id="importStepKnown" style="display:none;text-align:center;padding:2.5rem">
@@ -265,15 +266,15 @@
         <div style="font-weight:600;margin-bottom:.5rem" id="importKnownMsg"></div>
         <div style="color:var(--text-muted);font-size:.85rem">אפשר להשוות שוב — עסקאות שכבר קיימות לא ייובאו פעמיים.</div>
         <div style="display:flex;gap:.75rem;justify-content:center;margin-top:1.25rem">
-          <button class="btn-ghost" onclick="resetImport()">ביטול</button>
-          <button class="btn-primary" onclick="reimportKnownDocument()">השווה בכל זאת</button>
+          <button class="btn-ghost" data-import-cancel onclick="skipImportFile()">ביטול</button>
+          <button class="btn-primary" onclick="reopenImportFile()">השווה בכל זאת</button>
         </div>
       </div>
 
       <div id="importStepAccount" style="display:none;padding:1.5rem 0">
         <div id="importAccountPromptBody"></div>
         <div style="display:flex;gap:.75rem;margin-top:1rem;justify-content:flex-end">
-          <button class="btn-ghost" onclick="resetImport()">ביטול</button>
+          <button class="btn-ghost" data-import-cancel onclick="skipImportFile()">ביטול</button>
           <button class="btn-primary" onclick="confirmImportAccount()">המשך</button>
         </div>
       </div>
@@ -282,6 +283,7 @@
         <div class="spinner" style="margin:0 auto 1rem"></div>
         <div style="font-weight:600" id="importLoadingMsg">מעבד קובץ...</div>
         <div style="color:var(--text-muted);font-size:.85rem;margin-top:.3rem" id="importFilename"></div>
+        <button class="btn-ghost" style="margin-top:1.25rem" data-import-cancel onclick="skipImportFile()">ביטול</button>
       </div>
 
       <div id="importStep3" style="display:none">
@@ -292,8 +294,9 @@
           <table class="data-table" id="importTable"></table>
         </div>
         <div id="importOrphans"></div>
+        <div class="error-msg" id="importSaveError"></div>
         <div style="display:flex;gap:.75rem;margin-top:1rem;justify-content:flex-end">
-          <button class="btn-ghost" onclick="resetImport()">ביטול</button>
+          <button class="btn-ghost" data-import-cancel onclick="skipImportFile()">ביטול</button>
           <button class="btn-primary" id="importSaveBtn" onclick="saveImport()">שמור עסקאות</button>
         </div>
       </div>
@@ -301,6 +304,7 @@
       <div id="importStep4" style="display:none;text-align:center;padding:2.5rem">
         <div style="margin-bottom:.75rem;color:var(--income)"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:inline-block"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg></div>
         <div style="font-weight:700;font-size:1.1rem" id="importDoneMsg"></div>
+        <div id="importDoneList" class="import-results"></div>
         <div style="display:flex;gap:.75rem;justify-content:center;margin-top:1.25rem">
           <button class="btn-ghost" onclick="resetImport()">ייבוא נוסף</button>
           <button class="btn-primary" onclick="navigate('transactions')">צפה בעסקאות</button>
@@ -309,9 +313,13 @@
 
       <div id="importStepError" style="display:none;text-align:center;padding:2.5rem">
         <div style="margin-bottom:.75rem;color:var(--expense)"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:inline-block"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></svg></div>
-        <div style="font-weight:600;margin-bottom:.5rem">שגיאה בניתוח הקובץ</div>
-        <div style="color:var(--expense);font-size:.85rem" id="importErrMsg"></div>
-        <button class="btn-ghost" style="margin-top:1rem" onclick="resetImport()">נסה שוב</button>
+        <div style="font-weight:600;margin-bottom:.5rem">הקובץ לא נקרא</div>
+        <div style="color:var(--expense);font-size:.9rem" id="importErrMsg"></div>
+        <div style="display:flex;gap:.75rem;justify-content:center;margin-top:1.25rem;flex-wrap:wrap">
+          <button class="btn-ghost" data-import-cancel onclick="skipImportFile()">ביטול</button>
+          <button class="btn-ghost" id="importRemapBtn" style="display:none">הגדר את העמודות מחדש</button>
+          <button class="btn-primary" onclick="reopenImportFile()">נסה שוב</button>
+        </div>
       </div>
     </div>
   </section>
@@ -599,10 +607,10 @@
 
     <div class="tab-panel" id="tab-templates" style="display:none">
       <div class="card">
-        <div class="card-title">תבניות ייבוא</div>
+        <div class="card-title">מבני קבצים מוכרים</div>
         <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1rem">
-          בייבוא ראשון מכל מקור (דף בנק, דוח אשראי) המערכת שואלת מיפוי עמודות ושומרת אותו כתבנית.
-          בייבואים הבאים מאותו מקור — הפרסור יהיה דטרמיניסטי לחלוטין (ללא AI, ללא טעויות).
+          בקובץ הראשון מכל מקור (הבנק, חברת האשראי) בוחרים מה יש בכל עמודה, והבחירה נשמרת כאן.
+          קבצים נוספים מאותו מקור נקראים לפיה, בלי AI.
         </p>
         <div id="templatesList"></div>
       </div>
@@ -955,14 +963,14 @@
 <div class="modal-overlay" id="tplWizardModal">
   <div class="modal-box" style="max-width:900px">
     <div class="modal-header">
-      <h3>מיפוי עמודות — מקור חדש</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeTplWizard()">✕</button>
+      <h3>קובץ במבנה חדש</h3>
+      <button class="modal-close" aria-label="סגור" onclick="cancelTplWizard()">✕</button>
     </div>
     <div id="tplWizardBody"></div>
     <div style="display:flex;gap:.75rem;justify-content:space-between;margin-top:1.25rem">
       <div style="font-size:.85rem;color:var(--text-muted)" id="tplWizardStatus"></div>
       <div style="display:flex;gap:.75rem">
-        <button class="btn-ghost" onclick="closeTplWizard()">ביטול</button>
+        <button class="btn-ghost" onclick="cancelTplWizard()">ביטול</button>
         <button class="btn-primary" id="tplWizardSaveBtn" onclick="saveTplWizard()">שמור והמשך</button>
       </div>
     </div>

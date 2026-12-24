@@ -72,11 +72,12 @@ function formatAxisMoney(v) {
 }
 // "עסקה אחת" / "3 עסקאות" — Hebrew has no "1 עסקאות".
 function countOf(n, one, many) { return n === 1 ? one : `${Number(n).toLocaleString('he-IL')} ${many}` }
+// '2026-12-24' → '24/12/2026', '2026-12' → '12/2026'.
 function formatDate(str) {
-  if (!str) return ''
-  const [y, m, d] = str.split('-')
-  return `${d}/${m}/${y}`
+  const [y, m, d] = String(str || '').split('-')
+  return d ? `${d}/${m}/${y}` : m ? `${m}/${y}` : ''
 }
+function formatMonth(str) { return formatDate(String(str || '').slice(0, 7)) }
 // A moment in time (backup, import) in the same dd/mm/yyyy as every date in the
 // app — toLocaleString('he-IL') writes it with dots.
 function formatDateTime(v) {
@@ -538,6 +539,7 @@ function applyBackupData(data) {
   if (typeof invalidateCapitalIncomeCache === 'function') invalidateCapitalIncomeCache()
   if (typeof invalidateVendorAliasCache === 'function')   invalidateVendorAliasCache()
   if (ok && _reopenMigrationsFor(data)) runMigrations()
+  if (ok && typeof repairExcelDates === 'function') setTimeout(repairExcelDates, 0)
   return ok
 }
 
@@ -1768,14 +1770,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const _initialScreen = location.hash.slice(1)
   navigate(SCREENS.includes(_initialScreen) ? _initialScreen : 'dashboard', true)
 
-  const dz = document.getElementById('dropZone')
-  if (dz) {
-    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag-over') })
-    dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'))
-    dz.addEventListener('drop', e => {
-      e.preventDefault(); dz.classList.remove('drag-over')
-      const f = e.dataTransfer.files[0]
-      if (f) { document.getElementById('fileInput').files = e.dataTransfer.files; handleFileSelect({ files: [f] }) }
-    })
-  }
+  initImportDrop()
+  setTimeout(repairExcelDates, 1200)
 })
