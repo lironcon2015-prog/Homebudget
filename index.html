@@ -389,11 +389,9 @@
   <section class="screen" id="screen-recurring">
     <div class="page-header">
       <h1 class="page-title">קבועות</h1>
-      <span class="page-subtitle">זוהה אוטומטית לפי דפוסי עסקאות חוזרות</span>
+      <span class="page-subtitle">הוצאות והכנסות שחוזרות על עצמן</span>
     </div>
-    <div class="card">
-      <div id="recurringList" style="overflow-x:auto;-webkit-overflow-scrolling:touch"></div>
-    </div>
+    <div class="card" id="recurringList"></div>
   </section>
 
   <!-- BUDGET -->
@@ -678,21 +676,6 @@
 
 </main>
 
-<!-- Merge to Recurring Modal -->
-<div class="modal-overlay" id="mergeRecurringModal">
-  <div class="modal-box">
-    <div class="modal-header">
-      <h3>איחוד לקבועה</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeMergeRecurringModal()">✕</button>
-    </div>
-    <div id="mergeRecurringBody"></div>
-    <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1.25rem">
-      <button class="btn-ghost" onclick="closeMergeRecurringModal()">ביטול</button>
-      <button class="btn-primary" onclick="confirmMergeRecurring()">אחד</button>
-    </div>
-  </div>
-</div>
-
 <!-- Edit Transaction Modal -->
 <div class="modal-overlay" id="editModal">
   <div class="modal-box" id="editModalBox">
@@ -783,15 +766,12 @@
 
 <!-- Recurring drill-down -->
 <div class="modal-overlay" id="recurringDrillModal">
-  <div class="modal-box modal-box-wide">
+  <div class="modal-box modal-box-mid">
     <div class="modal-header">
-      <h3 id="drillTitle">היסטוריית עסקאות</h3>
+      <h3 id="drillTitle"></h3>
       <button class="modal-close" aria-label="סגור" onclick="closeRecurringDrill()">✕</button>
     </div>
     <div id="drillBody"></div>
-    <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1.25rem">
-      <button class="btn-ghost" onclick="closeRecurringDrill()">סגור</button>
-    </div>
   </div>
 </div>
 
@@ -916,7 +896,6 @@
 <script src="mobile/dashboard.js?v=1.55.0"></script>
 <script src="mobile/transactions.js?v=1.55.0"></script>
 <script src="mobile/analysis.js?v=1.55.0"></script>
-<script src="mobile/recurring.js?v=1.55.0"></script>
 <script src="mobile/property.js?v=1.55.0"></script>
 
 <!-- SERVICE WORKER REGISTRATION & UPDATE LOGIC -->

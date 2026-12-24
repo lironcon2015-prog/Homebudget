@@ -26,7 +26,7 @@ function app({ now = '2026-12-24T10:00:00', payments = [], property = {}, transa
   const ctx = loadApp(['app.js', 'core.js', 'templates.js', 'property.js'], {
     Date: Clock, setTimeout: () => 0, window: { addEventListener: () => {} }, uiIcon: () => '', catIconHTML: () => '', catIconText: () => '',
     toast: m => toasts.push(m), confirmDialog: async () => true, loadXlsx: async () => XLSX, TextDecoder, Uint8Array,
-    propDocCountForPayment: () => 0, UK_rerenderActiveScreen: () => {}, getRecurring: () => [], emptyStateHTML: o => o.title,
+    propDocCountForPayment: () => 0, UK_rerenderActiveScreen: () => {}, activeRecurring: () => [], emptyStateHTML: o => o.title,
     document: {
       addEventListener: () => {}, querySelectorAll: () => [], querySelector: () => null,
       createElement: () => ({ classList: { add() {}, remove() {} }, querySelectorAll: () => [] }), body: { appendChild() {} },

@@ -737,51 +737,25 @@ async function _deleteTxById(id) {
   } } : null })
 }
 
-function openMergeRecurringModal() {
-  if (_txSelected.size < 2) { toast('בחר לפחות שתי עסקאות לאיחוד', { type: 'error' }); return }
-  const ids = [...(_txSelected)]
-  const txs = getTransactions().filter(t => ids.includes(t.id))
-  const defaultLabel = (txs[0] ? resolveVendor(txs[0].vendor || '', txs[0].amount, getTxAliasDay(txs[0])) : '') || txs[0]?.vendor || 'קבועה ידנית'
-  const sumAmount = txs.reduce((s,t) => s + (t.amount || 0), 0)
-  const allSameSign = txs.every(t => (t.amount || 0) * (txs[0].amount || 0) >= 0)
-
-  document.getElementById('mergeRecurringBody').innerHTML = `
-    <div class="modal-row" style="font-size:.85rem;color:var(--text-muted)">
-      ${ids.length} עסקאות · סך ${formatCurrency(sumAmount)} ${allSameSign?'':`<span style="color:var(--expense)">${uiIcon('alert', 12)} סימני סכום מעורבים</span>`}
-    </div>
-    <div class="modal-row">
-      <label class="form-label">תווית הקבוצה</label>
-      <input id="mergeLabel" value="${defaultLabel.replace(/"/g, '&quot;')}">
-    </div>
-    <div class="modal-row">
-      <label class="form-label">תדירות</label>
-      <select id="mergeCadence">
-        <option value="monthly">חודשי</option>
-        <option value="bimonthly">דו-חודשי</option>
-        <option value="quarterly">רבעוני</option>
-      </select>
-    </div>
-    <div class="modal-row" style="font-size:.78rem;color:var(--text-muted)">
-      העסקאות יישארו במסך העסקאות עם חיווי קישור ויוצגו במסך הקבועות כפעולה אחת מאוחדת.
-      כל עסקה קיימת או עתידית מאותם ספקים תצורף אוטומטית לקבוצה — אין צורך לאחד שוב בכל חודש.
-    </div>`
-  document.getElementById('mergeRecurringModal').classList.add('open')
-}
-
-function closeMergeRecurringModal() {
-  document.getElementById('mergeRecurringModal').classList.remove('open')
-}
-
-function confirmMergeRecurring() {
-  const label = document.getElementById('mergeLabel').value.trim()
-  const cadence = document.getElementById('mergeCadence').value
-  if (!label) { toast('יש להזין תווית לקבוצה', { type: 'error' }); return }
-  if (_txSelected.size < 2) { toast('בחר לפחות שתי עסקאות', { type: 'error' }); return }
-  const res = createManualRecurringGroup({ label, cadence, txIds: [..._txSelected] })
-  if (!res) { toast('נכשל ביצירת הקבוצה', { type: 'error' }); return }
+async function openMergeRecurringModal() {
+  const txs = getTransactions().filter(t => _txSelected.has(t.id))
+  if (txs.length < 2) { toast('צריך לבחור לפחות שתי עסקאות', { type: 'error' }); return }
+  const v = await formDialog({
+    title: 'איחוד לחיוב קבוע אחד',
+    fields: [
+      { key: 'label', label: 'שם', value: resolveVendor(txs[0].vendor, txs[0].amount, getTxAliasDay(txs[0])) || txs[0].vendor,
+        hint: `${txs.length} עסקאות, סך הכול ${formatCurrency(txs.reduce((s, t) => s + t.amount, 0))}.` },
+      { key: 'cadence', label: 'תדירות', type: 'select', value: 'monthly', options: Object.entries(RECURRING_CADENCES).map(([c, x]) => [c, x.label]),
+        hint: 'במסך הקבועות הן יופיעו כשורה אחת. עסקאות נוספות מאותם ספקים, גם עתידיות, יצטרפו לבד.' },
+    ],
+    confirmText: 'איחוד',
+    check: x => x.label ? '' : 'צריך שם',
+  })
+  if (!v) return
+  let n = 0
+  const undo = undoable(['finManualRecurringGroups', 'finTransactions'], () => { n = createManualRecurringGroup({ ...v, txIds: txs.map(t => t.id) }) })
   _txSelected.clear()
   _txSelectMode = false
-  closeMergeRecurringModal()
   _drawTxTable()
-  toast(`נוצרה קבוצה קבועה "${label}" עם ${res.count} עסקאות`, { type: 'success' })
+  toast(`"${v.label}" נוסף לקבועות, עם ${countOf(n, 'עסקה אחת', 'עסקאות')}`, { type: 'success', action: { label: 'בטל', onClick: undo } })
 }

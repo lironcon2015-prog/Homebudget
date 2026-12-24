@@ -1417,7 +1417,7 @@ function carryVendorRename(oldName, newName) {
   const was = String(oldName).toLowerCase(), now = String(newName).toLowerCase()
   if (!was || !now || was === now) return
   const hits = (p, text) => { const n = String(p || '').toLowerCase().trim(); return !!n && text.includes(n) }
-  const oldKey = normalizeVendorForAutocat(resolveVendor(oldName)), newKey = normalizeVendorForAutocat(newName)
+  const shownBefore = resolveVendor(oldName) || oldName      // before the united names change below
 
   const aliases = getVendorAliases()
   const follow = aliases.filter(a => (a.patterns || []).some(p => hits(p, was)) && !a.patterns.some(p => hits(p, now)))
@@ -1430,9 +1430,17 @@ function carryVendorRename(oldName, newName) {
     saveCategoryRules(rules)
   }
 
-  // Everything below is keyed by the name AFTER uniting. A united vendor still
-  // resolves to the same display name, so its keys did not move.
-  if (normalizeVendorForAutocat(resolveVendor(newName)) === oldKey) return
+  // What is keyed by the name on screen. A united vendor still resolves to the
+  // same name, so there nothing moves.
+  carryShownName(shownBefore, resolveVendor(newName) || newName)
+}
+
+// Settings kept by the name on screen, after it changed: what is hidden, the
+// cadence and amount of a recurring charge, the vendors of a merged group. The old
+// name keeps its entries too, because some rows may still carry it.
+function carryShownName(oldName, newName) {
+  const oldKey = normalizeVendorForAutocat(oldName), newKey = normalizeVendorForAutocat(newName)
+  if (!oldKey || !newKey || oldKey === newKey) return
   const pairs = ['', 'mflag:', 'installment:'].map(p => [p + oldKey, p + newKey])
   for (const store of ['finRecurringHidden', 'finRecurringIgnoreOutliers']) {
     const list = DB.get(store, [])

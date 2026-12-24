@@ -126,7 +126,7 @@ function _mortgagePaid(catId) {
   let avgMonths = 1
   if (before.length) while (avgMonths < 3 && list.some(x => x.date.slice(0, 7) < shiftMonth(now, -avgMonths))) avgMonths++
   const monthlyAvg = recent.reduce((s, x) => s + x.amount, 0) / avgMonths
-  const recurringMonthly = !catId ? 0 : (typeof getRecurring === 'function' ? getRecurring() : [])
+  const recurringMonthly = !catId ? 0 : activeRecurring()
     .filter(r => r.categoryId === catId && r.smoothedMonthly < 0)
     .reduce((s, r) => s + Math.abs(r.smoothedMonthly), 0)
   const monthlyNote = recurringMonthly > 0 ? 'מזיהוי הוצאה קבועה'

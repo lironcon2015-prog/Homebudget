@@ -13,7 +13,6 @@ html.m-ui .sidebar { display: none; }
 
 /* Migrated screens carry their own sticky M_topbar (handles the notch inset).
    Fallback desktop-rendered screens don't, so give them top safe-area spacing. */
-html.m-ui .screen:not(:has(.m-topbar)) { padding-top: env(safe-area-inset-top, 0px); }
 
 html.m-ui .main-content {
   margin: 0;
@@ -245,11 +244,6 @@ html.m-ui .fab:active { transform: scale(.92); }
 /* messages stand above the bar and its raised button */
 html.m-ui .toast-stack { bottom: calc(var(--m-bnav-h) + env(safe-area-inset-bottom, 0px) + 42px); }
 
-/* ===== Fallback desktop-rendered screens — native heading + spacing ===== */
-html.m-ui .page-header { padding: .4rem .15rem .6rem; display: block; }
-html.m-ui .page-title { font-size: 1.5rem; font-weight: 800; letter-spacing: -.5px; }
-html.m-ui .page-subtitle { font-size: .78rem; display: block; margin-top: .15rem; }
-
 /* ===== Analysis ===== */
 html.m-ui .m-stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-bottom: 1rem; }
 html.m-ui .m-stat {
@@ -258,10 +252,6 @@ html.m-ui .m-stat {
 }
 html.m-ui .m-stat-label { color: var(--text-muted); font-size: .74rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html.m-ui .m-stat-val { font-size: 1.2rem; font-weight: 800; margin-top: .25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* 3-up variant (recurring summary) — tighter so currency values fit 3 across */
-html.m-ui .m-stat-grid-3 { grid-template-columns: 1fr 1fr 1fr; gap: .5rem; }
-html.m-ui .m-stat-grid-3 .m-stat { padding: .65rem .55rem; }
-html.m-ui .m-stat-grid-3 .m-stat-val { font-size: .95rem; }
 html.m-ui .m-stat-grid .bento-stat { max-width: none; }
 html.m-ui .donut { width: 220px; margin: .25rem auto 1rem; }
 /* The answers of the chat and the search fields zoom the page in Safari below 16px. */
@@ -269,8 +259,10 @@ html.m-ui .chat-input-row input { font-size: 16px; }
 html.m-ui #dashInsights { margin-bottom: 1rem; }
 html.m-ui #dashInsights:empty { display: none; }
 
-/* hidden recurring rows look dimmed */
-html.m-ui .m-tx-row.m-rec-hidden { opacity: .5; }
+/* ===== Recurring ===== */
+html.m-ui .rc-hide { display: none; }   /* a swipe, or the button inside */
+html.m-ui .rc-sums > div { padding: .6rem .55rem; }
+html.m-ui .rc-sums .drill-stat-val { font-size: .92rem; white-space: nowrap; }
 
 /* ===== Property (native styling of shared markup) ===== */
 html.m-ui #screen-property .card { padding: 1rem; border-radius: 16px; margin-bottom: 1rem; }

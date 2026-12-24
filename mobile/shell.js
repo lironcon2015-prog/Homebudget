@@ -73,6 +73,12 @@ function M_topbar(title, actionsHTML = '') {
   </header>`
 }
 
+// The screens that have no layout of their own on the phone open with the same bar.
+document.addEventListener('DOMContentLoaded', () => {
+  if (!IS_MOBILE_UI) return
+  document.querySelectorAll('.page-header').forEach(h => { h.outerHTML = M_topbar(SCREEN_NAMES[h.closest('.screen').id.slice('screen-'.length)]) })
+})
+
 // Section header with optional trailing link/control.
 function M_sectionHead(title, rightHTML = '') {
   return `<div class="m-section-head"><h3>${title}</h3>${rightHTML}</div>`

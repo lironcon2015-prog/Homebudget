@@ -1,1083 +1,467 @@
-// ===== RECURRING DETECTION =====
+// ===== RECURRING CHARGES =====
+// One list from four sources: charges that repeat by themselves (three or more
+// of a similar amount at even distances), a transaction the user marked,
+// several vendors the user merged into one, and installment plans still running.
 
-// Resolve aliases first (so different raw strings mapped to the same display
-// name — "משיכת שיק 2500" + "דמי שכירות" — group together), then delegate
-// to the canonical normalizer in autocat.js. autocat.js is loaded before
-// recurring.js in index.html, so the function is globally available.
-// `amount` and `day` flow through so condition-bearing aliases resolve
-// correctly: e.g. "העברה" tx of ₪5,000 groups under "משכנתא" while a ₪200
-// "העברה" stays raw; "מחיר ראשון" on day 5 groups under one alias and the
-// same vendor on day 28 stays in a separate bucket.
-function _normalizeVendor(v, amount, day) {
-  const resolved = (typeof resolveVendor === 'function') ? resolveVendor(v, amount, day) : v
-  return (typeof normalizeVendorForAutocat === 'function')
-    ? normalizeVendorForAutocat(resolved)
-    : String(resolved || '').toLowerCase().trim()
-}
-
+// United names first: texts the user united are one vendor here too. The amount
+// and the day go along because a united name may be limited to them.
 function _txVendorKey(t) {
-  return _normalizeVendor(t.vendor, t.amount, getTxAliasDay(t))
+  return normalizeVendorForAutocat(resolveVendor(t.vendor, t.amount, getTxAliasDay(t)))
 }
 
-// Cadence dictionary used by both auto-detection and manual flags/groups.
-// Days are notional (30 / 60 / 90) — used both for "next expected" and for
-// converting per-occurrence avg into monthly-equivalent (smoothed).
 const RECURRING_CADENCES = {
-  monthly:    { days: 30,  label: 'חודשי' },
-  bimonthly:  { days: 60,  label: 'דו-חודשי' },
-  quarterly:  { days: 90,  label: 'רבעוני' },
-  weekly:     { days: 7,   label: 'שבועי' },
-  biweekly:   { days: 14,  label: 'דו-שבועי' },
-  annual:     { days: 365, label: 'שנתי' },
+  weekly:    { days: 7,   label: 'כל שבוע' },
+  biweekly:  { days: 14,  label: 'כל שבועיים' },
+  monthly:   { days: 30,  months: 1,  label: 'כל חודש' },
+  bimonthly: { days: 60,  months: 2,  label: 'כל חודשיים' },
+  quarterly: { days: 90,  months: 3,  label: 'כל 3 חודשים' },
+  annual:    { days: 365, months: 12, label: 'כל שנה' },
 }
-
 function recurringCadenceLabel(c) { return RECURRING_CADENCES[c]?.label || c }
-function recurringCadenceDays(c)  { return RECURRING_CADENCES[c]?.days  || 30 }
 
 function _addDays(iso, days) {
-  if (!iso) return ''
   const [y, m, d] = iso.split('-').map(Number)
-  const dt = new Date(y, m - 1, d + days)
-  return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`
+  return _iso(new Date(y, m - 1, d + days))
 }
 
-// Drops outliers whose |amount| exceeds 2 × mean(|amounts|) — i.e. anything
-// >100% above the average. Returns the original array if it has fewer than
-// 3 items (not enough signal to call something an outlier).
+function _daysBetween(a, b) {
+  return Math.round((new Date(b) - new Date(a)) / 86400000)
+}
+
+// The n-th charge after `iso`. Whole months keep the day of the month: thirty
+// days ahead drifts by a day every month.
+function nextChargeDate(iso, cadence, n = 1) {
+  const c = RECURRING_CADENCES[cadence]
+  if (!c.months) return _addDays(iso, c.days * n)
+  const month = shiftMonth(iso.slice(0, 7), c.months * n)
+  return `${month}-${String(Math.min(Number(iso.slice(8, 10)), _lastDayOf(month))).padStart(2, '0')}`
+}
+
+// When the money went out. All the payments of an installment plan carry the
+// date of the purchase; each belongs to its own bill.
+function _chargedOn(t) {
+  if (!t.installmentTotal) return t.date
+  return t.chargeDate || `${getTxEffectiveMonth(t)}-${String(getAccounts().find(a => a.id === t.accountId)?.billingDay || 10).padStart(2, '0')}`
+}
+
+// Drops outliers whose |amount| exceeds 2 × mean(|amounts|). Returns the original
+// array when fewer than 3 would remain (not enough signal to call one an outlier).
 function _filterAmountOutliers(txs) {
   if (txs.length < 3) return txs
-  const mean = txs.reduce((s,t)=>s+Math.abs(t.amount),0) / txs.length
-  const limit = mean * 2
+  const limit = txs.reduce((s, t) => s + Math.abs(t.amount), 0) / txs.length * 2
   const kept = txs.filter(t => Math.abs(t.amount) <= limit)
   return kept.length >= 3 ? kept : txs
 }
 
-// Bucket key for "which cadence-period does this date fall into".
-// Used by manual paths to count DISTINCT cadence periods, so two tx in the
-// same month (e.g. wife's salary from two employers) count as ONE monthly
-// occurrence — matching the user-facing notion of "monthly income".
-function _cadencePeriodKey(iso, cadence) {
-  if (!iso) return ''
-  const [y, m] = iso.split('-').map(Number)
-  if (cadence === 'monthly')   return `${y}-${m}`
-  if (cadence === 'bimonthly') return `${y}-${Math.floor((m-1)/2)}`     // 2-month bins
-  if (cadence === 'quarterly') return `${y}-${Math.floor((m-1)/3)}`     // 3-month bins
-  return iso
-}
-
-// Average per cadence period over the last 12 months.
-// Groups tx into cadence buckets (month / quarter / etc.), sums per bucket,
-// then divides by the number of buckets that actually had data.
-// ignoreOutliers (user-controlled): removes buckets whose |sum| > 2× the
-// mean of all other buckets — excluded from BOTH numerator and denominator.
+// The amount of one charge: the average over the last 12 months (two years for a
+// yearly one), by period. Two salaries in one month are one monthly income, so
+// they add up; a period with no charge at all is not counted as zero.
 //
-// Per-tx user overrides (set via the drill modal):
-// - t.recurringExcludeMode === 'period': tx is dropped entirely (no sum, no
-//   period registered for it). If it's the only tx of its period, the period
-//   leaves the denominator. If others remain, the period still counts via them.
-// - t.recurringExcludeMode === 'amount': tx still registers its period
-//   (denominator unchanged) but contributes 0 to the period sum.
-// - t.recurringPeriodOverride ('YYYY-MM-DD'): bucketing uses this date instead
-//   of the actual tx.date. Lets the user shift a paycheck that arrived early
-//   or late into its "real" month/quarter.
+// The user can move a charge to another month (recurringPeriodOverride), leave it
+// out (recurringExcludeMode 'period'), or count it as zero ('amount').
 function _avgPerCadencePeriod(txs, cadence, ignoreOutliers = false) {
-  if (txs.length === 0) return { avg: 0, sum: 0, periods: 0, kept: [] }
-  const now = new Date()
-  const cutoff = _iso(new Date(now.getFullYear(), now.getMonth() - 11, 1))
-  const recent = txs.filter(t => t.date && t.date >= cutoff)
-  if (recent.length === 0) return { avg: 0, sum: 0, periods: 0, kept: [] }
-
-  const periodMap = {}
-  for (const t of recent) {
-    if (t.recurringExcludeMode === 'period') continue
-    const dateForPeriod = t.recurringPeriodOverride || t.date
-    const k = _cadencePeriodKey(dateForPeriod, cadence)
-    if (!k) continue
-    if (!(k in periodMap)) periodMap[k] = 0
-    if (t.recurringExcludeMode !== 'amount') {
-      periodMap[k] += (t.amount || 0)
-    }
+  const since = _averageSince(cadence), months = RECURRING_CADENCES[cadence].months
+  const sums = {}
+  for (const t of txs) {
+    if (t.recurringExcludeMode === 'period' || _chargedOn(t) < since) continue
+    const day = t.recurringPeriodOverride || _chargedOn(t)
+    const key = months ? `${day.slice(0, 4)}-${Math.floor((Number(day.slice(5, 7)) - 1) / months)}` : day
+    sums[key] = (sums[key] || 0) + (t.recurringExcludeMode === 'amount' ? 0 : t.amount)
   }
-  let entries = Object.entries(periodMap)  // [[periodKey, periodSum], ...]
-
-  if (ignoreOutliers && entries.length >= 3) {
-    const filtered = entries.filter((_, i) => {
-      const others = entries.filter((_, j) => j !== i)
-      const meanOthers = others.reduce((s, [, a]) => s + Math.abs(a), 0) / others.length
-      return Math.abs(entries[i][1]) <= meanOthers * 2
-    })
-    if (filtered.length >= 1) entries = filtered
+  let values = Object.values(sums)
+  if (ignoreOutliers && values.length >= 3) {
+    const total = values.reduce((s, v) => s + Math.abs(v), 0)
+    const usual = values.filter(v => Math.abs(v) <= (total - Math.abs(v)) / (values.length - 1) * 2)
+    if (usual.length) values = usual
   }
+  return { avg: values.length ? values.reduce((s, v) => s + v, 0) / values.length : 0, periods: values.length }
+}
+function _averageSince(cadence) { return shiftMonth(_ym(new Date()), cadence === 'annual' ? -23 : -11) + '-01' }
 
-  const sum = entries.reduce((s, [, a]) => s + a, 0)
-  const periods = Math.max(entries.length, 1)
-  return { avg: sum / periods, sum, periods, kept: entries.map(([k]) => k) }
+function _cadenceOf(txs) {
+  const gaps = txs.slice(1).map((t, i) => _daysBetween(txs[i].date, t.date)).filter(g => g > 0 && g < 400).sort((a, b) => a - b)
+  const median = gaps[Math.floor(gaps.length / 2)]
+  const ranges = { monthly: [28, 31], biweekly: [13, 15], weekly: [6, 8], bimonthly: [55, 65], quarterly: [88, 95], annual: [360, 370] }
+  return Object.keys(ranges).find(c => median >= ranges[c][0] && median <= ranges[c][1]) || ''
 }
 
-function _daysBetween(a, b) {
-  const da = new Date(a), db = new Date(b)
-  return Math.round((db - da) / (1000 * 60 * 60 * 24))
-}
-
-function _classifyCadence(gaps) {
-  if (gaps.length === 0) return null
-  const median = gaps.slice().sort((a,b)=>a-b)[Math.floor(gaps.length/2)]
-  if (median >= 28 && median <= 31) return { cadence: 'monthly', label: 'חודשי', days: 30 }
-  if (median >= 13 && median <= 15) return { cadence: 'biweekly', label: 'דו-שבועי', days: 14 }
-  if (median >= 6 && median <= 8) return { cadence: 'weekly', label: 'שבועי', days: 7 }
-  if (median >= 55 && median <= 65) return { cadence: 'bimonthly', label: 'דו-חודשי', days: 60 }
-  if (median >= 88 && median <= 95) return { cadence: 'quarterly', label: 'רבעוני', days: 90 }
-  if (median >= 360 && median <= 370) return { cadence: 'annual', label: 'שנתי', days: 365 }
-  return null
-}
-
-function detectRecurring() {
-  // Exclude transfers and bank-level CC payment aggregates — the real detail
-  // lives on the CC account (individual purchases), which IS included. Also
-  // exclude linked savings/investment deposits (they're a single structural
-  // flow to a savings bucket, not a recurring "bill"). Tx that are part of
-  // a manual merged group are excluded — they belong to that group only.
-  // Tx with recurringExcludeFromAuto: the user explicitly opted them out of
-  // their vendor's auto-bucket (one-off charges that share a vendor name with
-  // a real recurring item).
-  const txs = getTransactions().filter(t => {
-    if (t.type === 'transfer') return false
-    if (t.ccPaymentForAccountId) return false
-    if (t.transferAccountId) return false
-    if (t.recurringGroupId) return false
-    if (t.recurringExcludeFromAuto) return false
-    return true
-  })
-  // Narrowing now lives on the vendor alias itself (amountMin/Max + dayMin/Max).
-  // resolveVendor — invoked through _txVendorKey — only returns the alias's
-  // displayName when ALL of its constraints pass; tx that fail fall back to
-  // their raw vendor key and end up in a separate (usually small, often
-  // ignored) bucket. Single source of truth shared with the settings UI.
-  const groups = {}
-  txs.forEach(t => {
-    const key = _txVendorKey(t)
-    if (!key) return
-    if (!groups[key]) groups[key] = []
-    groups[key].push(t)
-  })
-  const ignoreOutliersSet = getIgnoreOutliersSet()
-  const out = []
-  for (const [key, rawList] of Object.entries(groups)) {
-    if (rawList.length < 3) continue
-    // Drop amount-outliers (>100% above mean) — they distort the cadence
-    // gap calculation and pull the average around. Only kept when the
-    // remainder still has ≥3 occurrences.
-    const list = _filterAmountOutliers(rawList)
-    if (list.length < 3) continue
-    // sort by date asc
-    list.sort((a,b) => (a.date||'').localeCompare(b.date||''))
-    // median amount
-    const amounts = list.map(t => t.amount).sort((a,b)=>a-b)
-    const median = amounts[Math.floor(amounts.length/2)]
-    // filter within ±20% of median
-    const tol = Math.abs(median) * 0.2 || 5
-    const filtered = list.filter(t => Math.abs(t.amount - median) <= tol)
-    if (filtered.length < 3) continue
-    // gaps
-    const gaps = []
-    for (let i = 1; i < filtered.length; i++) {
-      const g = _daysBetween(filtered[i-1].date, filtered[i].date)
-      if (g > 0 && g < 400) gaps.push(g)
-    }
-    const cadence = _classifyCadence(gaps)
-    if (!cadence) continue
-    const last = filtered[filtered.length - 1]
-    // Timezone-safe: 'YYYY-MM-DD' parsed via `new Date(str)` is UTC midnight,
-    // but getDate() reads local. In UTC+2/3 this can shift the day backward.
-    // Use the local-time Date constructor + local getters only.
-    const [ly, lm, ld] = last.date.split('-').map(Number)
-    const nextDate = new Date(ly, lm - 1, ld + cadence.days)
-    const nextExpected = `${nextDate.getFullYear()}-${String(nextDate.getMonth()+1).padStart(2,'0')}-${String(nextDate.getDate()).padStart(2,'0')}`
-    const { avg: avgAmount } = _avgPerCadencePeriod(filtered, cadence.cadence, ignoreOutliersSet.has(key))
-    out.push({
-      key,
-      sourceKey: key,
-      vendor: resolveVendor(filtered[filtered.length-1].vendor, filtered[filtered.length-1].amount, getTxAliasDay(filtered[filtered.length-1])),
-      cadence: cadence.cadence,
-      cadenceLabel: cadence.label,
-      cadenceDays: cadence.days,
-      avgAmount,
-      // Monthly-equivalent: bimonthly /2, quarterly /3, weekly ×4.33, etc.
-      // Used in summaries and forecast so different cadences sum apples to apples.
-      smoothedMonthly: avgAmount * (30 / cadence.days),
-      lastSeen: last.date,
-      nextExpected,
-      occurrences: filtered.length,
-      // The exact rows this entry was built from — AFTER the outlier drop and
-      // the ±20%-of-median filter. Consumers that reason about "this recurring
-      // charge over time" (anomalies.js) must use these and not re-derive the
-      // vendor group, or they'd read back the very rows we just excluded.
-      memberIds: filtered.map(t => t.id),
-      accountId: last.accountId,
-      categoryId: last.categoryId,
-      source: 'auto',
-    })
-  }
-  return out
-}
-
-// ===== MANUAL: per-tx recurringFlag (acts at the vendor level) =====
-// User flags one tx with 'monthly'/'bimonthly'/'quarterly'. We treat every
-// other tx of the same vendor key as part of the same recurring entry.
-// If multiple flags exist for the same vendor, the latest-dated tx wins.
-// Outlier filter (|amount| > 2×mean) is applied before averaging.
-function _getManualFlagRecurring() {
-  const all = getTransactions()
-  const flagByKey = {}
-  for (const t of all) {
-    if (!t.recurringFlag) continue
-    if (t.recurringGroupId) continue
-    if (t.recurringExcludeFromAuto) continue
+// ===== THE FOUR SOURCES =====
+// The transactions of each vendor that can be a recurring charge, by date. Not
+// transfers and deposits, and not the payment of a card's bill: the purchases on
+// the card are the detail. recurringExcludeFromAuto: a one-off the user took out.
+function _vendorRows() {
+  const by = new Map()
+  for (const t of getTransactions()) {
+    if (!t.date || t.type === 'transfer' || t.ccPaymentForAccountId || t.transferAccountId || t.recurringGroupId || t.recurringExcludeFromAuto) continue
     const key = _txVendorKey(t)
     if (!key) continue
-    const cur = flagByKey[key]
-    if (!cur || (t.date || '') > (cur.date || '')) {
-      flagByKey[key] = { cadence: t.recurringFlag, date: t.date, ref: t }
-    }
+    if (!by.has(key)) by.set(key, [])
+    by.get(key).push(t)
   }
-  const ignoreOutliersSet = getIgnoreOutliersSet()
+  by.forEach(rows => rows.sort((a, b) => a.date.localeCompare(b.date)))
+  return by
+}
+
+function _recurringEntry(key, sourceKey, source, cadence, rows, last = rows[rows.length - 1]) {
+  const { avg, periods } = _avgPerCadencePeriod(rows, cadence, getIgnoreOutliersSet().has(key))
+  return {
+    key, sourceKey, source, cadence, avgAmount: avg, periods, occurrences: rows.length,
+    vendor: resolveVendor(last.vendor, last.amount, getTxAliasDay(last)) || last.vendor || sourceKey,
+    lastSeen: _chargedOn(last), accountId: last.accountId, categoryId: last.categoryId,
+    // The exact rows this entry was built from — for a detected one, after the
+    // outliers were dropped. Whoever reasons about "this charge over time"
+    // (anomalies.js) must use these and not re-derive the vendor's rows.
+    memberIds: rows.map(t => t.id),
+  }
+}
+
+function _detectedEntries(byVendor) {
   const out = []
-  for (const [key, info] of Object.entries(flagByKey)) {
-    // Same vendor-key bucket as auto-detect: alias narrowing already applied
-    // by _txVendorKey, so a tx that fails the alias's amount/day filter is
-    // simply in a different (raw-vendor) bucket and not picked up here.
-    const same = all.filter(t =>
-      !t.recurringGroupId &&
-      !t.recurringExcludeFromAuto &&
-      t.type !== 'transfer' &&
-      !t.ccPaymentForAccountId &&
-      !t.transferAccountId &&
-      _txVendorKey(t) === key
-    )
-    if (same.length === 0) continue
-    const sorted = [...same].sort((a,b) => (a.date||'').localeCompare(b.date||''))
-    const last = sorted[sorted.length-1]
-    const cad = RECURRING_CADENCES[info.cadence] || RECURRING_CADENCES.monthly
-    const { avg, periods } = _avgPerCadencePeriod(same, info.cadence, ignoreOutliersSet.has('mflag:' + key))
-    const cadenceMonths = cad.days / 30  // 1 / 2 / 3
-    out.push({
-      key: 'mflag:' + key,
-      sourceKey: key,
-      vendor: resolveVendor(last.vendor, last.amount, getTxAliasDay(last)),
-      cadence: info.cadence,
-      cadenceLabel: cad.label,
-      cadenceDays: cad.days,
-      avgAmount: avg,
-      smoothedMonthly: avg / cadenceMonths,
-      lastSeen: last.date,
-      nextExpected: _addDays(last.date, cad.days),
-      occurrences: same.length,
-      periods,
-      memberIds: sorted.map(t => t.id),
-      accountId: last.accountId,
-      categoryId: last.categoryId,
-      source: 'manual-flag',
-    })
+  for (const [key, all] of byVendor) {
+    // A plan has an end and its own entry; it says nothing about a subscription.
+    const list = _filterAmountOutliers(all.filter(t => !t.installmentTotal))
+    if (list.length < 3) continue
+    const median = list.map(t => t.amount).sort((a, b) => a - b)[Math.floor(list.length / 2)], usual = Math.abs(median)
+    const members = list.filter(t => Math.abs(t.amount - median) <= (usual * 0.2 || 5))
+    const cadence = members.length >= 3 && _cadenceOf(members)
+    if (!cadence) continue
+    // After a price rise the new charges are not members yet, but they are
+    // charges: without them the subscription would look as if it had stopped.
+    const charges = list.filter(t => t.amount * median > 0 && Math.abs(t.amount) >= usual / 2 && Math.abs(t.amount) <= usual * 2)
+    const entry = _recurringEntry(key, key, 'auto', cadence, members, charges[charges.length - 1])
+    // A price that never moved, and then two charges at another one: that is the
+    // price now. A bill that changes every time keeps its average.
+    const same = rows => rows.every(t => Math.abs(t.amount - rows[0].amount) <= Math.abs(rows[0].amount) * 0.02)
+    const newest = charges.slice(-2)
+    if (same(members) && same(newest) && !newest.some(t => members.includes(t))) {
+      entry.oldPrice = entry.avgAmount
+      entry.avgAmount = newest[1].amount
+      entry.newPriceIds = newest.map(t => t.id)
+    }
+    out.push(entry)
   }
   return out
 }
 
-// ===== MANUAL: merged groups =====
-// User selects N arbitrary tx in the tx screen → groups them into one labeled
-// recurring entry. Each tx gets `recurringGroupId = group.id` and is hidden
-// from the tx list (still counted in P&L / balance — same row, different view).
+// One marked transaction speaks for its vendor; the latest mark sets the cadence.
+function _markedEntries(byVendor) {
+  const out = []
+  for (const [key, rows] of byVendor) {
+    const mark = rows.filter(t => RECURRING_CADENCES[t.recurringFlag]).pop()
+    if (mark) out.push(_withPlan(_recurringEntry('mflag:' + key, key, 'manual-flag', mark.recurringFlag, rows), rows))
+  }
+  return out
+}
+
+function _groupEntries() {
+  const all = getTransactions()
+  return getManualRecurringGroups().flatMap(g => {
+    const rows = all.filter(t => t.recurringGroupId === g.id && t.date).sort((a, b) => a.date.localeCompare(b.date))
+    if (!rows.length) return []
+    const cadence = RECURRING_CADENCES[g.cadence] ? g.cadence : 'monthly'
+    return [_withPlan({ ..._recurringEntry('mgroup:' + g.id, '', 'manual-group', cadence, rows), groupId: g.id, vendor: g.label }, rows)]
+  })
+}
+
+// ----- installments -----
+const _isPlanRow = t => !!(t.installmentCurrent && t.installmentTotal)
+function _planEnd(t) { return t.installmentFinalMonth || shiftMonth(getTxEffectiveMonth(t), t.installmentTotal - t.installmentCurrent) }
+
+function _withPlan(entry, rows) {
+  const last = rows.filter(_isPlanRow).sort((a, b) => getTxEffectiveMonth(a).localeCompare(getTxEffectiveMonth(b))).pop()
+  if (last) entry.plan = { current: last.installmentCurrent, total: last.installmentTotal, end: _planEnd(last), count: 1 }
+  return entry
+}
+
+// What a vendor's running plans take every month: the latest payment of each. An
+// average over the year would count the months before a plan began.
+function _planEntries(byVendor) {
+  const now = _ym(new Date()), out = []
+  for (const [key, all] of byVendor) {
+    const rows = all.filter(t => _isPlanRow(t) && _planEnd(t) >= now).sort((a, b) => _chargedOn(a).localeCompare(_chargedOn(b)))
+    if (!rows.length) continue
+    const plans = new Map()
+    for (const t of rows) {
+      const id = shiftMonth(getTxEffectiveMonth(t), 1 - t.installmentCurrent) + '|' + t.installmentTotal, plan = plans.get(id)
+      if (plan && plan.current === t.installmentCurrent) plan.amount += t.amount
+      else plans.set(id, { current: t.installmentCurrent, amount: t.amount })
+    }
+    const entry = _recurringEntry('installment:' + key, key, 'installment', 'monthly', rows), last = rows[rows.length - 1]
+    entry.avgAmount = [...plans.values()].reduce((s, p) => s + p.amount, 0)
+    entry.plan = { current: last.installmentCurrent, total: last.installmentTotal, end: rows.map(_planEnd).sort().pop(), count: plans.size }
+    out.push(entry)
+  }
+  return out
+}
+
+// ===== MERGED GROUPS =====
+// The chosen transactions name the group's vendors. Any other transaction of
+// those vendors, older or still to come, joins by itself.
 function getManualRecurringGroups() { return DB.get('finManualRecurringGroups', []) }
 function saveManualRecurringGroups(list) { DB.set('finManualRecurringGroups', list) }
 
+// Returns how many transactions the group holds.
 function createManualRecurringGroup({ label, cadence, txIds }) {
-  if (!label || !cadence || !Array.isArray(txIds) || txIds.length === 0) return null
-  if (!RECURRING_CADENCES[cadence]) return null
-  const txs = getTransactions()
-  const selectedSet = new Set(txIds)
-  const selected = txs.filter(t => selectedSet.has(t.id))
-  if (selected.length === 0) return null
-  // The selected tx define the group's vendor-key membership. Any past or
-  // future tx with one of these keys auto-joins the group, so the user
-  // doesn't have to re-merge each month.
-  const vendorKeys = [...new Set(
-    selected.map(t => _txVendorKey(t)).filter(Boolean)
-  )]
+  const txs = getTransactions(), chosen = new Set(txIds)
+  const mine = txs.filter(t => chosen.has(t.id) && !t.recurringGroupId)
   const id = genId()
-  const list = getManualRecurringGroups()
-  list.push({
-    id,
-    label: String(label).trim(),
-    cadence,
-    vendorKeys,
-    createdAt: Date.now(),
-  })
-  saveManualRecurringGroups(list)
-  // Stamp every matching tx (selected + same-vendor past/future). Don't
-  // poach tx that already belong to another group.
-  let n = 0
-  txs.forEach(t => {
-    if (t.recurringGroupId) return
-    const matches = selectedSet.has(t.id) ||
-      (vendorKeys.length > 0 && vendorKeys.includes(_txVendorKey(t)))
-    if (!matches) return
+  saveManualRecurringGroups([...getManualRecurringGroups(),
+    { id, label, cadence, vendorKeys: [...new Set(mine.map(_txVendorKey).filter(Boolean))], createdAt: Date.now() }])
+  mine.forEach(t => { t.recurringGroupId = id; delete t.recurringFlag })
+  DB.set('finTransactions', txs)
+  _reconcileManualGroups()
+  return getTransactions().filter(t => t.recurringGroupId === id).length
+}
+
+function _reconcileManualGroups() {
+  const groupOf = {}
+  for (const g of getManualRecurringGroups()) for (const k of g.vendorKeys || []) groupOf[k] = g.id
+  if (!Object.keys(groupOf).length) return
+  const txs = getTransactions()
+  let changed = false
+  for (const t of txs) {
+    const id = !t.recurringGroupId && groupOf[_txVendorKey(t)]
+    if (!id) continue
     t.recurringGroupId = id
     delete t.recurringFlag
-    n++
-  })
-  if (n > 0) DB.set('finTransactions', txs)
-  return { id, count: n, vendorKeys }
-}
-
-// Pulls in any un-grouped tx whose vendor key matches a group's vendorKeys.
-// Called whenever recurring is computed so newly imported tx slot in
-// without an explicit migration / import-time hook.
-function _reconcileManualGroups() {
-  const groups = getManualRecurringGroups().filter(g => Array.isArray(g.vendorKeys) && g.vendorKeys.length > 0)
-  if (groups.length === 0) return 0
-  const keyToGroup = {}
-  for (const g of groups) for (const k of g.vendorKeys) keyToGroup[k] = g.id
-  const txs = getTransactions()
-  let n = 0
-  for (const t of txs) {
-    if (t.recurringGroupId) continue
-    const k = _txVendorKey(t)
-    if (k && keyToGroup[k]) {
-      t.recurringGroupId = keyToGroup[k]
-      delete t.recurringFlag
-      n++
-    }
+    changed = true
   }
-  if (n > 0) DB.set('finTransactions', txs)
-  return n
+  if (changed) DB.set('finTransactions', txs)
 }
 
-// One-time backfill for groups created before v1.16.0 (no vendorKeys field).
-// Derives the keys from the tx already stamped with each group's id, so
-// the auto-include behaviour starts working without forcing the user to
-// recreate their existing groups.
+// One-time backfill for groups created before v1.16.0 (no vendorKeys field), so
+// new transactions join them without the user having to merge again.
 function migrateManualGroupVendorKeys_v1() {
   if (localStorage.getItem('migration_manual_group_vendor_keys_v1') === '1') return
   const groups = getManualRecurringGroups()
-  if (groups.length === 0) {
-    localStorage.setItem('migration_manual_group_vendor_keys_v1', '1')
-    return
+  const old = groups.filter(g => !g.vendorKeys?.length)
+  if (old.length) {
+    const txs = getTransactions()
+    old.forEach(g => { g.vendorKeys = [...new Set(txs.filter(t => t.recurringGroupId === g.id).map(_txVendorKey).filter(Boolean))] })
+    saveManualRecurringGroups(groups)
   }
-  const txs = getTransactions()
-  let changed = false
-  for (const g of groups) {
-    if (Array.isArray(g.vendorKeys) && g.vendorKeys.length > 0) continue
-    const keys = new Set()
-    for (const t of txs) {
-      if (t.recurringGroupId !== g.id) continue
-      const k = _txVendorKey(t)
-      if (k) keys.add(k)
-    }
-    g.vendorKeys = [...keys]
-    changed = true
-  }
-  if (changed) saveManualRecurringGroups(groups)
   localStorage.setItem('migration_manual_group_vendor_keys_v1', '1')
 }
 
-function getIgnoreOutliersSet() { return new Set(DB.get('finRecurringIgnoreOutliers', [])) }
-function toggleIgnoreOutliers(key) {
-  const s = getIgnoreOutliersSet()
-  if (s.has(key)) s.delete(key); else s.add(key)
-  DB.set('finRecurringIgnoreOutliers', [...s])
-  renderRecurring()
-  if (_drillKey === key) _renderDrillModal()
-}
-function toggleIgnoreOutliersDrill() { if (_drillKey) toggleIgnoreOutliers(_drillKey) }
-
-function setRecurringTxExclude(txId, mode) {
-  const txs = getTransactions()
-  const t = txs.find(x => x.id === txId)
-  if (!t) return
-  if (mode === 'amount' || mode === 'period') {
-    t.recurringExcludeMode = mode
-    delete t.recurringExcludeFromAuto
-  } else if (mode === 'out') {
-    // Hard exclude: drop the tx from its vendor's auto-bucket entirely.
-    // Soft exclude modes are mutually exclusive with this — clear them.
-    t.recurringExcludeFromAuto = true
-    delete t.recurringExcludeMode
-  } else {
-    delete t.recurringExcludeMode
-    delete t.recurringExcludeFromAuto
-  }
-  DB.set('finTransactions', txs)
-  renderRecurring()
-  if (_drillKey) _renderDrillModal()
-}
-
-// ===== Per-bucket narrowing criteria =====
-// Criteria live on the vendor alias itself (amountMin/Max + dayMin/Max). The
-// alias unifies one or more raw vendor strings into a single displayName, and
-// resolveVendor only emits that displayName when ALL of the alias's
-// constraints pass — so the "criteria" and the "grouping" are the same object,
-// editable from the settings screen ("איחוד ספקים") and from the drill modal.
-//
-// findOrSeedAliasForDrill: maps a drill key (the normalised displayName the
-// recurring entry is keyed by) to the matching alias. If none exists yet we
-// synthesise a seed alias from the bucket's most-frequent raw vendor so the
-// drill's criteria editor always has something concrete to update.
-function findAliasForDrillKey(drillKey) {
-  return getVendorAliases().find(a =>
-    normalizeVendorForAutocat(a.displayName || '') === drillKey
-  ) || null
-}
-
-function _seedAliasForDrillKey(drillKey, vendorLabel) {
-  // Pick the most common raw vendor under this key as the seed pattern,
-  // falling back to the resolved label. lowercase + trim to match resolveVendor's
-  // substring needle.
-  const all = getTransactions().filter(t =>
-    !t.recurringGroupId && !t.recurringExcludeFromAuto && _txVendorKey(t) === drillKey
-  )
-  const counts = new Map()
-  for (const t of all) {
-    const raw = String(t.vendor || '').trim().toLowerCase()
-    if (!raw) continue
-    counts.set(raw, (counts.get(raw) || 0) + 1)
-  }
-  const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
-  const seedPattern = top || String(vendorLabel || drillKey).trim().toLowerCase()
-  if (!seedPattern) return null
-  return addVendorAlias([seedPattern], vendorLabel || drillKey)
-}
-
-function applyRecurringCriteriaFromDrill(drillKey, vendorLabel) {
-  const f = id => document.getElementById(id)
-  const amountMinRaw = f('drillCriteriaAmountMin')?.value
-  const amountMaxRaw = f('drillCriteriaAmountMax')?.value
-  const dayMinRaw    = f('drillCriteriaDayMin')?.value
-  const dayMaxRaw    = f('drillCriteriaDayMax')?.value
-
-  let alias = findAliasForDrillKey(drillKey) || _seedAliasForDrillKey(drillKey, vendorLabel)
-  if (!alias) { toast('לא ניתן ליצור איחוד — אין עסקה עם שם ספק תקין.', { type: 'error' }); return }
-  updateVendorAlias(
-    alias.id,
-    alias.patterns,
-    alias.displayName,
-    amountMinRaw,
-    amountMaxRaw,
-    dayMinRaw,
-    dayMaxRaw,
-  )
-  renderRecurring()
-  if (_drillKey) _renderDrillModal()
-}
-
-function clearRecurringCriteriaFromDrill(drillKey) {
-  const alias = findAliasForDrillKey(drillKey)
-  if (!alias) return
-  // Strip the narrowing fields but keep the alias itself (patterns + displayName)
-  // so the bucket label doesn't suddenly fall apart back to raw vendors.
-  updateVendorAlias(alias.id, alias.patterns, alias.displayName, null, null, null, null)
-  renderRecurring()
-  if (_drillKey) _renderDrillModal()
-}
-
-function setRecurringTxPeriodOverride(txId, ym) {
-  const txs = getTransactions()
-  const t = txs.find(x => x.id === txId)
-  if (!t) return
-  if (ym && /^\d{4}-\d{2}$/.test(ym)) t.recurringPeriodOverride = ym + '-01'
-  else delete t.recurringPeriodOverride
-  DB.set('finTransactions', txs)
-  renderRecurring()
-  if (_drillKey) _renderDrillModal()
-}
-
-// Human-readable label for a cadence period bucket. Used to show the user
-// which month/quarter a tx contributes to (especially after period override).
-function _formatPeriodLabel(iso, cadence) {
-  if (!iso) return ''
-  const [y, m] = iso.split('-').map(Number)
-  if (!y || !m) return iso
-  if (cadence === 'quarterly') return `Q${Math.floor((m-1)/3)+1} ${y}`
-  if (cadence === 'bimonthly') return `B${Math.floor((m-1)/2)+1} ${y}`
-  return `${String(m).padStart(2,'0')}/${y}`
-}
-
+// What a group leaves behind goes with it: its hidden mark and its own settings.
+const RECURRING_ENTRY_KEYS = ['finRecurringHidden', 'finRecurringIgnoreOutliers', 'finRecurringAmountOverride', 'finRecurringCadenceOverride']
 function unmergeManualRecurringGroup(groupId) {
-  const list = getManualRecurringGroups().filter(g => g.id !== groupId)
-  saveManualRecurringGroups(list)
-  const txs = getTransactions()
-  let n = 0
-  txs.forEach(t => {
-    if (t.recurringGroupId === groupId) { delete t.recurringGroupId; n++ }
-  })
-  if (n > 0) DB.set('finTransactions', txs)
-  // Scrub per-entry state keyed by the now-dead group key so it doesn't
-  // linger in storage (hidden flag, overrides, outlier toggle).
-  const gKey = 'mgroup:' + groupId
-  const hidden = getHiddenRecurring()
-  if (hidden.has(gKey)) { hidden.delete(gKey); setHiddenRecurring(hidden) }
-  const amtOv = getRecurringAmountOverrides()
-  if (gKey in amtOv) { delete amtOv[gKey]; setRecurringAmountOverrides(amtOv) }
-  const cadOv = getRecurringCadenceOverrides()
-  if (gKey in cadOv) { delete cadOv[gKey]; DB.set('finRecurringCadenceOverride', cadOv) }
-  const ign = getIgnoreOutliersSet()
-  if (ign.has(gKey)) { ign.delete(gKey); DB.set('finRecurringIgnoreOutliers', [...ign]) }
-  return n
+  saveManualRecurringGroups(getManualRecurringGroups().filter(g => g.id !== groupId))
+  const txs = getTransactions(), key = 'mgroup:' + groupId
+  txs.forEach(t => { if (t.recurringGroupId === groupId) delete t.recurringGroupId })
+  DB.set('finTransactions', txs)
+  for (const store of RECURRING_ENTRY_KEYS) {
+    const v = DB.get(store, null)
+    if (Array.isArray(v)) { if (v.includes(key)) DB.set(store, v.filter(k => k !== key)) }
+    else if (v && key in v) { delete v[key]; DB.set(store, v) }
+  }
 }
 
 function clearRecurringFlagForVendorKey(vendorKey) {
   const txs = getTransactions()
-  let n = 0
-  txs.forEach(t => {
-    if (t.recurringFlag && _txVendorKey(t) === vendorKey) {
-      delete t.recurringFlag
-      n++
-    }
-  })
-  if (n > 0) DB.set('finTransactions', txs)
-  return n
+  txs.forEach(t => { if (t.recurringFlag && _txVendorKey(t) === vendorKey) delete t.recurringFlag })
+  DB.set('finTransactions', txs)
 }
 
-function _getManualGroupRecurring() {
-  const groups = getManualRecurringGroups()
-  if (groups.length === 0) return []
-  const all = getTransactions()
-  const ignoreOutliersSet = getIgnoreOutliersSet()
-  const out = []
-  for (const g of groups) {
-    const txs = all.filter(t => t.recurringGroupId === g.id)
-    if (txs.length === 0) continue
-    const sorted = [...txs].sort((a,b) => (a.date||'').localeCompare(b.date||''))
-    const last = sorted[sorted.length-1]
-    const cad = RECURRING_CADENCES[g.cadence] || RECURRING_CADENCES.monthly
-    const { avg, periods } = _avgPerCadencePeriod(txs, g.cadence, ignoreOutliersSet.has('mgroup:' + g.id))
-    const cadenceMonths = cad.days / 30
-    out.push({
-      key: 'mgroup:' + g.id,
-      groupId: g.id,
-      vendor: g.label,
-      cadence: g.cadence,
-      cadenceLabel: cad.label,
-      cadenceDays: cad.days,
-      avgAmount: avg,
-      smoothedMonthly: avg / cadenceMonths,
-      lastSeen: last.date,
-      nextExpected: _addDays(last.date, cad.days),
-      occurrences: txs.length,
-      periods,
-      memberIds: sorted.map(t => t.id),
-      accountId: g.accountId || last.accountId,
-      categoryId: g.categoryId || last.categoryId,
-      source: 'manual-group',
-    })
-  }
-  return out
-}
+// ===== THE USER'S OWN SETTINGS, BY ENTRY KEY =====
+function getHiddenRecurring() { return new Set(DB.get('finRecurringHidden', [])) }
+function setHiddenRecurring(set) { DB.set('finRecurringHidden', [...set]) }
+function getIgnoreOutliersSet() { return new Set(DB.get('finRecurringIgnoreOutliers', [])) }
+// { mode, amount }: the amount of one charge, signed, in place of the average —
+// for a payment that keeps growing, like a mortgage that is still being drawn.
+function getRecurringAmountOverrides() { return DB.get('finRecurringAmountOverride', {}) }
+function getRecurringCadenceOverrides() { return DB.get('finRecurringCadenceOverride', {}) }
 
-// Unified recurring list (auto + manual flag + manual group). Manual entries
-// override auto ones with the same vendor key (user's explicit signal wins).
-// When a manual group absorbs tx that previously fed an auto-detected entry,
-// the hidden key changes from the vendor string to 'mgroup:<id>'. This pass
-// migrates any stale vendor-key entries in finRecurringHidden to the current
-// group key so items that were hidden stay hidden after absorption.
+// A vendor that was hidden and then merged into a group stays hidden as the group.
 function _migrateHiddenRecurringKeys() {
-  const hidden = getHiddenRecurring()
-  if (hidden.size === 0) return
-  const groups = getManualRecurringGroups()
+  const hidden = getHiddenRecurring(), size = hidden.size
+  if (!size) return
   let changed = false
-  for (const g of groups) {
-    if (!Array.isArray(g.vendorKeys) || g.vendorKeys.length === 0) continue
-    const gKey = 'mgroup:' + g.id
-    for (const vk of g.vendorKeys) {
-      if (hidden.has(vk) && !hidden.has(gKey)) {
-        hidden.delete(vk)
-        hidden.add(gKey)
-        changed = true
-      }
-      // also handle mflag: prefix from a previous manual-flag hidden entry
-      const mfKey = 'mflag:' + vk
-      if (hidden.has(mfKey) && !hidden.has(gKey)) {
-        hidden.delete(mfKey)
-        hidden.add(gKey)
-        changed = true
-      }
-    }
+  for (const g of getManualRecurringGroups()) for (const k of g.vendorKeys || []) for (const old of [k, 'mflag:' + k]) {
+    if (hidden.has('mgroup:' + g.id) || !hidden.delete(old)) continue
+    hidden.add('mgroup:' + g.id)
+    changed = true
   }
   if (changed) setHiddenRecurring(hidden)
 }
 
-// ===== REPRESENTATIVE AMOUNT OVERRIDE =====
-// By default a recurring entry's amount is a smoothed average. Some expenses
-// shouldn't be smoothed — e.g. a mortgage payment that climbs each month until
-// the principal is fully drawn, then stabilises. The user can override the
-// average per entry (keyed by r.key) with either:
-//   - mode 'manual': a per-occurrence amount typed in by hand.
-//   - mode 'pick'  : the amount of one chosen past payment (txId kept for UI).
-// In both cases `amount` is the per-OCCURRENCE figure (same basis as avgAmount,
-// sign preserved); smoothedMonthly is re-derived from it.
-function getRecurringAmountOverrides() { return DB.get('finRecurringAmountOverride', {}) }
-function setRecurringAmountOverrides(obj) { DB.set('finRecurringAmountOverride', obj) }
-
-// Natural sign (+income / -expense) of an entry, so a hand-typed magnitude
-// lands on the correct side regardless of how the user enters it.
-function _recurringSignFor(key) {
-  const e = getAllRecurring().find(r => r.key === key)
-  return (e && e.avgAmount < 0) ? -1 : 1
+// The united name behind a vendor key, if there is one.
+function findAliasForDrillKey(vendorKey) {
+  return getVendorAliases().find(a => normalizeVendorForAutocat(a.displayName) === vendorKey) || null
 }
 
-function applyRecurringManualAmount(key) {
-  const raw = document.getElementById('drillManualAmount')?.value
-  const n = parseFloat(raw)
-  if (!isFinite(n) || n === 0) { toast('הזן סכום תקין.', { type: 'error' }); return }
-  const ov = getRecurringAmountOverrides()
-  ov[key] = { mode: 'manual', amount: _recurringSignFor(key) * Math.abs(n) }
-  setRecurringAmountOverrides(ov)
-  renderRecurring()
-  if (_drillKey) _renderDrillModal()
+// ===== THE LIST =====
+// The last day an account is known for. An account with nothing for three months
+// was closed rather than waiting for a statement, so the others speak for it.
+function _accountsThrough() {
+  const today = _iso(new Date()), last = {}
+  let newest = ''
+  for (const t of getTransactions()) {
+    if (!t.date || t.date > today) continue
+    if (t.date > (last[t.accountId] || '')) last[t.accountId] = t.date
+    if (t.date > newest) newest = t.date
+  }
+  return id => last[id] && _daysBetween(last[id], newest) <= 90 ? last[id] : newest
 }
 
-function pickRecurringRepresentative(key, txId) {
-  const t = getTransactions().find(x => x.id === txId)
-  if (!t) return
-  const ov = getRecurringAmountOverrides()
-  ov[key] = { mode: 'pick', amount: t.amount, txId }
-  setRecurringAmountOverrides(ov)
-  renderRecurring()
-  if (_drillKey) _renderDrillModal()
+// Two cycles with no charge, and never more than three months past the date it
+// was due. Counted up to the last day known for the account, not up to today: a
+// statement that was not imported yet does not stop a subscription.
+function _hasStopped(r, through) {
+  if (r.plan && r.plan.end >= _ym(new Date())) return false
+  const days = RECURRING_CADENCES[r.cadence].days
+  return _daysBetween(r.lastSeen, through(r.accountId)) > Math.min(days * 2, days + 90) + 7
 }
 
-function clearRecurringAmountOverride(key) {
-  const ov = getRecurringAmountOverrides()
-  if (!(key in ov)) return
-  delete ov[key]
-  setRecurringAmountOverrides(ov)
-  renderRecurring()
-}
-function clearRecurringAmountOverrideDrill() {
-  if (_drillKey) { clearRecurringAmountOverride(_drillKey); _renderDrillModal() }
-}
-
-// Replaces avgAmount / smoothedMonthly with the user's representative figure.
-// Monthly-equivalent re-derived the same way detection does it (×30/cadenceDays).
-function _applyAmountOverrides(items) {
-  const ov = getRecurringAmountOverrides()
-  if (!ov || Object.keys(ov).length === 0) return items
+// The cadence and the amount the user set come first; the rest follows from them.
+function _completeEntries(items) {
+  const amounts = getRecurringAmountOverrides(), cadences = getRecurringCadenceOverrides(), through = _accountsThrough()
+  const monthEnd = _ym(new Date()) + '-31'
   for (const r of items) {
-    const o = ov[r.key]
-    if (!o || typeof o.amount !== 'number') continue
-    r.avgAmount = o.amount
-    r.smoothedMonthly = o.amount * (30 / (r.cadenceDays || 30))
-    r.amountOverride = o
+    r.foundCadence = r.cadence
+    if (RECURRING_CADENCES[cadences[r.key]]) r.cadence = cadences[r.key]
+    const c = RECURRING_CADENCES[r.cadence]
+    r.cadenceLabel = c.label
+    r.cadenceDays = c.days
+    if (typeof amounts[r.key]?.amount === 'number') { r.avgAmount = amounts[r.key].amount; r.fixedAmount = true; r.oldPrice = null }
+    // What it comes to in a month, so that different cadences add up.
+    r.smoothedMonthly = r.avgAmount / (c.months || c.days / (365 / 12))
+    // The first charge after the last one, or the latest one due this month: a
+    // charge that was skipped should not be expected on a day long gone.
+    let n = 1
+    while (nextChargeDate(r.lastSeen, r.cadence, n + 1) <= monthEnd) n++
+    r.nextExpected = nextChargeDate(r.lastSeen, r.cadence, n)
+    r.stopped = _hasStopped(r, through)
   }
   return items
 }
 
-// ===== CADENCE OVERRIDE =====
-// Auto-detection sometimes mis-classifies how often an item recurs. The user
-// can pin the cadence per entry (keyed by r.key); it wins over the detected /
-// flagged cadence: relabel, re-derive the monthly-equivalent from the
-// per-occurrence avg, and shift the next-expected date.
-function getRecurringCadenceOverrides() { return DB.get('finRecurringCadenceOverride', {}) }
-
-function setRecurringCadenceOverride(key, cadence) {
-  const ov = getRecurringCadenceOverrides()
-  if (cadence && RECURRING_CADENCES[cadence]) ov[key] = cadence
-  else delete ov[key]
-  DB.set('finRecurringCadenceOverride', ov)
-  renderRecurring()
-  if (_drillKey) _renderDrillModal()
-}
-
-function clearRecurringCadenceOverride(key) {
-  const ov = getRecurringCadenceOverrides()
-  if (!(key in ov)) return
-  delete ov[key]
-  DB.set('finRecurringCadenceOverride', ov)
-  renderRecurring()
-  if (_drillKey) _renderDrillModal()
-}
-
-function _applyCadenceOverrides(items) {
-  const ov = getRecurringCadenceOverrides()
-  if (!ov || Object.keys(ov).length === 0) return items
-  for (const r of items) {
-    const cad = RECURRING_CADENCES[ov[r.key]]
-    if (!cad) continue
-    r.cadence = ov[r.key]
-    r.cadenceLabel = cad.label
-    r.cadenceDays = cad.days
-    r.smoothedMonthly = (r.avgAmount || 0) * (30 / cad.days)
-    r.nextExpected = _addDays(r.lastSeen, cad.days)
-    r.cadenceOverride = true
-  }
-  return items
-}
-
-// Current calendar month as 'YYYY-MM' — the reference point for deciding
-// whether an installment plan is still active (has/expects a charge this month).
-function _curYM() {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-}
-
-// Drop recurring entries whose installment plan has finished — i.e. the last
-// billing month is before the current month, so no charge is expected now.
-// A finished plan is KEPT only if the vendor has recurring activity AFTER the
-// plan ended (lastSeen later than the final month), meaning it's a genuine
-// ongoing recurring expense that merely happened to include installments.
-function _dropFinishedInstallments(items) {
-  const now = _curYM()
-  return items.filter(r => {
-    if (!r.installmentFinalMonth) return true
-    if (r.installmentFinalMonth >= now) return true
-    const lastSeenMonth = (r.lastSeen || '').slice(0, 7)
-    return lastSeenMonth && lastSeenMonth > r.installmentFinalMonth
-  })
-}
-
-// Synthetic recurring entries for active installment plans — surfaces a plan
-// in the recurring screen even before it accumulates the 3 occurrences that
-// auto-detection requires. Skipped when an auto/manual entry already covers
-// the same vendor key (those win and get _attachInstallmentInfo annotation).
-function _getInstallmentRecurring(coveredKeys) {
-  const all = getTransactions().filter(t =>
-    t.installmentCurrent && t.installmentTotal &&
-    !t.recurringGroupId &&
-    !t.recurringExcludeFromAuto &&
-    t.type !== 'transfer'
-  )
-  if (all.length === 0) return []
-  const groups = {}
-  for (const t of all) {
-    const k = _txVendorKey(t)
-    if (!k) continue
-    if (coveredKeys && coveredKeys.has(k)) continue
-    if (!groups[k]) groups[k] = []
-    groups[k].push(t)
-  }
-  const out = []
-  for (const [key, txs] of Object.entries(groups)) {
-    txs.sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-    const latest = txs[0]
-    // Plan already finished — the last charge month is in the past, so there
-    // are no current/future charges to forecast. We prefer the final billing
-    // month (handles plans whose charges aren't all imported yet) and fall back
-    // to the current>=total count when no final month is recorded.
-    const fm = latest.installmentFinalMonth || ''
-    if (fm) { if (fm < _curYM()) continue }
-    else if (latest.installmentCurrent >= latest.installmentTotal) continue
-    const cad = RECURRING_CADENCES.monthly
-    const avg = txs.reduce((s, t) => s + (t.amount || 0), 0) / txs.length
-    out.push({
-      key: 'installment:' + key,
-      sourceKey: key,
-      vendor: resolveVendor(latest.vendor, latest.amount, getTxAliasDay(latest)) || latest.vendor || key,
-      cadence: 'monthly',
-      cadenceLabel: cad.label,
-      cadenceDays: cad.days,
-      avgAmount: avg,
-      smoothedMonthly: avg,
-      lastSeen: latest.date,
-      nextExpected: _addDays(latest.date, cad.days),
-      occurrences: txs.length,
-      memberIds: [...txs].sort((a, b) => (a.date || '').localeCompare(b.date || '')).map(t => t.id),
-      accountId: latest.accountId,
-      categoryId: latest.categoryId,
-      source: 'installment',
-      installmentCurrent: latest.installmentCurrent,
-      installmentTotal: latest.installmentTotal,
-      installmentFinalMonth: latest.installmentFinalMonth || '',
-    })
-  }
-  return out
-}
-
-// Installment annotations — looks at the underlying tx for each recurring
-// entry. If any of them carry installmentCurrent/Total, surface the latest
-// (current, total, finalMonth) so the recurring row can show when the plan
-// ends. We pick the most recent installment-carrying tx because that's the
-// "where are we now" position the user expects to see.
-function _attachInstallmentInfo(items) {
-  const all = getTransactions()
-  for (const r of items) {
-    let pool
-    if (typeof r.key === 'string' && r.key.startsWith('mgroup:')) {
-      const gid = r.key.slice('mgroup:'.length)
-      pool = all.filter(t => t.recurringGroupId === gid)
-    } else {
-      const vk = (typeof r.key === 'string' && r.key.startsWith('mflag:'))
-        ? r.key.slice('mflag:'.length) : r.sourceKey || r.key
-      pool = all.filter(t => !t.recurringGroupId && _txVendorKey(t) === vk)
-    }
-    const withInst = pool.filter(t => t.installmentCurrent && t.installmentTotal)
-    if (withInst.length === 0) continue
-    withInst.sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-    const latest = withInst[0]
-    r.installmentCurrent = latest.installmentCurrent
-    r.installmentTotal   = latest.installmentTotal
-    r.installmentFinalMonth = latest.installmentFinalMonth || ''
-  }
-  return items
-}
-
-// Reconciles manual groups first so newly-imported tx with a matching vendor
-// are absorbed before the auto pass sees them.
-//
-// Memoized by the revision counters of every input the pipeline reads —
-// summary callers (dashboard / analysis / tx screen) used to re-run the whole
-// detection on every render. The rev key is computed AFTER the body because
-// _reconcileManualGroups may itself write finTransactions; capturing the
-// post-write rev keeps the very next call a cache hit. Result entries are
-// treated as read-only by all callers.
-const _RECURRING_REV_KEYS = ['finTransactions', 'finAccounts', 'finVendorAliases',
-  'finManualRecurringGroups', 'finRecurringHidden', 'finRecurringIgnoreOutliers',
-  'finRecurringAmountOverride', 'finRecurringCadenceOverride']
-let _recurringCache = null
-let _recurringCacheRev = null
+// Kept until something it is built from changes, or the day does ("today" sets the
+// average's window and what has stopped). The entries are shared: read only.
+const _RECURRING_REV_KEYS = ['finTransactions', 'finAccounts', 'finVendorAliases', 'finManualRecurringGroups', ...RECURRING_ENTRY_KEYS]
+let _recurringCache = null, _recurringCacheRev = null
 function _recurringRev() {
-  if (typeof DB.rev !== 'function') return null
-  // Day stamp: parts of the pipeline read "today" (12-month window,
-  // finished-installment cutoff) — a PWA left open across midnight must
-  // not serve yesterday's result.
-  return new Date().toDateString() + '|' + _RECURRING_REV_KEYS.map(k => DB.rev(k)).join(':')
+  return typeof DB.rev === 'function' ? new Date().toDateString() + '|' + _RECURRING_REV_KEYS.map(k => DB.rev(k)).join(':') : null
 }
+
 function getAllRecurring() {
-  const revBefore = _recurringRev()
-  if (revBefore !== null && _recurringCache && _recurringCacheRev === revBefore) return _recurringCache
+  if (_recurringCache && _recurringCacheRev !== null && _recurringCacheRev === _recurringRev()) return _recurringCache
   _reconcileManualGroups()
   _migrateHiddenRecurringKeys()
-  const auto         = detectRecurring()
-  const manualFlags  = _getManualFlagRecurring()
-  const manualGroups = _getManualGroupRecurring()
-  const overrideKeys = new Set(manualFlags.map(m => m.sourceKey))
-  const autoKept = auto.filter(a => !overrideKeys.has(a.sourceKey))
-  const covered = new Set([
-    ...autoKept.map(a => a.sourceKey),
-    ...manualFlags.map(m => m.sourceKey),
-  ])
-  const installments = _getInstallmentRecurring(covered)
-  const annotated = _attachInstallmentInfo(
-      _applyCadenceOverrides(_applyAmountOverrides([...autoKept, ...manualFlags, ...manualGroups, ...installments])))
-  const result = _dropFinishedInstallments(annotated)
-    .sort((a,b) => Math.abs(b.smoothedMonthly) - Math.abs(a.smoothedMonthly))
-  const revAfter = _recurringRev()
-  if (revAfter !== null) { _recurringCache = result; _recurringCacheRev = revAfter }
-  return result
+  const byVendor = _vendorRows(), marked = _markedEntries(byVendor)
+  marked.forEach(r => byVendor.delete(r.sourceKey))        // the user's mark wins over detection
+  const now = _ym(new Date())
+  _recurringCache = _completeEntries([...marked, ..._groupEntries(), ..._detectedEntries(byVendor), ..._planEntries(byVendor)])
+    // A marked plan that has ended is over, unless the vendor kept charging after it.
+    .filter(r => !r.plan || r.plan.end >= now || r.lastSeen.slice(0, 7) > r.plan.end)
+    .sort((a, b) => Math.abs(b.smoothedMonthly) - Math.abs(a.smoothedMonthly))
+  _recurringCacheRev = _recurringRev()      // after the writes the two calls above may have made
+  return _recurringCache
 }
 
-// Monthly-equivalent income/expense/net of NON-HIDDEN recurring entries.
-// Used by dashboard / analysis / recurring-screen summaries.
+// Those that count: not hidden by the user, and still being charged.
+function activeRecurring() {
+  const hidden = getHiddenRecurring()
+  return getAllRecurring().filter(r => !r.stopped && !hidden.has(r.key))
+}
+
 function recurringMonthlyTotals() {
-  const items = getAllRecurring()
-  const hidden = getHiddenRecurring()
   let income = 0, expense = 0
-  for (const r of items) {
-    if (hidden.has(r.key)) continue
-    if (r.smoothedMonthly > 0) income += r.smoothedMonthly
-    else expense += Math.abs(r.smoothedMonthly)
-  }
-  return { income, expense, net: income - expense, count: items.filter(r => !hidden.has(r.key)).length }
+  const active = activeRecurring()
+  for (const r of active) r.smoothedMonthly > 0 ? income += r.smoothedMonthly : expense -= r.smoothedMonthly
+  return { income, expense, net: income - expense, count: active.length }
 }
 
-// Unified recurring list. Recomputed each call (linear in tx count, fast
-// enough); manual flags / merges need to reflect immediately so the cache
-// that detectRecurring used to keep is no longer worth it.
-function getRecurring() { return getAllRecurring() }
-function refreshRecurring() { return getAllRecurring() }
+// The transactions behind an entry, newest first.
+function recurringCharges(key) {
+  const group = key.startsWith('mgroup:') ? key.slice(7) : '', vendorKey = _vendorKeyOf(key)
+  return getTransactions()
+    .filter(t => t.date && (group ? t.recurringGroupId === group : !t.recurringGroupId && t.type !== 'transfer' && _txVendorKey(t) === vendorKey))
+    .sort((a, b) => _chargedOn(b).localeCompare(_chargedOn(a)))
+}
+function _vendorKeyOf(key) { return key.replace(/^(mflag|installment):/, '') }
 
-// ===== HIDDEN RECURRING =====
-function getHiddenRecurring() { return new Set(DB.get('finRecurringHidden', [])) }
-function setHiddenRecurring(setObj) { DB.set('finRecurringHidden', [...setObj]) }
-function hideRecurring(key) { const s = getHiddenRecurring(); s.add(key); setHiddenRecurring(s); renderRecurring() }
-function unhideRecurring(key) { const s = getHiddenRecurring(); s.delete(key); setHiddenRecurring(s); renderRecurring() }
+// ===== SCREEN =====
+let _recTab = 'expense'      // 'expense' | 'income' | 'plans'
+let _recList = []            // keys hold vendor names, so the handlers get an index
 
-let _recShowHidden = false
-let _recFlowMode = 'expense'  // 'expense' | 'income' — sticky toggle
-let _recInstallmentsOnly = false  // sticky filter: show only installment plans
-function toggleShowHiddenRecurring() { _recShowHidden = !_recShowHidden; renderRecurring() }
-function setRecurringFlowMode(mode) { _recFlowMode = mode; renderRecurring() }
-function toggleRecurringInstallmentsOnly() { _recInstallmentsOnly = !_recInstallmentsOnly; renderRecurring() }
-function _isInstallmentEntry(r) { return r.source === 'installment' || !!(r.installmentCurrent && r.installmentTotal) }
+function setRecurringTab(tab) { _recTab = tab; renderRecurring() }
 
-// Recurring rows carry arbitrary Hebrew / punctuation in `key`, which breaks
-// inline onclick attribute string-escaping. We keep a render-time map from a
-// safe index string to the real key and use data-idx + event delegation.
-let _recKeyMap = {}
-
-// ===== RECURRING SCREEN =====
 function renderRecurring() {
-  if (typeof IS_MOBILE_UI !== 'undefined' && IS_MOBILE_UI && typeof M_renderRecurring === 'function') return M_renderRecurring()
-  const items = getAllRecurring()
-  const container = document.getElementById('recurringList')
-  if (!container) return
-
-  const hidden = getHiddenRecurring()
-  const expenseItems = items.filter(r => r.smoothedMonthly < 0)
-  const incomeItems  = items.filter(r => r.smoothedMonthly > 0)
-  const installmentCount = items.filter(_isInstallmentEntry).length
-  let bucket = _recFlowMode === 'income' ? incomeItems : expenseItems
-  if (_recInstallmentsOnly) bucket = bucket.filter(_isInstallmentEntry)
-
-  const visible    = bucket.filter(r => !hidden.has(r.key))
-  const hiddenList = bucket.filter(r =>  hidden.has(r.key))
-
-  // Rebuild the idx→key map for this render.
-  _recKeyMap = {}
-  items.forEach((r, i) => { _recKeyMap['k' + i] = r.key })
-  const idxOf = r => Object.keys(_recKeyMap).find(k => _recKeyMap[k] === r.key)
-
-  // Top summary — monthly-equivalent of all non-hidden recurring entries.
-  const totals = recurringMonthlyTotals()
-  const summary = `
-    <div class="recurring-summary">
-      <div class="recurring-summary-card">
-        <span class="recurring-summary-label">הוצאות קבועות (חודשי שקול)</span>
-        <span class="recurring-summary-val expense-color">${formatCurrency(-totals.expense)}</span>
-      </div>
-      <div class="recurring-summary-card">
-        <span class="recurring-summary-label">הכנסות קבועות (חודשי שקול)</span>
-        <span class="recurring-summary-val income-color">${formatCurrency(totals.income, { sign: true })}</span>
-      </div>
-      <div class="recurring-summary-card">
-        <span class="recurring-summary-label">נטו חודשי שקול</span>
-        <span class="recurring-summary-val ${totals.net>=0?'income-color':'expense-color'}">${totals.net>=0?'+':''}${formatCurrency(totals.net)}</span>
-      </div>
-    </div>`
-
-  const modeLabel = _recFlowMode === 'income' ? 'הכנסות' : 'הוצאות'
-  const toggle = `
-    <div class="recurring-mode-toggle">
-      <button class="mode-btn ${_recFlowMode==='expense'?'active':''}" onclick="setRecurringFlowMode('expense')">הוצאות קבועות <span class="mode-count">${expenseItems.length}</span></button>
-      <button class="mode-btn ${_recFlowMode==='income'?'active':''}" onclick="setRecurringFlowMode('income')">הכנסות קבועות <span class="mode-count">${incomeItems.length}</span></button>
-    </div>`
-
-  const toolbar = `
-    <div class="recurring-toolbar">
-      <div style="color:var(--text-muted);font-size:.85rem">${visible.length} ${modeLabel} פעילות · ${hiddenList.length} מוסתרות</div>
-      <div style="display:flex;gap:.4rem;align-items:center">
-        ${installmentCount > 0 ? `<button class="btn-ghost ${_recInstallmentsOnly?'active':''}" onclick="toggleRecurringInstallmentsOnly()" title="הצג רק עסקאות תשלומים פעילות">תשלומים בלבד${_recInstallmentsOnly?' ✓':''}</button>` : ''}
-        ${hiddenList.length > 0 ? `<button class="btn-ghost" onclick="toggleShowHiddenRecurring()">${_recShowHidden?'הסתר מוסתרות':'הצג מוסתרות'}</button>` : ''}
-      </div>
-    </div>`
-
-  if (items.length === 0) {
-    container.innerHTML = summary + toggle +
-      '<p style="color:var(--text-muted);font-size:.85rem;text-align:center;padding:3rem">לא זוהו הוצאות/הכנסות קבועות. נדרשות לפחות 3 עסקאות חוזרות לאותו ספק, או סמן עסקה ידנית.</p>'
+  const el = document.getElementById('recurringList')
+  const hidden = getHiddenRecurring(), all = getAllRecurring().filter(r => r.smoothedMonthly)
+  _recList = all
+  if (!all.length) {
+    el.innerHTML = emptyStateHTML({
+      icon: uiIcon('refresh', 30, 'var(--text-muted)'), title: 'עוד לא זוהו הוצאות והכנסות קבועות',
+      text: 'הן מזוהות אחרי שלוש עסקאות דומות מאותו ספק, במרווחים קבועים. אפשר גם לסמן עסקה כקבועה בחלון העריכה שלה.',
+      actions: [{ label: 'לעסקאות', onclick: "navigate('transactions')", primary: true }],
+    })
     return
   }
-
-  const buildRow = (r, isHidden = false) => {
-    const idx = idxOf(r)
-    const amountCls = r.smoothedMonthly > 0 ? 'amount-inc' : 'amount-exp'
-    const sourceBadge = r.source === 'manual-group'
-      ? '<span class="type-badge type-refund" title="קבוצה ידנית מאוחדת">ידנית</span>'
-      : r.source === 'manual-flag'
-      ? '<span class="type-badge type-refund" title="סומן ידנית">ידנית</span>'
-      : r.source === 'installment'
-      ? `<span class="type-badge type-transfer" title="עסקת תשלומים שזוהתה מדוח האשראי">${uiIcon('card', 12)} תשלומים</span>`
-      : ''
-    // Installment plans appear as recurring once they hit the 3-occurrence
-    // threshold. Surface "where in the plan we are" and the final billing
-    // month so the user can see when the recurring entry will stop counting.
-    const installmentBadge = (r.installmentCurrent && r.installmentTotal)
-      ? (() => {
-          const fm = r.installmentFinalMonth || ''
-          const fmDisp = fm ? (fm.slice(5) + '/' + fm.slice(0,4)) : ''
-          const title = `תשלומים — נכון לתשלום ${r.installmentCurrent} מתוך ${r.installmentTotal}${fmDisp?` · מסתיים ${fmDisp}`:''}`
-          return `<span class="type-badge type-transfer" title="${title}" style="margin-inline-start:.3rem">${uiIcon('card', 12)} ${r.installmentCurrent}/${r.installmentTotal}${fmDisp?` · עד ${fmDisp}`:''}</span>`
-        })()
-      : ''
-    // Smoothed (monthly-equivalent) is the primary number; show the
-    // raw per-occurrence amount underneath when the cadence isn't monthly.
-    const showSmoothNote = r.cadenceDays !== 30
-    const smoothNote = showSmoothNote
-      ? `<div style="font-size:.7rem;color:var(--text-muted);margin-top:.15rem">${r.avgAmount>0?'+':''}${formatCurrency(r.avgAmount)} ל${r.cadenceLabel}</div>`
-      : ''
-    const overrideNote = r.amountOverride
-      ? `<div style="font-size:.7rem;color:var(--accent);margin-top:.15rem">${uiIcon('pin', 11)} סכום מייצג${r.amountOverride.mode==='pick'?' (תשלום נבחר)':' (ידני)'}</div>`
-      : ''
-    // Manual entries get a tailored secondary action (unmerge / clear flag).
-    const manualAction = r.source === 'manual-group'
-      ? `<button class="btn-ghost" style="font-size:.7rem;padding:.25rem .55rem;margin-inline-start:.3rem" onclick="event.stopPropagation();unmergeManualRecurringByIdx('${idx}')" title="פרק את הקבוצה">פרק</button>`
-      : r.source === 'manual-flag'
-      ? `<button class="btn-ghost" style="font-size:.7rem;padding:.25rem .55rem;margin-inline-start:.3rem" onclick="event.stopPropagation();clearRecurringFlagByIdx('${idx}')" title="הסר סימון ידני">בטל סימון</button>`
-      : ''
-    return `
-      <tr class="recurring-row ${isHidden?'recurring-row-hidden':''}" onclick="openRecurringDrillByIdx('${idx}')">
-        <td class="rec-cell-main" style="font-weight:500">${escHtml(r.vendor)} ${sourceBadge}${installmentBadge}
-          <div class="rec-meta-mobile"><span class="type-badge type-income">${r.cadenceLabel}</span><span>הבא: ${formatDate(r.nextExpected)}</span><span>${r.occurrences} מופעים</span></div>
-        </td>
-        <td class="rec-cell-sec"><span class="type-badge type-income">${r.cadenceLabel}</span></td>
-        <td class="${amountCls} rec-cell-amount">${r.smoothedMonthly>0?'+':''}${formatCurrency(r.smoothedMonthly)}${smoothNote}${overrideNote}</td>
-        <td class="rec-cell-sec">${formatDate(r.lastSeen)}</td>
-        <td class="rec-cell-sec">${formatDate(r.nextExpected)}</td>
-        <td class="rec-cell-sec" title="${r.periods && r.periods !== r.occurrences ? r.occurrences + ' עסקאות לאורך ' + r.periods + ' תקופות' : r.occurrences + ' מופעים'}">${r.periods && r.periods !== r.occurrences ? `${r.occurrences} <span style="color:var(--text-muted);font-size:.7rem">(${r.periods})</span>` : r.occurrences}</td>
-        <td class="rec-cell-act" onclick="event.stopPropagation()">
-          ${isHidden
-            ? `<button class="btn-ghost" style="font-size:.75rem;padding:.3rem .6rem" onclick="unhideRecurringByIdx('${idx}')">שחזר</button>`
-            : `<button class="btn-ghost" style="font-size:.75rem;padding:.3rem .6rem" onclick="hideRecurringByIdx('${idx}')">הסתר</button>`}
-          ${manualAction}
-        </td>
-      </tr>`
-  }
-
-  const visibleTable = visible.length === 0
-    ? `<p style="color:var(--text-muted);font-size:.85rem;text-align:center;padding:2rem">אין ${modeLabel} קבועות${bucket.length>0?' (כולן מוסתרות)':''}.</p>`
-    : `<table class="data-table recurring-table">
-        <thead><tr>
-          <th>ספק</th><th>תדירות</th><th>חודשי שקול</th>
-          <th>מופע אחרון</th><th>מופע הבא</th><th>מופעים</th><th></th>
-        </tr></thead>
-        <tbody>${visible.map(r => buildRow(r, false)).join('')}</tbody>
-      </table>`
-
-  const hiddenBlock = (_recShowHidden && hiddenList.length > 0)
-    ? `<div class="card-title" style="margin-top:1.5rem">מוסתרות (${hiddenList.length})</div>
-       <table class="data-table recurring-table">
-        <thead><tr>
-          <th>ספק</th><th>תדירות</th><th>חודשי שקול</th>
-          <th>מופע אחרון</th><th>מופע הבא</th><th>מופעים</th><th></th>
-        </tr></thead>
-        <tbody>${hiddenList.map(r => buildRow(r, true)).join('')}</tbody>
-       </table>`
-    : ''
-
-  container.innerHTML = summary + toggle + toolbar + visibleTable + hiddenBlock
+  const inTab = tab => all.filter(r => tab === 'plans' ? r.plan : (r.smoothedMonthly > 0) === (tab === 'income'))
+  const isActive = r => !r.stopped && !hidden.has(r.key)
+  const tabs = [['expense', 'הוצאות'], ['income', 'הכנסות'], ['plans', 'תשלומים']].filter(([tab]) => tab !== 'plans' || inTab(tab).length)
+  if (!tabs.some(([tab]) => tab === _recTab)) _recTab = 'expense'
+  const mine = inTab(_recTab), rows = list => list.map(r => _recurringRowHTML(r, all.indexOf(r), hidden.has(r.key))).join('')
+  const active = mine.filter(isActive), stopped = mine.filter(r => r.stopped && !hidden.has(r.key)), away = mine.filter(r => hidden.has(r.key))
+  const totals = recurringMonthlyTotals(), awayOpen = el.querySelector('.rc-away')?.open
+  const sum = (label, value, cls) => `<div><span class="drill-stat-label">${label}</span><span class="drill-stat-val ${cls}">${value}</span></div>`
+  el.innerHTML = `
+    <div class="drill-stats rc-sums">
+      ${sum('הוצאות בחודש', formatCurrency(-totals.expense), 'expense-color')}
+      ${sum('הכנסות בחודש', formatCurrency(totals.income, { sign: true }), 'income-color')}
+      ${sum('נשאר בחודש', formatCurrency(totals.net, { sign: true }), totals.net < 0 ? 'expense-color' : 'income-color')}
+    </div>
+    <div class="period-presets rc-tabs">${tabs.map(([tab, name]) =>
+      `<button type="button" class="period-btn ${_recTab === tab ? 'active' : ''}" aria-pressed="${_recTab === tab}" onclick="setRecurringTab('${tab}')">${name} (${inTab(tab).filter(isActive).length})</button>`).join('')}</div>
+    <div class="rc-list">${rows(active) || `<p class="empty-line">${_recTab === 'income' ? 'אין הכנסות קבועות' : 'אין הוצאות קבועות'}</p>`}</div>
+    ${stopped.length ? `<h3 class="rc-head">כנראה הופסקו</h3>
+      <p class="card-note">לא היה חיוב כבר שני מחזורים, ולכן הם לא נספרים בסכומים שלמעלה.</p>
+      <div class="rc-list rc-dim">${rows(stopped)}</div>` : ''}
+    ${away.length ? `<details class="cat-more rc-away" ${awayOpen ? 'open' : ''}><summary>מוסתרים (${away.length})</summary><div class="rc-list rc-dim">${rows(away)}</div></details>` : ''}`
+  if (IS_MOBILE_UI) el.querySelectorAll('.rc-row').forEach(row => UK_onSwipe(row, { onEnd: () => toggleRecurringHidden(all[row.dataset.i].key) }))
 }
 
-// Thin wrappers that resolve an idx→key via _recKeyMap — avoids escaping Hebrew
-// or punctuation inside inline onclick attributes.
-function hideRecurringByIdx(idx)   { const k = _recKeyMap[idx]; if (k) hideRecurring(k) }
-function unhideRecurringByIdx(idx) { const k = _recKeyMap[idx]; if (k) unhideRecurring(k) }
-function openRecurringDrillByIdx(idx) { const k = _recKeyMap[idx]; if (k) openRecurringDrill(k) }
-
-async function unmergeManualRecurringByIdx(idx) {
-  const k = _recKeyMap[idx]
-  if (!k || !k.startsWith('mgroup:')) return
-  const groupId = k.slice('mgroup:'.length)
-  if (!await confirmDialog('לפרק את הקבוצה? העסקאות יחזרו להופיע ברשימת העסקאות הרגילה.', { confirmText: 'פרק' })) return
-  unmergeManualRecurringGroup(groupId)
-  renderRecurring()
+function _planText(plan) {
+  return plan.count > 1 ? `${plan.count} עסקאות בתשלומים, עד ${formatMonth(plan.end)}` : `תשלום ${plan.current} מתוך ${plan.total}, עד ${formatMonth(plan.end)}`
 }
 
-async function clearRecurringFlagByIdx(idx) {
-  const k = _recKeyMap[idx]
-  if (!k || !k.startsWith('mflag:')) return
-  const vendorKey = k.slice('mflag:'.length)
-  if (!await confirmDialog('להסיר את הסימון הידני? אם הספק עדיין חוזר באופן קבוע, הוא ימשיך להופיע מזיהוי אוטומטי.', { confirmText: 'הסר סימון' })) return
-  clearRecurringFlagForVendorKey(vendorKey)
-  renderRecurring()
+// When it was, or when it will be. Fits a salary as well as a bill.
+function _recurringWhen(r) {
+  if (r.stopped) return `${r.cadenceLabel} · אחרון ב-${formatDate(r.lastSeen)}`
+  return `${r.cadenceLabel} · ${r.nextExpected < _iso(new Date()) ? 'היה צפוי' : 'הבא'} ב-${formatDate(r.nextExpected)}`
 }
 
-// ===== DRILL-DOWN =====
+function _recurringRowHTML(r, i, isHidden) {
+  const notes = [r.plan ? _planText(r.plan) : '', r.fixedAmount ? 'סכום קבוע' : '', r.cadence !== 'monthly' ? `${formatCurrencyPlain(Math.abs(r.avgAmount))} ${r.cadenceLabel}` : ''].filter(Boolean)
+  return `<div class="rc-row" data-i="${i}">
+    <button type="button" class="rc-open" onclick="openRecurringDrill(_recList[${i}].key)">
+      ${UK_vendorAvatar(r.vendor, { size: 38 })}
+      <span class="rc-text"><span class="rc-name">${escHtml(r.vendor)}</span><span class="rc-sub">${_recurringWhen(r)}</span></span>
+      <span class="rc-amt ${r.smoothedMonthly > 0 ? 'income-color' : 'expense-color'}">${formatCurrency(r.smoothedMonthly, { sign: true })}${notes.length ? `<span class="rc-sub">${notes.join(' · ')}</span>` : ''}</span>
+    </button>
+    <button type="button" class="btn-ghost btn-sm rc-hide" aria-label="${isHidden ? 'החזרה' : 'הסתרה'}: ${escAttr(r.vendor)}" onclick="toggleRecurringHidden(_recList[${i}].key)">${isHidden ? 'החזרה' : 'הסתרה'}</button>
+  </div>`
+}
+
+function toggleRecurringHidden(key) {
+  const hide = !getHiddenRecurring().has(key)
+  const undo = undoable(['finRecurringHidden'], () => {
+    const s = getHiddenRecurring()
+    hide ? s.add(key) : s.delete(key)
+    setHiddenRecurring(s)
+  })
+  toast(hide ? 'הוסתר מהקבועות' : 'חזר לקבועות', { type: 'success', action: { label: 'בטל', onClick: undo } })
+  refreshScreen()
+  _renderDrillModal()
+}
+
+// ===== ONE RECURRING CHARGE =====
 let _drillKey = null
-let _drillRange = '3m'  // '3m' | '6m' | '12m' | 'custom'
-let _drillCustomStart = ''
-let _drillCustomEnd = ''
 
 function openRecurringDrill(key) {
   _drillKey = key
-  _drillRange = '3m'
-  _drillCustomStart = ''
-  _drillCustomEnd = ''
   _renderDrillModal()
   document.getElementById('recurringDrillModal').classList.add('open')
 }
@@ -1087,244 +471,130 @@ function closeRecurringDrill() {
   _drillKey = null
 }
 
-function setDrillRange(range) { _drillRange = range; _renderDrillModal() }
+function _renderDrillModal() {
+  if (!_drillKey) return
+  const r = getAllRecurring().find(x => x.key === _drillKey), rows = recurringCharges(_drillKey)
+  const isGroup = _drillKey.startsWith('mgroup:'), hidden = getHiddenRecurring().has(_drillKey)
+  const cat = getCategoryById(r?.categoryId)
+  document.getElementById('drillTitle').textContent = r?.vendor || (rows[0] && resolveVendor(rows[0].vendor, rows[0].amount, getTxAliasDay(rows[0]))) || 'חיוב קבוע'
 
-function _getDrillBounds() {
-  const now = new Date()
-  const end = _iso(now)
-  if (_drillRange === 'custom') {
-    return { start: _drillCustomStart || _iso(new Date(now.getFullYear(), now.getMonth()-3, 1)), end: _drillCustomEnd || end }
-  }
-  const monthsBack = _drillRange === '12m' ? 12 : _drillRange === '6m' ? 6 : 3
-  return { start: _iso(new Date(now.getFullYear(), now.getMonth() - monthsBack, 1)), end }
+  const since = _averageSince(r?.cadence || 'monthly'), recent = rows.filter(t => _chargedOn(t) >= since), older = rows.filter(t => _chargedOn(t) < since)
+  const members = new Set(r?.memberIds)
+  const counted = t => t.recurringExcludeFromAuto ? 'לא שייך לחיוב הזה'
+    : t.recurringExcludeMode === 'period' ? 'לא נספר' : t.recurringExcludeMode === 'amount' ? 'נספר כאפס'
+    : r?.oldPrice && r.newPriceIds.includes(t.id) ? 'המחיר החדש'
+    : !members.has(t.id) ? 'סכום שונה, לא נספר'
+    : t.recurringPeriodOverride ? `נספר ב-${formatMonth(t.recurringPeriodOverride)}` : 'נספר'
+  const table = (list, editable) => `<div class="table-scroll"><table class="data-table">
+    <thead><tr><th>תאריך</th><th class="num">סכום</th>${editable ? '<th>בממוצע</th><th></th>' : ''}</tr></thead>
+    <tbody>${list.map(t => `<tr>
+      <td>${formatDate(_chargedOn(t))}${_isPlanRow(t) ? `<div class="rc-sub">תשלום ${t.installmentCurrent} מתוך ${t.installmentTotal}</div>` : ''}</td>
+      <td class="num ${t.amount > 0 ? 'amount-inc' : 'amount-exp'}">${formatCurrency(t.amount, { sign: true })}</td>
+      ${editable ? `<td class="${counted(t) === 'נספר' ? '' : 'rc-note'}">${counted(t)}</td>
+      <td class="num"><button type="button" class="btn-ghost btn-sm" aria-label="שינוי הספירה של ${formatDate(_chargedOn(t))}" onclick="editRecurringCharge('${escAttr(t.id)}')">שינוי</button></td>` : ''}
+    </tr>`).join('')}</tbody></table></div>`
+
+  const basis = !r ? 'אחרי השינויים כבר אין מספיק חיובים דומים כדי לזהות אותו כקבוע.'
+    : r.stopped ? `לא היה חיוב מאז ${formatDate(r.lastSeen)}, ולכן הוא לא נספר בסכום החודשי.`
+    : r.fixedAmount ? `סכום קבוע שנקבע ידנית: ${formatCurrencyPlain(Math.abs(r.avgAmount))} ${r.cadenceLabel}.`
+    : r.source === 'installment' ? `${_planText(r.plan)}.`
+    : r.oldPrice ? `המחיר השתנה: ${formatCurrencyPlain(Math.abs(r.avgAmount))} בשני החיובים האחרונים, ${formatCurrencyPlain(Math.abs(r.oldPrice))} לפניהם.`
+    : `הסכום הוא ממוצע של ${countOf(r.periods, 'חיוב אחד', 'חיובים')}${r.cadence === 'monthly' ? '' : `, ${formatCurrencyPlain(Math.abs(r.avgAmount))} ${r.cadenceLabel}`}.`
+  document.getElementById('drillBody').innerHTML = `
+    ${r ? v2ModalHero({
+      icon: cat ? catIconHTML(cat, 20) : uiIcon('refresh', 20), tileBg: cat ? cat.color + '22' : undefined,
+      name: escHtml(cat?.name || NO_CATEGORY), meta: _recurringWhen(r),
+      amountHtml: `${formatCurrency(r.smoothedMonthly, { sign: true })}<small> בחודש</small>`, amountCls: r.smoothedMonthly > 0 ? 'income-color' : 'expense-color',
+    }) : ''}
+    <p class="card-note">${basis}</p>
+    <div class="rc-actions">
+      ${r ? '<button type="button" class="btn-ghost btn-sm" onclick="editRecurring()">תדירות וסכום</button>' : ''}
+      ${isGroup ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="editRecurringVendor()">${findAliasForDrillKey(_vendorKeyOf(_drillKey)) ? 'עריכת האיחוד' : 'שינוי השם או איחוד עם ספק אחר'}</button>`}
+      ${r || hidden ? `<button type="button" class="btn-ghost btn-sm" onclick="toggleRecurringHidden(_drillKey)">${hidden ? 'החזרה לרשימה' : 'הסתרה מהרשימה'}</button>` : ''}
+    </div>
+    ${recent.length ? table(recent, r?.source !== 'installment') : ''}
+    ${older.length ? `<details class="cat-more"><summary>חיובים ישנים יותר, שלא נספרים בממוצע (${older.length})</summary>${table(older, false)}</details>` : ''}`
 }
 
-function applyDrillCustom() {
-  _drillCustomStart = _dmyToIso(document.getElementById('drillCustomStart').value)
-  _drillCustomEnd   = _dmyToIso(document.getElementById('drillCustomEnd').value)
-  _drillRange = 'custom'
+// Several stores, one change, one way back.
+function _changeRecurring(keys, change, message) {
+  const undo = undoable(keys, change)
+  toast(message, { type: 'success', action: { label: 'בטל', onClick: () => { undo(); _renderDrillModal() } } })
+  refreshScreen()
   _renderDrillModal()
 }
 
-function _renderDrillModal() {
-  if (!_drillKey) return
-  // Drill key encoding: 'mgroup:<id>' (manual merge), 'mflag:<vendorKey>'
-  // (manual flag), or the bare vendor key for an auto-detected entry.
-  let allTx, vendor
-  if (_drillKey.startsWith('mgroup:')) {
-    const gid = _drillKey.slice('mgroup:'.length)
-    allTx = getTransactions().filter(t => t.recurringGroupId === gid)
-    const g = getManualRecurringGroups().find(g => g.id === gid)
-    vendor = g?.label || gid
-  } else if (_drillKey.startsWith('mflag:') || _drillKey.startsWith('installment:')) {
-    const prefix = _drillKey.startsWith('mflag:') ? 'mflag:' : 'installment:'
-    const vk = _drillKey.slice(prefix.length)
-    allTx = getTransactions().filter(t =>
-      !t.recurringGroupId && _txVendorKey(t) === vk
-    )
-    vendor = (allTx[0] && resolveVendor(allTx[0].vendor, allTx[0].amount, getTxAliasDay(allTx[0]))) || vk
-  } else {
-    allTx = getTransactions().filter(t =>
-      !t.recurringGroupId && _txVendorKey(t) === _drillKey
-    )
-    vendor = (allTx[0] && resolveVendor(allTx[0].vendor, allTx[0].amount, getTxAliasDay(allTx[0]))) || _drillKey
+async function editRecurring() {
+  const key = _drillKey, r = getAllRecurring().find(x => x.key === key)
+  const group = getManualRecurringGroups().find(g => g.id === r.groupId), marked = r.source === 'manual-flag', plan = r.source === 'installment'
+  const v = await formDialog({
+    title: 'תדירות וסכום',
+    fields: [
+      ...(group ? [{ key: 'label', label: 'שם', value: group.label }] : []),
+      { key: 'cadence', label: 'תדירות', type: 'select', value: r.cadence === r.foundCadence ? '' : r.cadence,
+        options: [['', recurringCadenceLabel(r.foundCadence) + (group || plan ? '' : marked ? ' (לפי הסימון בעסקה)' : ' (לפי התאריכים)')],
+          ...Object.entries(RECURRING_CADENCES).filter(([c]) => c !== r.foundCadence).map(([c, x]) => [c, x.label])] },
+      { key: 'mode', label: 'הסכום שנספר', type: 'select', value: r.fixedAmount ? 'fixed' : getIgnoreOutliersSet().has(key) ? 'usual' : 'avg',
+        options: [['avg', plan ? 'התשלום האחרון' : 'ממוצע החיובים בשנה האחרונה'], ...(plan ? [] : [['usual', 'ממוצע, בלי חיובים חריגים']]), ['fixed', 'סכום קבוע']] },
+      { key: 'sum', label: 'סכום של חיוב אחד', type: 'number', value: r.fixedAmount ? Math.abs(r.avgAmount) : '', show: x => x.mode === 'fixed',
+        hint: 'מתאים לחיוב שהולך וגדל, כמו משכנתא, כי הממוצע נמוך ממה שיורד היום.' },
+    ],
+    remove: group ? 'פירוק הקבוצה' : marked ? 'ביטול הסימון' : '',
+    check: x => group && !x.label ? 'צריך שם' : x.mode === 'fixed' && !x.sum ? 'צריך סכום' : '',
+  })
+  if (!v) return
+  if (v.remove) {
+    _changeRecurring(['finManualRecurringGroups', 'finTransactions', ...RECURRING_ENTRY_KEYS],
+      () => group ? unmergeManualRecurringGroup(group.id) : clearRecurringFlagForVendorKey(r.sourceKey),
+      group ? 'הקבוצה פורקה, והעסקאות נשארו' : 'הסימון בוטל')
+    closeRecurringDrill()
+    return
   }
-  document.getElementById('drillTitle').textContent = `היסטוריית "${vendor}"`
-
-  const curEntry = getAllRecurring().find(r => r.key === _drillKey) || {}
-  const cadence = curEntry.cadence || 'monthly'
-  const amountOverride = getRecurringAmountOverrides()[_drillKey]
-  const cadenceOpts = Object.entries(RECURRING_CADENCES)
-    .map(([k, v]) => `<option value="${k}" ${cadence === k ? 'selected' : ''}>${v.label}</option>`).join('')
-
-  const { start, end } = _getDrillBounds()
-  const filtered = allTx
-    .filter(t => t.date && t.date >= start && t.date <= end)
-    .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-
-  const totalAmount = filtered.reduce((s, t) => s + t.amount, 0)
-  const totalAbs = filtered.reduce((s, t) => s + Math.abs(t.amount), 0)
-  const avg = filtered.length > 0 ? totalAmount / filtered.length : 0
-  const isIgnoringOutliers = getIgnoreOutliersSet().has(_drillKey)
-
-  const rangeBtn = (key, label) =>
-    `<button class="period-btn ${_drillRange===key?'active':''}" onclick="setDrillRange('${key}')">${label}</button>`
-
-  const customRow = _drillRange === 'custom' ? `
-    <div class="period-custom" style="display:flex;margin-top:.5rem">
-      <label class="form-label" style="margin:0">מ:</label>
-      <input type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" id="drillCustomStart" value="${_isoToDmy(_drillCustomStart || start)}" oninput="_onDateMaskInput(this)">
-      <label class="form-label" style="margin:0">עד:</label>
-      <input type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" id="drillCustomEnd" value="${_isoToDmy(_drillCustomEnd || end)}" oninput="_onDateMaskInput(this)">
-      <button class="btn-primary" style="padding:.35rem .9rem" onclick="applyDrillCustom()">החל</button>
-    </div>` : ''
-
-  const rows = filtered.length === 0
-    ? `<tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--text-muted)">אין עסקאות בתקופה</td></tr>`
-    : filtered.map(t => {
-        const cat = getCategoryById(t.categoryId)
-        const mode = t.recurringExcludeFromAuto ? 'out' : (t.recurringExcludeMode || '')
-        const overrideYm = t.recurringPeriodOverride ? t.recurringPeriodOverride.slice(0,7) : ''
-        const effectiveDate = t.recurringPeriodOverride || t.date
-        const periodLabel = _formatPeriodLabel(effectiveDate, cadence)
-        const periodChanged = !!t.recurringPeriodOverride
-        const rowMuted = mode ? 'opacity:.55' : ''
-        const periodBadge = `<div style="font-size:.7rem;${periodChanged?'color:var(--accent)':'color:var(--text-muted)'};margin-top:.15rem">${periodChanged?'→ ':''}${periodLabel}</div>`
-        return `
-          <tr style="${rowMuted}">
-            <td>${formatDate(t.date)}${periodBadge}</td>
-            <td style="font-weight:500">${escHtml(resolveVendor(t.vendor, t.amount, getTxAliasDay(t)) || '—')}</td>
-            <td>${cat ? `<span class="cat-badge" style="background:${cat.color}22;color:${cat.color}">${catIconHTML(cat)} ${escHtml(cat.name)}</span>` : '<span style="color:var(--text-muted)">—</span>'}</td>
-            <td class="${t.amount>0?'amount-inc':'amount-exp'}" style="font-weight:600">${t.amount>0?'+':''}${formatCurrency(t.amount)}</td>
-            <td style="min-width:9.5rem">
-              <input type="month" value="${overrideYm}" onchange="setRecurringTxPeriodOverride('${t.id}', this.value)" style="font-size:.85rem;padding:.3rem .4rem;width:9rem">
-            </td>
-            <td style="min-width:9rem">
-              <select onchange="setRecurringTxExclude('${t.id}', this.value)" style="font-size:.85rem;padding:.3rem .45rem;min-width:8.5rem;width:100%">
-                <option value="" ${mode===''?'selected':''}>נספר</option>
-                <option value="amount" ${mode==='amount'?'selected':''}>בלי סכום</option>
-                <option value="period" ${mode==='period'?'selected':''}>דלג על תקופה</option>
-                <option value="out" ${mode==='out'?'selected':''}>מחוץ לקיבוץ</option>
-              </select>
-            </td>
-            <td style="text-align:center;min-width:5.5rem">
-              ${(amountOverride && amountOverride.mode==='pick' && amountOverride.txId===t.id)
-                ? `<span style="color:var(--accent);font-size:.78rem;font-weight:600">${uiIcon('pin', 11)} מייצג</span>`
-                : `<button class="btn-ghost" style="font-size:.72rem;padding:.25rem .5rem" onclick="pickRecurringRepresentative('${_drillKey}','${t.id}')" title="קבע תשלום זה כסכום המייצג">בחר כמייצג</button>`}
-            </td>
-          </tr>`
-      }).join('')
-
-  // Criteria editor — shown for auto-detected vendor-key drills and for the
-  // manual-flag path (mflag:*) since both share one vendor-key bucket. Manual
-  // merge groups (mgroup:*) curate membership explicitly and bypass narrowing.
-  // The criteria store IS the vendor alias (settings → "איחוד ספקים"); editing
-  // here writes to that same alias, so changes show up in both places.
-  const isManualGroup = _drillKey.startsWith('mgroup:')
-  // Strip the prefix for prefix-tagged keys so criteriaKey is the bare vendor
-  // key (what the alias lookup expects).
-  const criteriaKey = _drillKey.startsWith('mflag:')      ? _drillKey.slice('mflag:'.length)
-                   : _drillKey.startsWith('installment:') ? _drillKey.slice('installment:'.length)
-                   : _drillKey
-  const currentAlias = isManualGroup ? null : findAliasForDrillKey(criteriaKey)
-  const hasNarrowing = !!(currentAlias && (
-    currentAlias.amountMin != null || currentAlias.amountMax != null ||
-    currentAlias.dayMin    != null || currentAlias.dayMax    != null
-  ))
-  const criteriaSection = isManualGroup ? '' : (() => {
-    const a = currentAlias || {}
-    const summary = !currentAlias
-      ? '<span style="color:var(--text-muted);font-size:.8rem">ללא איחוד — שמירה תיצור אחד</span>'
-      : (hasNarrowing
-        ? '<span style="color:var(--accent);font-size:.8rem">איחוד פעיל עם מאפיינים</span>'
-        : '<span style="color:var(--text-muted);font-size:.8rem">איחוד קיים, ללא מאפיינים — נתפס לפי שם הספק בלבד</span>')
-    const escAttr = v => String(v ?? '').replace(/"/g,'&quot;')
-    const labelEscaped = escAttr(vendor)
-    return `
-      <details class="drill-criteria" style="margin-bottom:1rem;border:1px solid var(--border);border-radius:8px;padding:.6rem .85rem" ${hasNarrowing?'open':''}>
-        <summary style="cursor:pointer;font-weight:600;font-size:.9rem;display:flex;justify-content:space-between;align-items:center">
-          <span>מאפייני קיבוץ</span>${summary}
-        </summary>
-        <p style="font-size:.78rem;color:var(--text-muted);margin:.5rem 0 .75rem">
-          המאפיינים נשמרים כחלק מ"איחוד הספקים" שבמסך ההגדרות. עסקה נכנסת לקיבוץ רק אם שם הספק וכל המאפיינים שמולאו נכונים.
-          לסכום או יום מדויק — מלא את אותו ערך בשני השדות.
-        </p>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.6rem">
-          <div>
-            <label class="form-label" style="margin:0 0 .2rem">סכום מ־ (מוחלט)</label>
-            <input type="number" step="0.01" id="drillCriteriaAmountMin" value="${a.amountMin ?? ''}" placeholder="ללא" style="font-size:.85rem;padding:.3rem;width:100%">
-          </div>
-          <div>
-            <label class="form-label" style="margin:0 0 .2rem">סכום עד (מוחלט)</label>
-            <input type="number" step="0.01" id="drillCriteriaAmountMax" value="${a.amountMax ?? ''}" placeholder="ללא" style="font-size:.85rem;padding:.3rem;width:100%">
-          </div>
-          <div>
-            <label class="form-label" style="margin:0 0 .2rem">יום חיוב מ־ (1–31)</label>
-            <input type="number" min="1" max="31" id="drillCriteriaDayMin" value="${a.dayMin ?? ''}" placeholder="ללא" style="font-size:.85rem;padding:.3rem;width:100%">
-          </div>
-          <div>
-            <label class="form-label" style="margin:0 0 .2rem">יום חיוב עד (1–31)</label>
-            <input type="number" min="1" max="31" id="drillCriteriaDayMax" value="${a.dayMax ?? ''}" placeholder="ללא" style="font-size:.85rem;padding:.3rem;width:100%">
-          </div>
-        </div>
-        <div style="display:flex;gap:.5rem;margin-top:.75rem">
-          <button class="btn-primary" style="font-size:.85rem;padding:.35rem .9rem" onclick="applyRecurringCriteriaFromDrill('${criteriaKey}','${labelEscaped}')">החל מאפיינים</button>
-          ${hasNarrowing ? `<button class="btn-ghost" style="font-size:.85rem;padding:.35rem .9rem" onclick="clearRecurringCriteriaFromDrill('${criteriaKey}')">נקה מאפיינים</button>` : ''}
-        </div>
-      </details>`
-  })()
-
-  // V2 hero: who this is + the monthly-equivalent commitment, before the knobs.
-  const heroCat = curEntry.categoryId && typeof getCategoryById === 'function' ? getCategoryById(curEntry.categoryId) : null
-  const drillHero = (typeof v2ModalHero === 'function' && curEntry.key) ? v2ModalHero({
-    icon: heroCat ? (catIconHTML(heroCat, 20) || '↻') : '↻',
-    tileBg: heroCat ? heroCat.color + '22' : 'var(--accent-dim)',
-    name: escHtml(vendor),
-    meta: `${curEntry.cadenceLabel || ''}${curEntry.nextExpected ? ' · הבא ' + formatDate(curEntry.nextExpected) : ''}${curEntry.occurrences ? ' · ' + curEntry.occurrences + ' מופעים' : ''}`,
-    amountHtml: `${formatCurrency(curEntry.smoothedMonthly || 0, { sign: true })}<small style="font-size:.7rem;color:var(--text-muted);font-weight:500">/ח׳</small>`,
-    amountCls: curEntry.smoothedMonthly > 0 ? 'income-color' : 'expense-color',
-  }) : ''
-
-  document.getElementById('drillBody').innerHTML = `
-    ${drillHero}
-    <div class="period-selector" style="margin-bottom:1rem">
-      <div class="period-presets">
-        ${rangeBtn('3m', '3 חודשים')}
-        ${rangeBtn('6m', '6 חודשים')}
-        ${rangeBtn('12m', '12 חודשים')}
-        ${rangeBtn('custom', 'טווח מותאם')}
-      </div>
-      ${customRow}
-    </div>
-    <div class="drill-cadence" style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem;border:1px solid var(--border);border-radius:8px;padding:.55rem .85rem">
-      <span style="font-weight:600;font-size:.9rem">תדירות</span>
-      <select onchange="setRecurringCadenceOverride('${_drillKey}', this.value)" style="font-size:.85rem;padding:.3rem .5rem">${cadenceOpts}</select>
-      ${curEntry.cadenceOverride
-        ? `<span style="color:var(--accent);font-size:.78rem">${uiIcon('pencil', 11)} ידני</span><button class="btn-ghost" style="font-size:.78rem;padding:.25rem .6rem" onclick="clearRecurringCadenceOverride('${_drillKey}')">חזור לאוטומטי</button>`
-        : '<span style="color:var(--text-muted);font-size:.78rem">זוהה אוטומטית — ניתן לשנות</span>'}
-    </div>
-    ${criteriaSection}
-    ${(() => {
-      const ovActive = !!amountOverride
-      const monthlyEq = ovActive ? amountOverride.amount * (30 / (curEntry.cadenceDays || 30)) : 0
-      const manualVal = ovActive && amountOverride.mode === 'manual' ? Math.abs(amountOverride.amount) : ''
-      return `
-      <details class="drill-representative" style="margin-bottom:1rem;border:1px solid var(--border);border-radius:8px;padding:.6rem .85rem" ${ovActive?'open':''}>
-        <summary style="cursor:pointer;font-weight:600;font-size:.9rem;display:flex;justify-content:space-between;align-items:center">
-          <span>סכום מייצג</span>
-          ${ovActive
-            ? `<span style="color:var(--accent);font-size:.8rem">${uiIcon('pin', 11)} קבוע: ${formatCurrency(monthlyEq)}${curEntry.cadenceDays!==30?' לחודש':''}</span>`
-            : '<span style="color:var(--text-muted);font-size:.8rem">ממוצע מוחלק</span>'}
-        </summary>
-        <p style="font-size:.78rem;color:var(--text-muted);margin:.5rem 0 .75rem">
-          כברירת מחדל הסכום מחושב כממוצע מוחלק. אם ההוצאה גדלה בהדרגה (כמו תשלום משכנתא) ולא מתאימה להחלקה — אפשר לקבוע תשלום מייצג: הזן סכום ידני, או בחר תשלום מהרשימה למטה בעזרת "בחר כמייצג".
-        </p>
-        <div style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
-          <div>
-            <label class="form-label" style="margin:0 0 .2rem">סכום התשלום${curEntry.cadenceDays!==30?` (ל${curEntry.cadenceLabel||recurringCadenceLabel(cadence)})`:''}</label>
-            <input type="number" step="0.01" id="drillManualAmount" value="${manualVal}" placeholder="הזן סכום" style="font-size:.85rem;padding:.3rem;width:9rem">
-          </div>
-          <button class="btn-primary" style="font-size:.85rem;padding:.35rem .9rem" onclick="applyRecurringManualAmount('${_drillKey}')">קבע סכום</button>
-          ${ovActive ? `<button class="btn-ghost" style="font-size:.85rem;padding:.35rem .9rem" onclick="clearRecurringAmountOverrideDrill()">חזור לממוצע</button>` : ''}
-        </div>
-        ${ovActive && amountOverride.mode==='pick' ? `<div style="font-size:.78rem;color:var(--text-muted);margin-top:.5rem">נבחר תשלום מהרשימה כסכום מייצג.</div>` : ''}
-      </details>`
-    })()}
-    <label style="display:flex;align-items:center;gap:.5rem;margin-bottom:.75rem;cursor:pointer;font-size:.9rem">
-      <input type="checkbox" ${isIgnoringOutliers ? 'checked' : ''} onchange="toggleIgnoreOutliersDrill()">
-      התעלם מחריגים בחישוב הממוצע
-    </label>
-    <div class="drill-stats">
-      <div><span class="drill-stat-label">עסקאות</span><span class="drill-stat-val">${filtered.length}</span></div>
-      <div><span class="drill-stat-label">סה"כ</span><span class="drill-stat-val ${totalAmount>=0?'income-color':'expense-color'}">${totalAmount>=0?'+':''}${formatCurrency(totalAmount)}</span></div>
-      <div><span class="drill-stat-label">ממוצע</span><span class="drill-stat-val">${formatCurrency(avg)}</span></div>
-      <div><span class="drill-stat-label">טווח</span><span class="drill-stat-val" style="font-size:.85rem">${formatDate(start)} – ${formatDate(end)}</span></div>
-    </div>
-    <div style="overflow-x:auto;margin-top:1rem">
-      <table class="data-table">
-        <thead><tr><th>תאריך</th><th>ספק</th><th>קטגוריה</th><th style="text-align:left">סכום</th><th style="min-width:9.5rem">תקופת שיוך</th><th style="min-width:8.5rem">ספירה</th><th style="min-width:5.5rem">מייצג</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-    </div>`
+  _changeRecurring(['finManualRecurringGroups', ...RECURRING_ENTRY_KEYS], () => {
+    const cadences = getRecurringCadenceOverrides(), amounts = getRecurringAmountOverrides(), usual = getIgnoreOutliersSet()
+    delete cadences[key]
+    if (v.cadence) cadences[key] = v.cadence
+    delete amounts[key]
+    if (v.mode === 'fixed') amounts[key] = { mode: 'manual', amount: Math.abs(v.sum) * (r.avgAmount > 0 ? 1 : -1) }
+    v.mode === 'usual' ? usual.add(key) : usual.delete(key)
+    DB.set('finRecurringCadenceOverride', cadences)
+    DB.set('finRecurringAmountOverride', amounts)
+    DB.set('finRecurringIgnoreOutliers', [...usual])
+    if (group) saveManualRecurringGroups(getManualRecurringGroups().map(g => g.id === group.id ? { ...g, label: v.label } : g))
+  }, 'נשמר')
 }
 
+async function editRecurringCharge(id) {
+  const t = getTransactions().find(x => x.id === id)
+  const own = _chargedOn(t).slice(0, 7), moved = (t.recurringPeriodOverride || '').slice(0, 7)
+  const months = [...new Set([-2, -1, 1, 2].map(n => shiftMonth(own, n)).concat(moved || []))].filter(m => m !== own).sort()
+  const v = await formDialog({
+    title: `${formatDate(_chargedOn(t))}, ${formatCurrencyPlain(Math.abs(t.amount))}`,
+    fields: [
+      { key: 'count', label: 'בחישוב הממוצע', type: 'select', value: t.recurringExcludeFromAuto ? 'out' : t.recurringExcludeMode || '',
+        options: [['', 'נספר'], ['period', 'לא נספר'], ['amount', 'נספר כאפס'], ...(_drillKey.startsWith('mgroup:') ? [] : [['out', 'לא שייך לחיוב הקבוע הזה']])] },
+      { key: 'month', label: 'נספר בחודש', type: 'select', value: moved === own ? '' : moved, show: x => !x.count || x.count === 'amount',
+        options: [['', `${formatMonth(own)}, לפי התאריך`], ...months.map(m => [m, formatMonth(m)])], hint: 'למשל משכורת שנכנסה ב-31 ושייכת לחודש הבא.' },
+    ],
+  })
+  if (!v) return
+  _changeRecurring(['finTransactions'], () => {
+    const txs = getTransactions(), x = txs.find(y => y.id === id)
+    delete x.recurringExcludeFromAuto; delete x.recurringExcludeMode; delete x.recurringPeriodOverride
+    if (v.count === 'out') x.recurringExcludeFromAuto = true
+    else if (v.count) x.recurringExcludeMode = v.count
+    if (v.month) x.recurringPeriodOverride = v.month + '-01'
+    DB.set('finTransactions', txs)
+  }, 'נשמר')
+}
+
+// The name and what is united under it are the vendor's, the same everywhere, so
+// this is the form of the settings screen.
+async function editRecurringVendor() {
+  const was = _vendorKeyOf(_drillKey), prefix = _drillKey.slice(0, _drillKey.length - was.length)
+  const raw = [...new Set(recurringCharges(_drillKey).map(t => (t.vendor || '').trim()).filter(Boolean))]
+  const saved = await openAliasForm(findAliasForDrillKey(was)?.id, { displayName: document.getElementById('drillTitle').textContent, patterns: raw })
+  if (saved && _drillKey) _drillKey = prefix + normalizeVendorForAutocat(saved)
+  refreshScreen()
+  _renderDrillModal()
+}

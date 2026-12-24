@@ -100,7 +100,7 @@ function clearAnalysisExclusions() {
 }
 
 // Category id → checkbox id, so ids carrying Hebrew or punctuation never have
-// to survive an inline onclick (same reasoning as _recKeyMap elsewhere).
+// to survive an inline onclick .
 let _exclRowMap = {}
 
 function openAnalysisExcludeModal() {

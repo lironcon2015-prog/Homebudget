@@ -10,7 +10,6 @@ const ASSETS = [
   './mobile/dashboard.js',
   './mobile/transactions.js',
   './mobile/analysis.js',
-  './mobile/recurring.js',
   './mobile/property.js',
   './app.js',
   './core.js',

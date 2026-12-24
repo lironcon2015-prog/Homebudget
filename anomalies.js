@@ -629,7 +629,7 @@ ${lines}`
 // ===== rendering =====
 // Anomaly keys/vendors can contain Hebrew/quotes that break inline onclick
 // strings, so render-time we map a safe idx ('r0','r1'…) → anomaly and the
-// handlers look it up (same pattern as recurring.js _recKeyMap).
+// handlers look it up.
 const _ANOM_SEV_CLS = { high: 'sev-high', med: 'sev-med', low: 'sev-low' }
 let ANOM_rowMap = {}
 

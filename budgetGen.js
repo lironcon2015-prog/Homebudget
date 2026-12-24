@@ -62,24 +62,12 @@ function _bgCategoryAmount(t, type, ctx) {
   return budgetExpenseAmount(t, ctx)
 }
 
-// Does recurring item r land in monthKey? Monthly always hits. For
-// bi-monthly/quarterly/annual, walk forward from lastSeen by cadenceDays
-// and check if any iteration falls inside monthKey.
-function _bgRecurringHitsMonth(r, monthKey) {
-  if (r.cadence === 'monthly') return true
-  if (!r.lastSeen || !r.cadenceDays) return false
-  const [ty, tm] = monthKey.split('-').map(Number)
-  const monthStart = new Date(ty, tm - 1, 1).getTime()
-  const monthEnd   = new Date(ty, tm, 1).getTime() - 1
-  const [ly, lm, ld] = r.lastSeen.split('-').map(Number)
-  let d = new Date(ly, lm - 1, ld)
-  for (let i = 0; i < 40; i++) {
-    const t = d.getTime()
-    if (t >= monthStart && t <= monthEnd) return true
-    if (t > monthEnd) return false
-    d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + r.cadenceDays)
-  }
-  return false
+// Is a charge of this recurring item due in the month?
+function _bgRecurringHitsMonth(r, month) {
+  if (!RECURRING_CADENCES[r.cadence].months || r.cadence === 'monthly') return true
+  let due = r.lastSeen.slice(0, 7)
+  for (let n = 1; due < month; n++) due = nextChargeDate(r.lastSeen, r.cadence, n).slice(0, 7)
+  return due === month
 }
 
 function generateBudgetProposals(targetMonth) {
@@ -87,7 +75,7 @@ function generateBudgetProposals(targetMonth) {
   _budgetGenTargetMonth = target
   const months = [-3, -2, -1].map(d => shiftMonth(target, d))
   const cats = getCategories()
-  const recurring = getRecurring() || []
+  const recurring = activeRecurring()
   const txs = getTransactions()
 
   // Pre-filter to baseline months by EFFECTIVE month, so CC purchases at
@@ -149,7 +137,7 @@ function generateBudgetProposals(targetMonth) {
       cadenceKey: r.cadence,
       avgAmount: r.avgAmount,
       smoothedMonthly: r.smoothedMonthly,
-      expectedThisMonth: r.cadence === 'monthly' ? true : _bgRecurringHitsMonth(r, target),
+      expectedThisMonth: _bgRecurringHitsMonth(r, target),
     }))
 
     const totalAbs = perMonth.reduce((s,v)=>s+Math.abs(v),0)

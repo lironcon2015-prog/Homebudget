@@ -568,8 +568,10 @@ async function openAliasForm(id, preset = {}) {
   })
   if (!v) return null
   if (v.remove) { removeAlias(id); return null }
+  const shownBefore = a.displayName
   if (id) updateVendorAlias(id, v.patterns, v.displayName, v.amountMin, v.amountMax, v.dayMin, v.dayMax)
   else addVendorAlias(v.patterns, v.displayName, v.amountMin, v.amountMax, v.dayMin, v.dayMax)
+  if (shownBefore) carryShownName(shownBefore, v.displayName)
   renderAliasList()
   toast('השם נשמר', { type: 'success' })
   return v.displayName

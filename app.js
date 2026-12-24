@@ -690,13 +690,13 @@ function openEditModal(id) {
   const recurringRow = tx.recurringGroupId ? `
       <div class="modal-row editm-note">
         חלק מקבוצת קבועה: <strong>${escHtml(grp?.label || 'קבוצה ידנית')}</strong>
-        ${hint('התדירות והאיחוד נקבעים בקבוצה. כדי להוציא ממנה את העסקה, פרק את הקבוצה במסך הקבועות.')}
+        ${hint('התדירות והאיחוד נקבעים בקבוצה. כדי להוציא ממנה את העסקה צריך לפרק את הקבוצה, במסך הקבועות.')}
         <input type="hidden" id="editRecurringFlag" value="${tx.recurringFlag || ''}">
       </div>` : `
       <div class="modal-row">
         <label class="form-label" for="editRecurringFlag">סימון כקבוע</label>
         <select id="editRecurringFlag">
-          ${[['', '— ללא —'], ['monthly', 'חודשי'], ['bimonthly', 'דו-חודשי'], ['quarterly', 'רבעוני']]
+          ${[['', 'לא'], ...Object.entries(RECURRING_CADENCES).map(([v, c]) => [v, c.label])]
             .map(([v, l]) => `<option value="${v}" ${(tx.recurringFlag || '') === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select>
         ${hint('מעלה את העסקה, ואת שאר העסקאות מאותו ספק, למסך הקבועות גם כשהזיהוי האוטומטי לא תופס אותן.')}
@@ -1515,12 +1515,7 @@ function migrateRecurringCriteriaToAliases_v1() {
   let migrated = 0
   for (const vendorKey of keys) {
     const c = old[vendorKey] || {}
-    const txs = getTransactions().filter(t => {
-      const k = (typeof _txVendorKey === 'function')
-        ? _txVendorKey(t)
-        : (typeof _normalizeVendor === 'function' ? _normalizeVendor(t.vendor, t.amount) : '')
-      return k === vendorKey
-    })
+    const txs = getTransactions().filter(t => _txVendorKey(t) === vendorKey)
     const counts = new Map()
     let label = vendorKey
     for (const t of txs) {
