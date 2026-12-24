@@ -1,4 +1,5 @@
-const CACHE_VERSION = 'finance-v1.54.0'
+const CACHE_VERSION = 'finance-v1.55.0'
+const APP_V = CACHE_VERSION.replace('finance-v', '')
 const ASSETS = [
   './',
   './index.html',
@@ -41,6 +42,11 @@ const ASSETS = [
   './palette.js',
   './insights.js',
   './anomalies.js',
+  './vendor/chart-4.6.3.min.js',
+  './vendor/xlsx-0.20.3.min.js',
+  './vendor/xlsx-js-style-1.2.0.min.js',
+  './vendor/heebo-hebrew.woff2',
+  './vendor/heebo-latin.woff2',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -50,9 +56,12 @@ const ASSETS = [
   './icons/favicon.ico',
 ]
 
+// GitHub Pages lets the browser keep a file for ten minutes. Without `reload`, a
+// new version could fill its cache from those copies and keep the old code for good.
 self.addEventListener('install', e => {
   self.skipWaiting()
-  e.waitUntil(caches.open(CACHE_VERSION).then(c => c.addAll(ASSETS)))
+  e.waitUntil(caches.open(CACHE_VERSION).then(c =>
+    c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })))))
 })
 
 self.addEventListener('activate', e => {
@@ -65,11 +74,10 @@ self.addEventListener('activate', e => {
 })
 
 self.addEventListener('fetch', e => {
-  // חסימה מוחלטת: אסור ל-Service Worker לגעת בקריאות API (דרייב / AI / GitHub)
-  if (e.request.url.includes('googleapis.com')) return
-  if (e.request.url.includes('api.github.com')) return
-
   const url = new URL(e.request.url)
+
+  // Google, the AI service and GitHub are not ours to answer for.
+  if (url.origin !== self.location.origin || e.request.method !== 'GET') return
 
   // The portfolio app under /invest/ shares our origin, so it falls inside this
   // worker's scope even though it is a separate app on its own release cycle.
@@ -78,17 +86,24 @@ self.addEventListener('fetch', e => {
   // which would serve it stale modules across one of its deploys.
   if (url.pathname.startsWith('/invest/')) return
 
-  // network-first for HTML and version.json
+  // The page itself and version.json: the network first, so a release is seen at once.
   if (url.pathname.endsWith('.html') || url.pathname.endsWith('version.json') || url.pathname.endsWith('/')) {
-    e.respondWith(fetch(e.request).catch(() => caches.match(e.request)))
+    e.respondWith(fetch(e.request).catch(async err =>
+      (await caches.match(e.request, { ignoreSearch: true })) || Promise.reject(err)))
     return
   }
 
-  // strip query params for cache matching (cache-busting ?v=)
-  const cleanUrl = url.origin + url.pathname
-  e.respondWith(
-    caches.match(cleanUrl).then(r => r || caches.match(e.request)).then(r => r || fetch(e.request))
-  )
+  const cached = () => caches.match(url.origin + url.pathname)
+
+  // The page asks for its files by version. Right after a release it is already
+  // the new page while this is still the old worker: answering from the old cache
+  // would mix two versions. The old copy is only for when there is no network.
+  const asked = url.searchParams.get('v')
+  if (asked && asked !== APP_V) {
+    e.respondWith(fetch(e.request).catch(async err => (await cached()) || Promise.reject(err)))
+    return
+  }
+  e.respondWith(cached().then(r => r || fetch(e.request)))
 })
 
 self.addEventListener('message', e => {

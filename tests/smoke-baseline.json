@@ -14,7 +14,8 @@
   "byCat": {
     "cat_food": 120,
     "cat_invest_out": 500,
-    "cat_rest": 75
+    "cat_rest": 75,
+    "none": 900
   },
   "liquidTrend": [
     {

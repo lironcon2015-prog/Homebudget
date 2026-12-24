@@ -1,8 +1,6 @@
 // End-to-end smoke test against a local server (python3 -m http.server 8000).
 // Requires playwright-core + a chromium binary:
 //   PW_CHROMIUM=/path/to/chrome node tests/smoke.mjs
-// CDN is unreachable in the sandbox → Chart.js/XLSX are shimmed; nothing the
-// smoke asserts depends on real chart rendering.
 import { createRequire } from 'node:module'
 
 const require = createRequire(process.env.PW_REQUIRE_FROM || import.meta.url)
@@ -39,10 +37,6 @@ async function newPage(browser, { mobile = false } = {}) {
   const page = await browser.newPage({
     viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 },
     ...(mobile ? { hasTouch: true, isMobile: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15' } : {}),
-  })
-  await page.addInitScript(() => {
-    window.Chart = class { constructor() {} destroy() {} resize() {} }
-    window.XLSX = { read: () => ({ SheetNames: [], Sheets: {} }), utils: {} }
   })
   const errors = []
   page.on('pageerror', e => errors.push('pageerror: ' + e.message))
@@ -241,6 +235,42 @@ async function main() {
   check('perf: transactions render < 4000ms', perf.transactions < 4000, `${perf.transactions}ms`)
   check('no pageerror after perf run', page._errors.length === 0, page._errors.join(' | '))
   await page.close()
+
+  // ===== a missing chart library costs the chart, not the screen =====
+  const np = await newPage(browser)
+  await np.route(/vendor\/chart/, r => r.abort())
+  await seed(np)
+  const noChart = await np.evaluate(() => {
+    const out = {}
+    for (const [screen, lastPart] of [['dashboard', 'recentTx'], ['analysis', 'topVendors']]) {
+      navigate(screen)
+      out[screen] = document.getElementById(lastPart).textContent.trim().length > 0
+        && document.querySelectorAll(`#screen-${screen} .chart-missing`).length > 0
+    }
+    return out
+  })
+  check('no chart library: dashboard and analysis still render', noChart.dashboard && noChart.analysis && !np._errors.length, JSON.stringify(noChart) + np._errors.join(' | '))
+  await np.close()
+
+  // ===== spreadsheet libraries load on demand and stay apart =====
+  const xl = await (async () => {
+    const p = await newPage(browser)
+    await seed(p)
+    const res = await p.evaluate(async () => {
+      const before = typeof window.XLSX
+      const style = await loadXlsxStyle()
+      const wb = style.utils.book_new()
+      style.utils.book_append_sheet(wb, style.utils.aoa_to_sheet([['תאריך'], [new Date(2026, 10, 5)]], { cellDates: true }), 'א')
+      const bytes = style.write(wb, { type: 'array', bookType: 'xlsx', cellDates: true })
+      const plain = await loadXlsx()
+      const back = plain.utils.sheet_to_json(plain.read(bytes, { type: 'array', cellDates: true }).Sheets['א'], { header: 1, raw: true })
+      return { before, plain: plain.version, isGlobal: window.XLSX === plain, day: _iso(back[1][0]) }
+    })
+    await p.close()
+    return res
+  })()
+  check('spreadsheet: loaded on demand, a date survives the round trip',
+    xl.before === 'undefined' && xl.plain === '0.20.3' && xl.isGlobal && xl.day === '2026-11-05', JSON.stringify(xl))
 
   // ===== mobile =====
   const mp = await newPage(browser, { mobile: true })

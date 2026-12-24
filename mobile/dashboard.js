@@ -107,20 +107,14 @@ function M_dashChart(all, period) {
   const labels  = displayMonths.map(mo => mo.slice(5) + '/' + mo.slice(2, 4))
   const hasRefunds = refs.some(v => v > 0)
 
-  if (_mMonthlyChart) { _mMonthlyChart.destroy(); _mMonthlyChart = null }
-  const cv = document.getElementById('mMonthlyChart')
-  if (!cv || typeof Chart === 'undefined') return
-  const ctx = cv.getContext('2d')
-  const netGrad = ctx.createLinearGradient(0, 0, 0, 200)
-  netGrad.addColorStop(0, 'rgba(59,130,246,.35)'); netGrad.addColorStop(1, 'rgba(59,130,246,0)')
-  _mMonthlyChart = new Chart(ctx, {
+  _mMonthlyChart = drawChart('mMonthlyChart', ctx => ({
     data: {
       labels,
       datasets: [
         { type: 'bar', label: 'הכנסות', data: incomes, backgroundColor: CHART_COLORS.incomeBg, borderRadius: 5, borderSkipped: false },
         { type: 'bar', label: 'הוצאות', data: exps, backgroundColor: CHART_COLORS.expenseBg, borderRadius: 5, borderSkipped: false },
         ...(hasRefunds ? [{ type: 'bar', label: 'החזרים', data: refs, backgroundColor: CHART_COLORS.refundBg, borderRadius: 5, borderSkipped: false }] : []),
-        { type: 'line', label: 'נטו', data: nets, borderColor: CHART_COLORS.accent, backgroundColor: netGrad, borderWidth: 2.5, tension: 0.45, fill: true, hidden: true, pointRadius: 3, pointBackgroundColor: CHART_COLORS.accent },
+        { type: 'line', label: 'נטו', data: nets, borderColor: CHART_COLORS.accent, backgroundColor: chartFade(ctx, 200), borderWidth: 2.5, tension: 0.45, fill: true, hidden: true, pointRadius: 3, pointBackgroundColor: CHART_COLORS.accent },
       ]
     },
     options: {
@@ -131,7 +125,7 @@ function M_dashChart(all, period) {
         y: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 10 }, callback: formatAxisMoney }, grid: { color: CHART_COLORS.grid }, border: { display: false } }
       }
     }
-  })
+  }))
   // Force a layout-correct resize on the next frame — the canvas can otherwise
   // measure the container before it has its final width, leaving blank space.
   requestAnimationFrame(() => { if (_mMonthlyChart) _mMonthlyChart.resize() })

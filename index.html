@@ -25,31 +25,20 @@
     } catch (e) {}
   })();
   </script>
-  <link rel="stylesheet" href="style.css?v=1.54.0">
-  <link rel="stylesheet" href="mobile.css?v=1.54.0">
-  <script src="mobile/mobile-detect.js?v=1.54.0"></script>
+  <link rel="stylesheet" href="style.css?v=1.55.0">
+  <link rel="stylesheet" href="mobile.css?v=1.55.0">
+  <script src="mobile/mobile-detect.js?v=1.55.0"></script>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
   <link rel="shortcut icon" href="icons/favicon.ico">
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
   <meta name="theme-color" content="#0a0e1a">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <!-- Two SheetJS builds on purpose. The plain one above READS the bank/credit
-       statements we import and stays the value of window.XLSX, untouched.
-       xlsx-js-style is the same 0.18.5 codebase plus a style writer (fonts,
-       fills, borders — the plain build silently drops cell.s), and it is used
-       only by the Excel export in reports.js. It also claims window.XLSX on
-       load, so we hand that back immediately; if its CDN is unreachable,
-       XLSX_STYLE stays undefined and the export falls back to the plain build
-       and comes out unstyled but correct. -->
-  <script>window.__XLSX_PLAIN = window.XLSX</script>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-  <script>
-    if (window.XLSX && window.XLSX !== window.__XLSX_PLAIN) window.XLSX_STYLE = window.XLSX
-    if (window.__XLSX_PLAIN) window.XLSX = window.__XLSX_PLAIN
-  </script>
+  <!-- Libraries and font are kept in the app (vendor/README.md). The spreadsheet
+       ones are large and rarely needed: ui.js loads them on first use. -->
+  <link rel="preload" href="vendor/heebo-hebrew.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="vendor/heebo-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <script defer src="vendor/chart-4.6.3.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async></script>
 </head>
 <body>
@@ -1018,45 +1007,45 @@
   <button onclick="applyUpdate()">עדכן עכשיו</button>
 </div>
 
-<script>const _v = '1.54.0';</script>
-<script src="app.js?v=1.54.0"></script>
-<script src="core.js?v=1.54.0"></script>
-<script src="txmatch.js?v=1.54.0"></script>
-<script src="source.js?v=1.54.0"></script>
-<script src="ui.js?v=1.54.0"></script>
-<script src="uikit.js?v=1.54.0"></script>
-<script src="icons.js?v=1.54.0"></script>
-<script src="templates.js?v=1.54.0"></script>
-<script src="autocat.js?v=1.54.0"></script>
-<script src="detect.js?v=1.54.0"></script>
-<script src="budget.js?v=1.54.0"></script>
-<script src="budgetGen.js?v=1.54.0"></script>
-<script src="recurring.js?v=1.54.0"></script>
-<script src="dashboard.js?v=1.54.0"></script>
-<script src="transactions.js?v=1.54.0"></script>
-<script src="wizard.js?v=1.54.0"></script>
-<script src="import.js?v=1.54.0"></script>
-<script src="analysis.js?v=1.54.0"></script>
-<script src="settings.js?v=1.54.0"></script>
-<script src="drive.js?v=1.54.0"></script>
-<script src="backupLocal.js?v=1.54.0"></script>
-<script src="property.js?v=1.54.0"></script>
-<script src="propertyDocs.js?v=1.54.0"></script>
-<script src="invest.js?v=1.54.0"></script>
-<script src="reports.js?v=1.54.0"></script>
-<script src="feedback.js?v=1.54.0"></script>
-<script src="scrollMirror.js?v=1.54.0"></script>
-<script src="palette.js?v=1.54.0"></script>
-<script src="insights.js?v=1.54.0"></script>
-<script src="anomalies.js?v=1.54.0"></script>
+<script>const _v = '1.55.0';</script>
+<script src="app.js?v=1.55.0"></script>
+<script src="core.js?v=1.55.0"></script>
+<script src="txmatch.js?v=1.55.0"></script>
+<script src="source.js?v=1.55.0"></script>
+<script src="ui.js?v=1.55.0"></script>
+<script src="uikit.js?v=1.55.0"></script>
+<script src="icons.js?v=1.55.0"></script>
+<script src="templates.js?v=1.55.0"></script>
+<script src="autocat.js?v=1.55.0"></script>
+<script src="detect.js?v=1.55.0"></script>
+<script src="budget.js?v=1.55.0"></script>
+<script src="budgetGen.js?v=1.55.0"></script>
+<script src="recurring.js?v=1.55.0"></script>
+<script src="dashboard.js?v=1.55.0"></script>
+<script src="transactions.js?v=1.55.0"></script>
+<script src="wizard.js?v=1.55.0"></script>
+<script src="import.js?v=1.55.0"></script>
+<script src="analysis.js?v=1.55.0"></script>
+<script src="settings.js?v=1.55.0"></script>
+<script src="drive.js?v=1.55.0"></script>
+<script src="backupLocal.js?v=1.55.0"></script>
+<script src="property.js?v=1.55.0"></script>
+<script src="propertyDocs.js?v=1.55.0"></script>
+<script src="invest.js?v=1.55.0"></script>
+<script src="reports.js?v=1.55.0"></script>
+<script src="feedback.js?v=1.55.0"></script>
+<script src="scrollMirror.js?v=1.55.0"></script>
+<script src="palette.js?v=1.55.0"></script>
+<script src="insights.js?v=1.55.0"></script>
+<script src="anomalies.js?v=1.55.0"></script>
 
 <!-- MOBILE LAYER (Dark Glass) — activates only on mobile via IS_MOBILE_UI / html.m-ui -->
-<script src="mobile/shell.js?v=1.54.0"></script>
-<script src="mobile/dashboard.js?v=1.54.0"></script>
-<script src="mobile/transactions.js?v=1.54.0"></script>
-<script src="mobile/analysis.js?v=1.54.0"></script>
-<script src="mobile/recurring.js?v=1.54.0"></script>
-<script src="mobile/property.js?v=1.54.0"></script>
+<script src="mobile/shell.js?v=1.55.0"></script>
+<script src="mobile/dashboard.js?v=1.55.0"></script>
+<script src="mobile/transactions.js?v=1.55.0"></script>
+<script src="mobile/analysis.js?v=1.55.0"></script>
+<script src="mobile/recurring.js?v=1.55.0"></script>
+<script src="mobile/property.js?v=1.55.0"></script>
 
 <!-- SERVICE WORKER REGISTRATION & UPDATE LOGIC -->
 <script>
@@ -1075,10 +1064,29 @@
     return ts && (Date.now() - ts < 15000);
   }
 
-  function _showUpdateToast() {
-    if (_justUpdatedWindow()) return;
+  // A new worker also installs when the page itself is already the new version —
+  // there is nothing to update then. The installed version is read from the cache
+  // names and not from version.json: a request made while two workers change
+  // places keeps the old one busy, and Chrome then never finishes the change.
+  async function _newerVersionInstalled() {
+    const num = v => v.split('.').reduce((n, part) => n * 1000 + Number(part), 0);
+    const keys = await caches.keys();
+    return keys.some(k => k.startsWith('finance-v') && num(k.slice(9)) > num(APP_VERSION));
+  }
+  async function _showUpdateToast() {
+    if (_justUpdatedWindow() || !await _newerVersionInstalled()) return;
     const t = document.getElementById('updateToast');
     if (t) t.classList.add('show');
+  }
+
+  // New page, old code: the previous worker answered from its cache. Running two
+  // versions together is asking for trouble, so reload once when the new worker
+  // takes over — unless the user is in the middle of something.
+  function _reloadIfMixed() {
+    if (APP_VERSION === _v || sessionStorage.getItem('_swMixed') === _v) return;
+    if (document.querySelector('.modal-overlay.open')) { _showUpdateToast(); return; }
+    sessionStorage.setItem('_swMixed', _v);
+    window.location.reload();
   }
   function _hideUpdateToast() {
     const t = document.getElementById('updateToast');
@@ -1127,7 +1135,7 @@
   }
 
   async function forceResetAppCache() {
-    if (!confirm('פעולה זו תנקה את כל המטמון של האפליקציה ותטען מחדש. אין השפעה על הנתונים השמורים. להמשיך?')) return
+    if (!await confirmDialog('קובצי האפליקציה יורדו מחדש והדף ייטען שוב. הנתונים שלך לא ייפגעו.', { title: 'טעינה מחדש של האפליקציה', confirmText: 'טען מחדש' })) return
     await _hardResetCachesAndReload()
   }
   function _watchWorker(worker) {
@@ -1139,6 +1147,9 @@
       }
     });
   }
+
+  // Left in the address by _hardResetCachesAndReload.
+  if (location.search.includes('_reset=')) history.replaceState(null, '', location.pathname + location.hash);
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
@@ -1156,6 +1167,7 @@
       });
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (_reloadOnControllerChange) window.location.reload();
+        else _reloadIfMixed();
       });
       // Re-check for updates whenever the user returns to the tab (or to the
       // PWA on mobile). Otherwise an open-but-backgrounded PWA can sit on an
@@ -1179,7 +1191,7 @@
       const remote = info.version;
       if (remote && remote !== APP_VERSION) {
         if (msgEl) { msgEl.textContent = `יש עדכון! גרסה ${remote} זמינה (מותקנת: ${APP_VERSION})`; msgEl.style.color = 'var(--expense)'; }
-        if (confirm(`נמצאה גרסה חדשה (${remote}). לעדכן ולרענן כעת?`)) {
+        if (await confirmDialog(`גרסה ${remote} מוכנה. הדף ייטען מחדש.`, { title: 'יש גרסה חדשה', confirmText: 'עדכן' })) {
           // Skip the soft SW skipWaiting/postMessage path entirely — iOS
           // wedges on it. Drop every cache + unregister every SW + reload
           // with a cache-busting query so the next fetch can't return stale

@@ -451,5 +451,71 @@ const CHART_COLORS = {
   grid:      'rgba(255,255,255,0.06)',
   ticks:     '#94a3b8',
   surface:   '#09090b',
-  font:      'Heebo',
+  font:      'Heebo, sans-serif',
+}
+
+// The accent colour fading out under a line.
+function chartFade(ctx, height) {
+  const g = ctx.createLinearGradient(0, 0, 0, height)
+  g.addColorStop(0, 'rgba(59,130,246,.35)')
+  g.addColorStop(1, 'rgba(59,130,246,0)')
+  return g
+}
+
+// Every chart is drawn through here, so one that fails — library missing, bad
+// data — leaves a line of text in its place and the rest of the screen goes on.
+// `config` may be a function of the 2D context, for gradients.
+function drawChart(canvasId, config) {
+  const canvas = document.getElementById(canvasId)
+  if (!canvas) return null
+  canvas.parentNode.querySelector('.chart-missing')?.remove()
+  canvas.style.display = ''
+  try {
+    Chart.getChart(canvas)?.destroy()
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) Chart.defaults.animation = false
+    const ctx = canvas.getContext('2d')
+    return new Chart(ctx, typeof config === 'function' ? config(ctx) : config)
+  } catch (err) {
+    console.warn('Chart not drawn:', canvasId, err)
+    canvas.style.display = 'none'
+    canvas.insertAdjacentHTML('afterend', '<p class="chart-missing">הגרף לא נטען. המספרים במסך מלאים.</p>')
+    return null
+  }
+}
+
+// Text on a canvas does not switch to the font when it arrives; draw once more.
+document.fonts?.ready.then(() => {
+  if (typeof Chart !== 'undefined') Object.values(Chart.instances).forEach(c => c.update('none'))
+})
+
+// ===== SPREADSHEET LIBRARIES =====
+// About 1.4 MB, needed only to open or write a spreadsheet, so they load on
+// first use. Two builds on purpose — docs/dev/reports.md.
+const _scriptLoads = new Map()
+function _loadScript(src) {
+  if (!_scriptLoads.has(src)) _scriptLoads.set(src, new Promise((res, rej) => {
+    const el = document.createElement('script')
+    el.src = src
+    el.onload = res
+    el.onerror = () => { _scriptLoads.delete(src); el.remove(); rej(new Error('רכיב האקסל לא נטען. כדאי לרענן את הדף ולנסות שוב')) }
+    document.head.appendChild(el)
+  }))
+  return _scriptLoads.get(src)
+}
+
+// Reads statements. Stays the value of window.XLSX.
+async function loadXlsx() {
+  if (!window.XLSX) await _loadScript('vendor/xlsx-0.20.3.min.js')
+  return window.XLSX
+}
+
+// Writes the styled report. It claims window.XLSX too, so that is handed back.
+async function loadXlsxStyle() {
+  if (!window.XLSX_STYLE) {
+    const plain = window.XLSX
+    await _loadScript('vendor/xlsx-js-style-1.2.0.min.js')
+    window.XLSX_STYLE = window.XLSX
+    window.XLSX = plain
+  }
+  return window.XLSX_STYLE
 }

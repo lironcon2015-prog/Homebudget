@@ -263,10 +263,8 @@ function _renderExpensePie(periodTx) {
   })
   const expRows = Object.values(expByCat).map((r, i) => ({ ...r, catId: Object.keys(expByCat)[i] })).sort((a,b)=>b.total-a.total)
 
-  if (_pieChart) _pieChart.destroy()
-  const ctx = document.getElementById('expensePieChart').getContext('2d')
   if (expRows.length > 0) {
-    _pieChart = new Chart(ctx, {
+    _pieChart = drawChart('expensePieChart', {
       type: 'doughnut',
       data: {
         labels: expRows.map(r=>r.name),
@@ -430,19 +428,14 @@ function _renderTrendChart(all, period) {
   const labels  = months.map(mo => mo.slice(5) + '/' + mo.slice(2,4))
   const hasRefunds = refs.some(v => v > 0)
 
-  if (_trendChart) _trendChart.destroy()
-  const ctx = document.getElementById('trendChart').getContext('2d')
-  const trendNetGrad = ctx.createLinearGradient(0, 0, 0, 300)
-  trendNetGrad.addColorStop(0, 'rgba(59,130,246,.3)')
-  trendNetGrad.addColorStop(1, 'rgba(59,130,246,0)')
-  _trendChart = new Chart(ctx, {
+  _trendChart = drawChart('trendChart', ctx => ({
     data: {
       labels,
       datasets: [
         { type: 'bar',  label: 'הכנסות', data: incomes, backgroundColor: CHART_COLORS.incomeBg,  borderRadius: 6, borderSkipped: false },
         { type: 'bar',  label: 'הוצאות', data: exps,    backgroundColor: CHART_COLORS.expenseBg, borderRadius: 6, borderSkipped: false },
         ...(hasRefunds ? [{ type: 'bar', label: 'החזרים', data: refs, backgroundColor: CHART_COLORS.refundBg, borderRadius: 6, borderSkipped: false }] : []),
-        { type: 'line', label: 'נטו',    data: nets,    borderColor: CHART_COLORS.accent, backgroundColor: trendNetGrad,
+        { type: 'line', label: 'נטו',    data: nets,    borderColor: CHART_COLORS.accent, backgroundColor: chartFade(ctx, 300),
           borderWidth: 2.5, tension: 0.45, fill: true, hidden: true,
           pointRadius: 4, pointBackgroundColor: CHART_COLORS.accent, pointBorderColor: CHART_COLORS.surface, pointBorderWidth: 2 },
       ]
@@ -456,7 +449,7 @@ function _renderTrendChart(all, period) {
              grid: { color: CHART_COLORS.grid }, border: { display: false } }
       }
     }
-  })
+  }))
 }
 
 function _renderYoY(all, period) {
@@ -504,9 +497,7 @@ ${refRow}
       <div class="${dNet>=0?'income-color':'expense-color'}">${dNet>=0?'+':''}${dNet.toFixed(1)}%</div>
     </div>`
 
-  if (_yoyChart) _yoyChart.destroy()
-  const ctx = document.getElementById('yoyChart').getContext('2d')
-  _yoyChart = new Chart(ctx, {
+  _yoyChart = drawChart('yoyChart', {
     type: 'bar',
     data: {
       labels: refRow ? ['הכנסות', 'הוצאות', 'החזרים', 'נטו'] : ['הכנסות', 'הוצאות', 'נטו'],

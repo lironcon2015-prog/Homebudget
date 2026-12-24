@@ -92,10 +92,10 @@ function _reportSavingsRate(d) {
 }
 
 // ===== EXCEL =====
-// Two SheetJS builds are loaded (see index.html): the plain one, which READS
-// the statements we import, and xlsx-js-style, which is the same 0.18.5 codebase
-// with a style writer. `_xl()` picks the styling build for exports and falls
-// back to the plain one if its CDN is unreachable — in that case every `s`
+// Two SheetJS builds are used (loadXlsx / loadXlsxStyle in ui.js): the plain
+// one, which READS the statements we import, and xlsx-js-style, an older copy of
+// it with a style writer. `_xl()` picks the styling build for exports and falls
+// back to the plain one if it could not be loaded — in that case every `s`
 // property is simply ignored and the workbook still comes out correct, just
 // unstyled. Never emit pre-formatted strings for numbers: that produces a
 // workbook that looks right and cannot compute.
@@ -367,8 +367,9 @@ function _xlMonthlySheet(d) {
   return ws
 }
 
-function exportExcel() {
-  if (typeof XLSX === 'undefined') { toast('ספריית Excel לא נטענה', { type: 'error' }); return }
+async function exportExcel() {
+  try { await loadXlsxStyle().catch(() => loadXlsx()) }
+  catch (err) { toast(err.message, { type: 'error' }); return }
   const d = _reportData()
 
   const X = _xl()

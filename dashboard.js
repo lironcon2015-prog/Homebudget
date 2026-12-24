@@ -220,12 +220,7 @@ function _renderMonthlyChart(all, period) {
     displayMonths.length <= 6 ? `הכנסות מול הוצאות – ${displayMonths.length} חודשים`
     : `הכנסות מול הוצאות – ${displayMonths.length} חודשים אחרונים`
 
-  if (_monthlyChart) _monthlyChart.destroy()
-  const ctx = document.getElementById('monthlyChart').getContext('2d')
-  const netGrad = ctx.createLinearGradient(0, 0, 0, 260)
-  netGrad.addColorStop(0, 'rgba(59,130,246,.35)')
-  netGrad.addColorStop(1, 'rgba(59,130,246,0)')
-  _monthlyChart = new Chart(ctx, {
+  _monthlyChart = drawChart('monthlyChart', ctx => ({
     data: {
       labels,
       datasets: [
@@ -234,7 +229,7 @@ function _renderMonthlyChart(all, period) {
         // Only when the window actually has refunds — a permanent empty series
         // would put a legend entry on every user's chart for nothing.
         ...(hasRefunds ? [{ type: 'bar', label: 'החזרים', data: refs, backgroundColor: CHART_COLORS.refundBg, borderRadius: 6, borderSkipped: false, yAxisID: 'y' }] : []),
-        { type: 'line', label: 'נטו',    data: nets,    borderColor: CHART_COLORS.accent, backgroundColor: netGrad,
+        { type: 'line', label: 'נטו',    data: nets,    borderColor: CHART_COLORS.accent, backgroundColor: chartFade(ctx, 260),
           borderWidth: 2.5, tension: 0.45, fill: true, yAxisID: 'y', hidden: true,
           pointRadius: 4, pointBackgroundColor: CHART_COLORS.accent, pointBorderColor: CHART_COLORS.surface, pointBorderWidth: 2 },
       ]
@@ -249,7 +244,7 @@ function _renderMonthlyChart(all, period) {
              grid: { color: CHART_COLORS.grid }, border: { display: false } }
       }
     }
-  })
+  }))
 }
 
 function _renderCategoryBreakdown(periodTx, expenses) {
