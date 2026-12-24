@@ -4,7 +4,6 @@
 // the browser can save as PDF. All numbers reuse core.js so there is no
 // parallel calculation logic here.
 
-const _REPORT_TYPE_LABEL = { income: 'הכנסה', expense: 'הוצאה', transfer: 'העברה', refund: 'החזר' }
 
 function _reportVendor(t) {
   if (typeof resolveVendor === 'function') {
@@ -227,7 +226,7 @@ function _xlSummarySheet(d) {
   const aoa = [
     ['דוח פיננסי – כספים'],
     [`תקופה: ${label}`],
-    [`הופק: ${new Date().toLocaleDateString('he-IL')}`],
+    [`הופק: ${formatDate(_iso(new Date()))}`],
     [],
     ['מדד', 'סכום'],
     ['סך הכנסות', d.income],
@@ -238,7 +237,7 @@ function _xlSummarySheet(d) {
     ['מתוך ההכנסות: הכנסה הונית', d.capitalIncome],
     ['שיעור חיסכון אמיתי', rate],
     [],
-    ['הערה', 'החזרים אינם מנוכים מההוצאות ואינם נספרים כהכנסה. ההוצאות מוצגות ברוטו — כפי שיצאו בפועל בחודש שלהן — וההחזר נספר בשורה נפרדת ובנטו.'],
+    ['הערה', 'החזרים אינם מנוכים מההוצאות ואינם נספרים כהכנסה. ההוצאות מוצגות ברוטו — כפי שיצאו בפועל בחודש שלהן — וההחזר נספר בשורה נפרדת ובנטו. בגיליון העסקאות, סכום העמודה "נספר בסיכום" שווה לנטו.'],
   ]
   const X = _xl()
   const ws = X.utils.aoa_to_sheet(aoa)
@@ -277,7 +276,10 @@ function _xlSummarySheet(d) {
 function _xlTransactionsSheet(d) {
   const accs = (typeof getAccounts === 'function') ? getAccounts() : []
   const accName = id => (accs.find(a => a.id === id) || {}).name || ''
-  const header = ['תאריך', 'חודש חיוב', 'חשבון', 'ספק', 'קטגוריה', 'סוג', 'סכום']
+  // Both a card's purchases and the bank's payment for them are listed, so the
+  // amount column cannot be added up. The last one can: its sum is the net of
+  // the summary sheet, and a row that is not counted there is left empty.
+  const header = ['תאריך', 'חודש חיוב', 'חשבון', 'ספק', 'קטגוריה', 'סוג', 'סכום', 'נספר בסיכום']
   const rows = [...d.tx]
     .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
     .map(t => {
@@ -289,8 +291,9 @@ function _xlTransactionsSheet(d) {
         accName(t.accountId),
         _reportVendor(t),
         cat ? cat.name : 'לא מסווג',
-        _REPORT_TYPE_LABEL[t.type] || t.type || '',
+        txTypeLabel(t),
         t.amount,
+        isPLTransaction(t) && t.type !== 'transfer' ? t.amount : '',
       ]
     })
   const ws = _xl().utils.aoa_to_sheet([header, ...rows], { cellDates: true })
@@ -298,9 +301,10 @@ function _xlTransactionsSheet(d) {
   _xlFormatCol(ws, 0, _XL_DATE, 1, last)
   _xlFormatCol(ws, 1, _XL_MONTH, 1, last)
   _xlFormatCol(ws, 6, _XL_MONEY, 1, last)
+  _xlFormatCol(ws, 7, _XL_MONEY, 1, last)
   _xlFinishSheet(ws, {
-    cols: [{ wch: 12 }, { wch: 11 }, { wch: 18 }, { wch: 30 }, { wch: 20 }, { wch: 9 }, { wch: 14 }],
-    lastCol: 6, lastRow: last, numCols: [0, 1, 6],
+    cols: [{ wch: 12 }, { wch: 11 }, { wch: 18 }, { wch: 30 }, { wch: 20 }, { wch: 11 }, { wch: 14 }, { wch: 14 }],
+    lastCol: 7, lastRow: last, numCols: [0, 1, 6, 7],
   })
   // Amount coloured by what the row is: outflow, income, or credit back. Keeps
   // the zebra fill underneath (see _xlStyle merging).

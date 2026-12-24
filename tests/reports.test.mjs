@@ -82,3 +82,26 @@ test('_reportData splits the three flows and feeds the same rate the screen show
   assert.equal(rate, analysisScreenRate(d))
   assert.equal(Math.round(rate * 100), 53)  // (9500 + 4000 - 3000) / 20000
 })
+
+test('the last column of the transactions sheet adds up to the net of the summary', () => {
+  const accounts = [...ACCOUNTS, { id: 'visa', name: 'ויזה', type: 'credit_card', billingDay: 10 }]
+  const transactions = [
+    { id: 1, accountId: 'chk', date: '2026-12-01', amount: 9000, type: 'income' },
+    { id: 2, accountId: 'visa', date: '2026-12-02', amount: -300, type: 'expense' },
+    { id: 3, accountId: 'visa', date: '2026-12-03', amount: -600, type: 'expense' },
+    { id: 4, accountId: 'chk', date: '2026-12-10', amount: -900, type: 'expense', ccPaymentForAccountId: 'visa' },
+    { id: 5, accountId: 'chk', date: '2026-12-11', amount: -50, type: 'transfer' },
+    { id: 6, accountId: 'chk', date: '2026-12-12', amount: 40, type: 'refund' },
+  ]
+  const c = reports({ accounts, categories: CATEGORIES, transactions })
+  let aoa
+  c.XLSX = { utils: { aoa_to_sheet: rows => { aoa = rows; return {} }, encode_cell: () => 'A1', encode_range: () => '', decode_range: () => ({}) } }
+  c._eval('setActivePeriod({ key: "custom", label: "test", start: "2026-12-01", end: "2026-12-31" })')
+  const d = c._eval('_reportData')()
+  c._xlTransactionsSheet(d)
+  const col = aoa[0].indexOf('נספר בסיכום')
+  assert.ok(col > 0)
+  const counted = aoa.slice(1).map(r => r[col])
+  assert.equal(counted.filter(v => v !== '').reduce((s, v) => s + v, 0), d.net)
+  assert.equal(counted.filter(v => v === '').length, 3)       // two card purchases and the transfer
+})

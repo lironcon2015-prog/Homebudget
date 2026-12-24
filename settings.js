@@ -185,8 +185,8 @@ function saveReconcileEntry(accountId, ym, value) {
   renderReconcileTable()
 }
 
-// One-click adjustment: posts a single income/expense tx (vendor "התאמת
-// יתרה") for the diff amount, dated to the last day of the given month so
+// One-click adjustment: posts a single row (vendor "התאמת יתרה", neither income
+// nor expense) for the diff amount, dated to the last day of the given month so
 // the recomputed balance for that month equals the bank-reported balance
 // immediately. Asks for confirmation, refreshes the table, and surfaces a
 // toast. Doesn't touch other months — adjusting one month shifts every
@@ -198,26 +198,24 @@ async function performBalanceAdjustment(accountId, ym, diff) {
   const acc = getAccounts().find(a => a.id === accountId)
   if (!acc) { toast('לא נמצא חשבון', { type: 'error' }); return }
   const ymDisp = ym.slice(5) + '/' + ym.slice(0,4)
-  const direction = num > 0 ? 'הכנסה' : 'הוצאה'
-  const msg = `ליצור עסקת ${direction} של ${formatCurrency(Math.abs(num))} בסוף ${ymDisp} (חשבון: ${acc.name}) כדי להתאים את היתרה לבנק?`
-  if (!await confirmDialog(msg, { confirmText: 'צור עסקה', title: 'התאמת יתרה' })) return
+  const sum = formatCurrencyPlain(Math.abs(num))
+  const msg = `${num > 0 ? `להוסיף ${sum} ליתרה` : `להפחית ${sum} מהיתרה`} של ${acc.name} בסוף ${ymDisp}? היתרה תהיה זהה לבנק. ההתאמה לא נספרת כהכנסה או כהוצאה.`
+  if (!await confirmDialog(msg, { confirmText: 'התאם יתרה', title: 'התאמת יתרה' })) return
   const lastDay = _lastDayOfMonth(ym)
-  const txs = getTransactions()
-  txs.push({
+  const undo = undoable(['finTransactions'], () => DB.set('finTransactions', [...getTransactions(), {
     id: genId(),
     accountId,
     date: lastDay,
-    amount: num,                // positive = income, negative = expense
+    amount: num,
     vendor: 'התאמת יתרה',
-    description: `התאמה אוטומטית של יתרת ${acc.name} עבור ${ymDisp}`,
-    type: num > 0 ? 'income' : 'expense',
+    description: `התאמת היתרה של ${acc.name} לבנק, ${ymDisp}`,
+    type: 'transfer',            // see txTypeLabel: moves the balance, counted nowhere
     categoryId: '',
-    notes: `התאמת יתרה אוטומטית · ${formatCurrency(num)} · ${ymDisp}`,
+    notes: '',
     createdAt: Date.now(),
-    balanceAdjustment: true,     // tag for future filtering / hiding
-  })
-  DB.set('finTransactions', txs)
-  if (typeof toast === 'function') toast(`נוספה עסקת התאמה (${formatCurrencyPlain(num)}) ל-${ymDisp}`, { type: 'success' })
+    balanceAdjustment: true,
+  }]))
+  toast(`היתרה של ${ymDisp} הותאמה (${formatCurrencyPlain(num, { sign: true })})`, { type: 'success', action: { label: 'בטל', onClick: undo } })
   renderReconcileTable()
 }
 

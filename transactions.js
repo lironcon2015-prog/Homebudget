@@ -282,7 +282,6 @@ function _drawTxTable() {
   const page = filtered.slice(_txPage * TX_PAGE_SIZE, (_txPage+1) * TX_PAGE_SIZE)
   const totalPages = Math.ceil(filtered.length / TX_PAGE_SIZE)
 
-  const TYPE_LABEL = { income:'הכנסה', expense:'הוצאה', transfer:'העברה', refund:'החזר' }
   const TYPE_CLS = { income:'type-income', expense:'type-expense', transfer:'type-transfer', refund:'type-refund' }
 
   // Refund ↔ expense links: map expenseId → total refunded, and refundId → expense.
@@ -349,7 +348,7 @@ function _drawTxTable() {
             : null
           const typeBadge = mirrorLabel
             ? `<span class="type-badge type-transfer" title="עסקה מחשבון אחר שמשפיעה על היתרה">${mirrorLabel}</span>`
-            : `<span class="type-badge ${TYPE_CLS[tx.type]||'type-expense'}">${TYPE_LABEL[tx.type]||tx.type}</span>`
+            : `<span class="type-badge ${TYPE_CLS[tx.type]||'type-expense'}">${txTypeLabel(tx)}</span>`
           const effMonth = getTxEffectiveMonth(tx)
           const effMonthDisplay = effMonth ? effMonth.slice(5) + '/' + effMonth.slice(0,4) : '—'
           const effMonthMismatch = effMonth && tx.date && effMonth !== tx.date.slice(0,7)

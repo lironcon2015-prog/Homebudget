@@ -284,7 +284,6 @@ function _renderCategoryBreakdown(periodTx, expenses) {
 
 function _renderRecentTx(all) {
   const recent = [...all].sort((a,b) => (b.date||'').localeCompare(a.date||'')).slice(0, 10)
-  const TYPE_LABEL = { income:'הכנסה', expense:'הוצאה', transfer:'העברה', refund:'החזר' }
   document.getElementById('recentTx').innerHTML = recent.length === 0
     ? emptyStateHTML({
         icon: uiIcon('chart', 30, 'var(--text-muted)'),
@@ -300,7 +299,7 @@ function _renderRecentTx(all) {
         const isRefundRow = tx.type === 'refund' && tx.amount > 0
         const isNonCounted = tx.type === 'transfer'
         const amountColor = isNonCounted ? 'var(--text-muted)' : isRefundRow ? 'var(--refund)' : (tx.amount > 0 ? 'var(--income)' : 'var(--expense)')
-        const badge = (isNonCounted || tx.type === 'refund') ? `<span class="type-badge type-${tx.type}" style="margin-inline-start:.4rem">${TYPE_LABEL[tx.type]||tx.type}</span>` : ''
+        const badge = (isNonCounted || tx.type === 'refund') ? `<span class="type-badge type-${tx.type}" style="margin-inline-start:.4rem">${txTypeLabel(tx)}</span>` : ''
         return `
         <div class="recent-tx-item">
           <div class="recent-tx-left">
@@ -311,7 +310,7 @@ function _renderRecentTx(all) {
             </div>
           </div>
           <span style="font-weight:700;color:${amountColor}">
-            ${tx.amount>0?'+':''}${formatCurrency(tx.amount)}
+            ${formatCurrency(tx.amount, { sign: true })}
           </span>
         </div>`
       }).join('')

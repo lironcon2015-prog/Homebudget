@@ -926,14 +926,13 @@ function showImportReview() {
   const accs = getAccounts()
   const importAcc = accs.find(a => a.id === _importAccountId)
   const showBillingMonth = importAcc?.type === 'credit_card'
-  const typeLabel = tp => ({ income: 'הכנסה', expense: 'הוצאה', transfer: 'העברה', refund: 'החזר' }[tp] || tp)
   const typeCls = tp => ({ income: 'type-income', expense: 'type-expense', transfer: 'type-transfer', refund: 'type-refund' }[tp] || 'type-expense')
 
   const rows = _parsedTx.map((t, i) => {
     const cat = cats.find(c => c.id === t._categoryId)
     const matched = t._state === 'matched'
     const review  = t._state === 'review'
-    const badge = matched ? 'קיים' : review ? '<span style="color:#f59e0b">לבדיקה</span>' : typeLabel(t.type)
+    const badge = matched ? 'קיים' : review ? '<span style="color:#f59e0b">לבדיקה</span>' : txTypeLabel(t)
     const badgeCls = (matched || review) ? '' : typeCls(t.type)
 
     // An ambiguous row shows what it might be, so the call can be made here

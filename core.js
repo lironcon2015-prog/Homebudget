@@ -57,6 +57,13 @@ const REFUND_BUCKET_ID = '__refunds__'
 const REFUND_BUCKET_NAME = 'החזרים'
 const REFUND_BUCKET_COLOR = '#38bdf8'
 
+const TX_TYPE_LABELS = { income: 'הכנסה', expense: 'הוצאה', transfer: 'העברה', refund: 'החזר' }
+// A balance adjustment is a transfer without another side: it moves the balance
+// and is neither income nor expense, so every rule about transfers fits it.
+function txTypeLabel(t) {
+  return t.type === 'transfer' && t.balanceAdjustment ? 'התאמת יתרה' : TX_TYPE_LABELS[t.type] || t.type || ''
+}
+
 function isCountedIncome(t)  { return isPLTransaction(t) && t.amount > 0 && t.type !== 'transfer' && t.type !== 'refund' }
 function isCountedExpense(t) { return isPLTransaction(t) && t.amount < 0 && t.type !== 'transfer' }
 function isCountedRefund(t)  { return isPLTransaction(t) && t.type === 'refund' && t.amount > 0 }
@@ -757,6 +764,30 @@ function getAccountBalanceSeries(accountId, cutoffsAsc) {
     out.push(run)
   }
   return out
+}
+
+// How the bank and cash accounts got from the opening balance to the closing one.
+// Income and expenses follow the month a row is ASSIGNED to, the balances follow
+// the day the money moved; `shifted` is the difference between the two (a salary
+// paid on the 30th for the next month). closing = opening + net + the rest, always.
+function cashFlow(all, period) {
+  const ids = getAccounts().filter(a => PL_ACCOUNT_TYPES.has(a.type)).map(a => a.id)
+  const [y, m, d] = period.start.split('-').map(Number)
+  const rows = filterByEffectivePeriod(all, period)
+  const income = sumIncome(rows), expenses = sumExpenses(rows), refunds = sumRefunds(rows)
+  const net = income - expenses + refunds
+  let counted = 0, transfers = 0, adjustments = 0
+  for (const t of filterByPeriod(all, period)) {
+    const own = isPLTransaction(t) && t.type !== 'transfer' ? t.amount : 0
+    const other = ids.reduce((s, id) => s + _accountTxDelta(t, id), 0) - own
+    counted += own
+    if (t.balanceAdjustment) adjustments += other
+    else transfers += other
+  }
+  return {
+    opening: getCheckingCashBalance(_iso(new Date(y, m - 1, d - 1))), closing: getCheckingCashBalance(period.end),
+    income, expenses, refunds, net, transfers, adjustments, shifted: counted - net,
+  }
 }
 
 function getLiquidBalance(uptoDateISO = null) {

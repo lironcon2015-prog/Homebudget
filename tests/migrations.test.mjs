@@ -79,3 +79,51 @@ test('a person mistaken for a card brand is unlinked; real and manual links stay
   deepEq(a.getTransactions().map(t => [t.id, t.ccPaymentForAccountId || null]),
     [['p', null], ['m', 'cal'], ['c', 'cal'], ['n', 'cal'], ['u', 'cal']])
 })
+
+test('transactions that share an id get one each, and the first keeps it', () => {
+  const a = app({ finTransactions: [{ id: 'x', amount: 1 }, { id: 'y', amount: 2 }, { id: 'x', amount: 3 }, { amount: 4 }] })
+  a.migrateDuplicateIds_v1()
+  const ids = a.getTransactions().map(t => t.id)
+  deepEq(ids.slice(0, 2), ['x', 'y'])
+  assert.equal(new Set(ids).size, 4)
+  assert.ok(ids.every(Boolean))
+})
+
+test('an import of thousands of rows never repeats an id', () => {
+  const a = app()
+  const ids = Array.from({ length: 20000 }, () => a.genId())
+  assert.equal(new Set(ids).size, ids.length)
+})
+
+test('old balance adjustments stop counting as income or expense', () => {
+  const a = app({
+    finAccounts: [{ id: 'chk', type: 'checking', openingBalance: 0 }],
+    finTransactions: [
+      { id: '1', accountId: 'chk', date: '2026-05-31', amount: -120, type: 'expense', balanceAdjustment: true, categoryId: 'cat_food', categorySource: 'ai',
+        notes: 'התאמת יתרה אוטומטית · <span class="cur">₪120.00</span> · 05/2026' },
+      { id: '2', accountId: 'chk', date: '2026-05-31', amount: -50, type: 'expense', balanceAdjustment: true, categoryId: 'cat_food', categorySource: 'manual' },
+      { id: '3', accountId: 'chk', date: '2026-05-31', amount: -30, type: 'expense' },
+    ],
+  })
+  a.migrateBalanceAdjustments_v1()
+  const txs = a.getTransactions()
+  deepEq(txs.map(t => t.type), ['transfer', 'expense', 'expense'])
+  assert.equal(txs[0].notes, 'התאמת יתרה אוטומטית · ₪120.00 · 05/2026')
+  assert.equal(a.txTypeLabel(txs[0]), 'התאמת יתרה')
+  assert.equal(a.txTypeLabel(txs[2]), 'הוצאה')
+  assert.equal(a.sumExpenses(txs), 80)
+  assert.equal(a.getAccountBalance('chk'), -200)       // the balance still moves
+})
+
+test('retired AI models leave a saved list, the user\'s own ones stay first', () => {
+  const list = saved => {
+    const a = app()
+    if (saved) a.localStorage.setItem('geminiModels', JSON.stringify(saved))
+    a.migrateGeminiModels_v1()
+    return a.getGeminiModels()
+  }
+  const now = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
+  deepEq(list(null), now)
+  deepEq(list(['gemini-2.5-flash', 'gemini-2.5-flash-lite']), now)
+  deepEq(list(['my-model', 'gemini-2.5-flash', 'gemini-3.6-flash']), ['my-model', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'])
+})

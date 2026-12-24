@@ -121,7 +121,10 @@ function formatDateTime(v) {
   const p = n => String(n).padStart(2, '0')
   return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}, ${p(d.getHours())}:${p(d.getMinutes())}`
 }
-function genId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6) }
+// An import creates hundreds of ids in the same millisecond: four random digits
+// gave two transactions the same id in one import out of sixteen, and deleting
+// one of them deleted both.
+function genId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 12).padEnd(10, '0') }
 
 // Escape a string for use inside a double-quoted HTML attribute. Without this,
 // vendors like 'חברה בע"מ' truncate the input value and corrupt data on save.
@@ -315,7 +318,7 @@ const DEFAULT_PROMPT = `אתה מנתח דוחות בנק ישראלים. נתח
 
 function getPrompt() { return localStorage.getItem('geminiPrompt') || DEFAULT_PROMPT }
 
-const DEFAULT_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
+const DEFAULT_GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
 function getGeminiModels() {
   try {
     const stored = JSON.parse(localStorage.getItem('geminiModels'))
@@ -626,8 +629,7 @@ function openEditModal(id) {
   // opens on what it really is, and says so.
   const type = _signedType(tx)
   const typeOptions = ['expense','income','transfer','refund'].map(tp => {
-    const lbl = { income:'הכנסה', expense:'הוצאה', transfer:'העברה', refund:'החזר' }[tp]
-    return `<option value="${tp}" ${type===tp?'selected':''}>${lbl}</option>`
+    return `<option value="${tp}" ${type===tp?'selected':''}>${txTypeLabel({ ...tx, type: tp })}</option>`
   }).join('')
   // destination account for transfers (excluding source)
   const destAccOptions = accs.filter(a => a.id !== tx.accountId).map(a =>
@@ -728,7 +730,6 @@ function openEditModal(id) {
   `
   document.getElementById('editModal').classList.add('open')
 }
-const TX_TYPE_LABELS = { income: 'הכנסה', expense: 'הוצאה', transfer: 'העברה', refund: 'החזר' }
 
 // The type a stored row is COUNTED as (core.js goes by the sign).
 function _signedType(tx) {
@@ -993,6 +994,8 @@ function saveEditModal() {
     txs[idx].notes      = document.getElementById('editNotes').value
     if (newRecurringFlag) txs[idx].recurringFlag = newRecurringFlag
     else delete txs[idx].recurringFlag
+    // Made into anything else, or given a second account, it is no longer one.
+    if (newType !== 'transfer' || destId) delete txs[idx].balanceAdjustment
     if (newType === 'transfer') {
       txs[idx].transferAccountId = destId || undefined
       // ccPaymentForAccountId follows the destination: set when it's a CC,
@@ -1696,6 +1699,50 @@ function migrateFalseCardLinks_v1() {
   localStorage.setItem('migration_false_card_links_v1', '1')
 }
 
+// Two transactions with one id: the first keeps it, the others get their own.
+function migrateDuplicateIds_v1() {
+  if (localStorage.getItem('migration_duplicate_ids_v1') === '1') return
+  const txs = getTransactions()
+  const seen = new Set()
+  let changed = 0
+  for (const t of txs) {
+    if (!t.id || seen.has(t.id)) { t.id = genId(); changed++ }
+    seen.add(t.id)
+  }
+  if (changed > 0) DB.set('finTransactions', txs)
+  localStorage.setItem('migration_duplicate_ids_v1', '1')
+}
+
+// Adjustments used to be posted as income or expense, and their notes held the
+// HTML of the amount. One the user filed under a category by hand stays counted.
+function migrateBalanceAdjustments_v1() {
+  if (localStorage.getItem('migration_balance_adjustments_v1') === '1') return
+  const txs = getTransactions()
+  let changed = 0
+  for (const t of txs) {
+    if (!t.balanceAdjustment) continue
+    if (t.notes) t.notes = t.notes.replace(/<[^>]*>/g, '')
+    if (!t.categoryId || !['manual', 'propagated'].includes(t.categorySource)) {
+      t.type = 'transfer'
+      t.categoryId = ''
+      delete t.categorySource
+    }
+    changed++
+  }
+  if (changed > 0) DB.set('finTransactions', txs)
+  localStorage.setItem('migration_balance_adjustments_v1', '1')
+}
+
+// The models Google retired leave a saved list, and the current ones join its end.
+function migrateGeminiModels_v1() {
+  if (localStorage.getItem('migration_gemini_models_v1') === '1') return
+  if (localStorage.getItem('geminiModels')) {
+    const own = getGeminiModels().filter(m => !['gemini-2.5-flash', 'gemini-2.5-flash-lite'].includes(m))
+    setGeminiModels([...new Set([...own, ...DEFAULT_GEMINI_MODELS])])
+  }
+  localStorage.setItem('migration_gemini_models_v1', '1')
+}
+
 // Reads again the bit/paybox names the old detector damaged ("מיכ כהן" for
 // מיכאל כהן). The original text is still in `description`, so most of them come
 // back; what has no description is listed in the settings for the user to fix
@@ -1764,6 +1811,9 @@ const MIGRATIONS = [
   ['migration_false_card_links_v1',               '2026-12-24', () => migrateFalseCardLinks_v1()],
   ['migration_bit_names_v1',                      '2026-12-24', () => migrateBitNames_v1()],
   ['migration_deleted_cat_refs_v1',               '2026-12-24', () => migrateDeletedCategoryRefs_v1()],
+  ['migration_duplicate_ids_v1',                  '2026-12-24', () => migrateDuplicateIds_v1()],
+  ['migration_balance_adjustments_v1',            '2026-12-24', () => migrateBalanceAdjustments_v1()],
+  ['migration_gemini_models_v1',                  '2026-12-24', () => migrateGeminiModels_v1()],
 ]
 
 function runMigrations() {

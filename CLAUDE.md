@@ -106,9 +106,9 @@ git checkout origin/main -- invest/dist invest/version.json
 - `core.js` הוא source-of-truth לחישובי הכנסות/הוצאות/יתרות. אל תספרו `amount` ישירות ב-UI — השתמשו ב-`isCountedIncome`/`isCountedExpense`/`countedExpenseAmount`/`sumIncome`/`sumExpenses`.
 - Transfers משפיעים על יתרת שני הצדדים (ראו `getAccountBalance`), אבל לא נספרים כהכנסה/הוצאה ב-P&L.
 - Refund עם `amount > 0` מקטין הוצאות, לא נספר כהכנסה.
-- UI בעברית RTL, מטבע ILS, Chart.js לגרפים, Gemini 2.5 ל-parsing של דוחות.
+- UI בעברית RTL, מטבע ILS, Chart.js לגרפים, Gemini ל-parsing של דוחות.
 - Gemini fallback cascade (`getGeminiModels()` ב-`app.js`, ניתן לעריכה בהגדרות;
-  ברירת המחדל `gemini-2.5-flash` → `gemini-2.5-flash-lite`). ראו "מפל המודלים"
+  ברירת המחדל `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite`). ראו "מפל המודלים"
   למטה — `callGemini` מנסה שוב באותו מודל לפני שהיא מדלגת.
 
 ## Design principles (not obvious from code)
@@ -222,10 +222,10 @@ rail אייקונים 96px בדסקטופ (`--sidebar-w`) שחוזר להיות 
 
 | הסעיפים | הקובץ | בעיקר כשנוגעים ב- |
 |---|---|---|
-| החזרים הם זרם שלישי (refunds) · Cross-account mirror pattern · Category flags · אחוז חיסכון אמיתי · Analysis scope ≠ Dashboard scope · נטרול קטגוריות בניתוח · יתרה מחודש קודם · רצועת המדדים בלוח הבקרה | `docs/dev/calculations.md` | `core.js`, `dashboard.js`, `analysis.js`, `budget.js`, `reports.js` — כל חישוב של הכנסה, הוצאה, יתרה או חיסכון |
+| החזרים הם זרם שלישי (refunds) · Cross-account mirror pattern · Category flags · אחוז חיסכון אמיתי · Analysis scope ≠ Dashboard scope · נטרול קטגוריות בניתוח · יתרה מחודש קודם · רצועת המדדים בלוח הבקרה · דוח התזרים · התאמת יתרה | `docs/dev/calculations.md` | `core.js`, `dashboard.js`, `analysis.js`, `budget.js`, `reports.js` — כל חישוב של הכנסה, הוצאה, יתרה או חיסכון |
 | Import = reconciliation · פורמט מדד התשלומים · תשלומים — מחזור החיוב · שיוך ידני לחודש (`monthOverride`) · date מול billingMonth · כשאין מזהה בדוח · `txmExplain` · תבניות קיימות · זיהוי חשבון מהדוח | `docs/dev/import.md` | `import.js`, `source.js`, `txmatch.js`, `detect.js`, `transactions.js`, `templates.js`, `getTxEffectiveMonth` |
 | עסקאות חשודות | `docs/dev/anomalies.md` | `anomalies.js`, `tests/anomalies.test.mjs` |
-| Property documents · חיפוש מסמכים · שיוך מסמך לתשלום | `docs/dev/property-docs.md` | `propertyDocs.js`, `property.js`, `drive.js` |
+| Property documents · חיפוש מסמכים · שיוך מסמך לתשלום · תשלומים ומשכנתא | `docs/dev/property-docs.md` | `propertyDocs.js`, `property.js`, `drive.js` |
 | דוחות — שתי ספריות SheetJS · PDF — כותרת | `docs/dev/reports.md` | `reports.js`, ייצוא Excel ו-PDF |
 
 ## Testing

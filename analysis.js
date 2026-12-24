@@ -519,30 +519,22 @@ ${refRow}
 }
 
 function _renderCashFlowStatement(all, period, exclActive) {
-  const periodTx = filterByEffectivePeriod(all, period)
-  // Local-time date math — new Date('YYYY-MM-DD') parses as UTC midnight and
-  // can land on the wrong calendar day in negative-offset timezones.
-  const [psY, psM, psD] = period.start.split('-').map(Number)
-  const dayBefore = _iso(new Date(psY, psM - 1, psD - 1))
-  // Use checking+cash balance only (reliable, mirrors imported bank data).
-  const startBal = getCheckingCashBalance(dayBefore)
-  const endBal   = getCheckingCashBalance(period.end)
-  const income   = sumIncome(periodTx)
-  const expense  = sumExpenses(periodTx)
-  // Own line, not netted into the expense row: the expense row is what left the
-  // account this period, the refund row is what came back into it. Both sides
-  // are real cash movements, so the statement still reconciles to the balances.
-  const refunds  = sumRefunds(periodTx)
-  const netOp    = income - expense + refunds
-
+  // Checking + cash only: those balances mirror imported bank data. Refunds have
+  // a line of their own — both sides are real cash movements.
+  const f = cashFlow(all, period)
+  const line = (label, amount, cls = '') => Math.abs(amount) < .005 ? ''
+    : `<div class="cf-row ${cls}"><span>${label}</span><span>${formatCurrency(amount, { sign: true })}</span></div>`
   document.getElementById('cashFlowStatement').innerHTML = `
-    <div class="cf-row"><span>יתרת עו"ש/מזומן פותחת (${formatDate(period.start)})</span><span style="font-weight:700">${formatCurrency(startBal)}</span></div>
-    <div class="cf-row cf-income"><span>+ הכנסות</span><span>${formatCurrency(income)}</span></div>
-    <div class="cf-row cf-expense"><span>− הוצאות</span><span>${formatCurrency(expense)}</span></div>
-    ${refunds > 0 ? `<div class="cf-row cf-refund"><span>+ החזרים</span><span>${formatCurrency(refunds)}</span></div>` : ''}
-    <div class="cf-row cf-net"><span>תזרים תפעולי נטו</span><span>${formatCurrency(netOp, { sign: true })}</span></div>
-    <div class="cf-row cf-total"><span>יתרת עו"ש/מזומן סוגרת (${formatDate(period.end)})</span><span>${formatCurrency(endBal)}</span></div>
-    ${exclActive ? '<p class="cf-note">תזרים מזומנים מוצג ללא נטרול — היתרות הן כסף שבאמת יצא ונכנס.</p>' : ''}
+    <div class="cf-row"><span>יתרת עו"ש ומזומן בתחילת התקופה, ${formatDate(period.start)}</span><span style="font-weight:700">${formatCurrency(f.opening)}</span></div>
+    <div class="cf-row cf-income"><span>הכנסות</span><span>${formatCurrency(f.income, { sign: true })}</span></div>
+    <div class="cf-row cf-expense"><span>הוצאות</span><span>${formatCurrency(-f.expenses)}</span></div>
+    ${line('החזרים', f.refunds, 'cf-refund')}
+    <div class="cf-row cf-net"><span>הכנסות פחות הוצאות</span><span>${formatCurrency(f.net, { sign: true })}</span></div>
+    ${line('העברות בין חשבונות', f.transfers)}
+    ${line('התאמות יתרה', f.adjustments)}
+    ${line('עסקאות ששויכו לחודש אחר', f.shifted)}
+    <div class="cf-row cf-total"><span>יתרת עו"ש ומזומן בסוף התקופה, ${formatDate(period.end)}</span><span>${formatCurrency(f.closing)}</span></div>
+    ${exclActive ? '<p class="cf-note">הקטגוריות שהוצאת מהניתוח נספרות כאן, כי היתרות הן כסף שיצא ונכנס בפועל.</p>' : ''}
   `
 }
 
@@ -875,7 +867,7 @@ async function sendChat() {
 
 function _buildChatContext(question) {
   const today = new Date()
-  const todayIso = today.toISOString().slice(0, 10)
+  const todayIso = _iso(today)
   const period = getActivePeriod()
   const all = getTransactions()
   const cats = getCategories()
@@ -940,7 +932,7 @@ function _buildChatContext(question) {
   })
 
   const cutoff = new Date(today.getFullYear(), today.getMonth(), today.getDate() - windowDays)
-  const cutoffIso = cutoff.toISOString().slice(0, 10)
+  const cutoffIso = _iso(cutoff)
   const recentRaw = all.filter(t => t.date && t.date >= cutoffIso && t.type !== 'transfer')
   const recent = recentRaw
     .filter(t => !shouldDropCcLump(t))
