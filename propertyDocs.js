@@ -936,15 +936,33 @@ async function propDocDownload(id) {
 async function propDocDelete(id) {
   const d = getPropertyDocs().find(x => x.id === id)
   if (!d) return
-  if (!await confirmDialog(`למחוק את "${_pdDisplayName(d)}"? הקובץ יימחק לצמיתות מהמכשיר${d.driveFileId ? ' ומ-Drive' : ''}.`, { danger: true, confirmText: 'מחק' })) return
+  const online = typeof _driveToken !== 'undefined' && _driveToken && navigator.onLine
+  const where = !d.driveFileId ? '' : online ? ' ומ-Drive' : '. העותק ב-Drive יימחק בחיבור הבא'
+  if (!await confirmDialog(`למחוק את "${_pdDisplayName(d)}"? הקובץ יימחק לצמיתות מהמכשיר${where}.`, { danger: true, confirmText: 'מחק' })) return
   savePropertyDocs(getPropertyDocs().filter(x => x.id !== id))
   if (d.gmailMsgId) _pdGmailTombstone(d)
   try { await _pdDeleteFile(id) } catch (e) { console.warn('blob delete failed:', e) }
-  if (d.driveFileId && typeof _driveToken !== 'undefined' && _driveToken) {
-    try { await _driveReq('DELETE', `https://www.googleapis.com/drive/v3/files/${d.driveFileId}`) }
-    catch (e) { console.warn('drive delete failed:', e) }
+  if (d.driveFileId) {
+    localStorage.setItem(PROPDOC_TRASH_KEY, JSON.stringify([..._pdDriveTrash(), d.driveFileId]))
+    if (online) await _pdEmptyDriveTrash()
   }
   _pdRerender()
+}
+
+// Files whose document was deleted here and whose cloud copy still has to go.
+// A failed or offline deletion used to leave the scan in Drive without a word.
+const PROPDOC_TRASH_KEY = 'finPropDocDriveTrash'
+function _pdDriveTrash() {
+  try { return JSON.parse(localStorage.getItem(PROPDOC_TRASH_KEY)) || [] } catch { return [] }
+}
+async function _pdEmptyDriveTrash() {
+  for (const fileId of _pdDriveTrash()) {
+    try {
+      const r = await _driveReq('DELETE', `https://www.googleapis.com/drive/v3/files/${fileId}`)
+      if (!r.ok && r.status !== 404) break        // 404: already gone
+    } catch (e) { console.warn('drive delete failed:', e); break }
+    localStorage.setItem(PROPDOC_TRASH_KEY, JSON.stringify(_pdDriveTrash().filter(id => id !== fileId)))
+  }
 }
 
 // ===== DRIVE FILE SYNC =====
@@ -986,6 +1004,7 @@ async function _pdDriveUploadDoc(d, blob) {
 async function propDocSyncDrive() {
   if (_pdDriveSyncBusy) return
   if (typeof _driveToken === 'undefined' || !_driveToken || !navigator.onLine) return
+  await _pdEmptyDriveTrash()
   const pending = getPropertyDocs().filter(d => !d.driveFileId && _pdHasLocal(d.id))
   if (!pending.length) return
   _pdDriveSyncBusy = true

@@ -291,6 +291,9 @@ html.m-ui .prop-summary-grid { display: grid; grid-template-columns: 1fr 1fr; ga
 html.m-ui .prop-summary-card {
   background: var(--bg-surface); border: 1px solid rgba(255,255,255,.06); border-radius: 14px; padding: .75rem .7rem;
 }
+html.m-ui .prop-late-card { border-color: var(--expense); background: var(--expense-bg); }
+/* no half-empty last row */
+html.m-ui .prop-summary-grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 html.m-ui .prop-summary-label { font-size: .72rem; }
 html.m-ui .prop-summary-val { font-size: 1.05rem; font-weight: 800; }
 html.m-ui .prop-summary-sub { font-size: .66rem; }

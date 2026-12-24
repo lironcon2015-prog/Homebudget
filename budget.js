@@ -41,7 +41,7 @@ function getBudgets() { return DB.get('finBudgets', []) }
 function saveBudgets(b) { DB.set('finBudgets', b) }
 
 function getBudgetsForMonth(monthKey) {
-  return getBudgets().filter(b => b.monthKey === monthKey)
+  return getBudgets().filter(b => b.monthKey === monthKey && _budgetCategoryProxy(b.categoryId))
 }
 
 function migrateBudgetType_v1() {

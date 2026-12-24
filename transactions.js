@@ -603,14 +603,11 @@ async function bulkDelete() {
   const ids = [..._txSelected]
   if (!ids.length) return
   if (!await confirmDialog(`למחוק ${ids.length} עסקאות?`, { danger: true, confirmText: 'מחק' })) return
-  const snapshot = getTransactions().slice()
-  DB.set('finTransactions', getTransactions().filter(t => !_txSelected.has(t.id)))
+  const undo = undoable(['finTransactions'], () => DB.set('finTransactions', getTransactions().filter(t => !_txSelected.has(t.id))))
   _txSelected.clear(); _txSelectMode = false
   _drawTxTable(); _renderTxSelectToolbar()
   if (typeof renderDashboard === 'function') renderDashboard()
-  toast(`${ids.length} עסקאות נמחקו`, { type: 'success', action: { label: 'בטל', onClick: () => {
-    DB.set('finTransactions', snapshot); _drawTxTable(); if (typeof renderDashboard === 'function') renderDashboard()
-  } } })
+  toast(countOf(ids.length, 'עסקה אחת נמחקה', 'עסקאות נמחקו'), { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 function bulkRecategorize() {

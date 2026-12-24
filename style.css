@@ -858,10 +858,13 @@ select option { background-color: #141417; color: var(--text-primary); }
   align-items: center; 
   gap: 1.5rem; 
   box-shadow: 0 10px 25px rgba(0,0,0,0.5);
-  transition: bottom 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  visibility: hidden;      /* off screen is not enough: it peeked in and took the focus */
+  transition: bottom 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275), visibility 0s 0.4s;
 }
 .update-toast.show { 
   bottom: 2rem; 
+  visibility: visible;
+  transition-delay: 0s;
 }
 .update-toast button {
   background: var(--accent); 
@@ -1729,11 +1732,15 @@ select option { background-color: #141417; color: var(--text-primary); }
 }
 
 /* ===== PROPERTY / MORTGAGE SCREEN ===== */
+#propertyBody { display: flex; flex-direction: column; gap: 1.25rem; }
+#propertyBody > .prop-summary-grid { margin: 0; }
+/* a folded card is its title and nothing else */
+#screen-property .card-title:last-child, #screen-property .card-title:has(+ div:empty) { margin-bottom: 0; }
 .prop-setup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .9rem; }
 .prop-setup-grid .form-row { display: flex; flex-direction: column; gap: .35rem; }
 
 .prop-summary-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  display: grid; grid-template-columns: repeat(3, 1fr);
   gap: .85rem; margin: 1rem 0 1.25rem;
 }
 .prop-summary-card {
@@ -1745,6 +1752,8 @@ select option { background-color: #141417; color: var(--text-primary); }
 .prop-summary-val   { font-size: 1.25rem; font-weight: 700; }
 .prop-summary-sub   { font-size: .75rem; color: var(--text-muted); }
 .prop-next-card     { border-color: rgba(59, 130, 246, .35); background: rgba(59, 130, 246, .07); }
+/* late money first */
+.prop-late-card     { border-color: var(--expense); background: var(--expense-bg); order: -1; }
 .prop-next-date     { font-size: 1rem; font-weight: 600; }
 .prop-next-amt      { font-size: 1.1rem; font-weight: 700; color: var(--expense); }
 

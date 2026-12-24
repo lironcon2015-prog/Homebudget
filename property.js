@@ -31,7 +31,7 @@ function _propTypeText(row) {
 }
 
 function getProperty() {
-  return DB.get('finProperty', { name: 'דירה בנתניה', signedAt: '', basePrice: 0, mortgageCategoryId: '', additionalCosts: [] })
+  return DB.get('finProperty', { name: 'הנכס שלי', signedAt: '', basePrice: 0, mortgageCategoryId: '', additionalCosts: [] })
 }
 function saveProperty(p) { DB.set('finProperty', p) }
 
@@ -67,19 +67,22 @@ function _propertyTotals() {
   const equityRatio     = denominator > 0 ? totalEquity / denominator : 0
   const remaining       = totalDue - totalPaid
   
+  // Oldest first: a payment that is late comes before the one that is next.
   const today = _iso(new Date())
-  const unpaid = pays.filter(x => !x.paidDate && (Number(x.amount) || 0) > 0)
-  const future = unpaid.filter(x => x.dueDate && x.dueDate >= today).sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-  const overdue = unpaid.filter(x => x.dueDate && x.dueDate < today).sort((a, b) => b.dueDate.localeCompare(a.dueDate))
-  const nextPayment = future[0] || overdue[0] || null
-  
-  return { p, pays, totalDue, totalPaid, totalEquity, totalMortgage, equityRatio, remaining, nextPayment }
+  const open = pays.filter(x => !_propIsPaid(x) && x.dueDate && (Number(x.amount) || 0) > 0)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+  const overdue = open.filter(x => x.dueDate < today)
+  const nextPayment = open.find(x => x.dueDate >= today) || null
+
+  return { p, pays, totalDue, totalPaid, totalEquity, totalMortgage, equityRatio, remaining, nextPayment, overdue }
 }
+
+// Either an amount or a date says that a row was paid; people fill in only one.
+function _propIsPaid(row) { return (Number(row.paidAmount) || 0) > 0 || !!row.paidDate }
 
 function _propertyStatus(row) {
   const today = _iso(new Date())
-  const paid = (Number(row.paidAmount) || 0) > 0 && row.paidDate
-  if (paid) return { key: 'paid', label: 'שולם', cls: 'prop-st-paid' }
+  if (_propIsPaid(row)) return { key: 'paid', label: 'שולם', cls: 'prop-st-paid' }
   if (!row.dueDate) return { key: 'tba', label: 'ללא מועד', cls: 'prop-st-tba' }
   if (row.dueDate < today) return { key: 'overdue', label: 'מאחר', cls: 'prop-st-overdue' }
   // 30-day window for "upcoming"
@@ -115,14 +118,48 @@ function _mortgagePaid(catId) {
   const list = _mortgagePaymentList(catId)
   const total = list.reduce((s, x) => s + (Number(x.amount) || 0), 0)
   const count = list.length
-  const now = new Date()
-  const threeMoAgo = _iso(new Date(now.getFullYear(), now.getMonth() - 3, 1))
-  const recent = list.filter(x => x.date >= threeMoAgo)
-  const monthlyAvg = recent.length > 0 ? recent.reduce((s, x) => s + x.amount, 0) / 3 : 0
+  // The average of the last three whole months, or of fewer when the payments
+  // began later. This month is counted only when there is nothing before it.
+  const now = _iso(new Date()).slice(0, 7)
+  const before = list.filter(x => x.date.slice(0, 7) < now && x.date.slice(0, 7) >= shiftMonth(now, -3))
+  const recent = before.length ? before : list.filter(x => x.date.slice(0, 7) === now)
+  let avgMonths = 1
+  if (before.length) while (avgMonths < 3 && list.some(x => x.date.slice(0, 7) < shiftMonth(now, -avgMonths))) avgMonths++
+  const monthlyAvg = recent.reduce((s, x) => s + x.amount, 0) / avgMonths
   const recurringMonthly = !catId ? 0 : (typeof getRecurring === 'function' ? getRecurring() : [])
     .filter(r => r.categoryId === catId && r.smoothedMonthly < 0)
     .reduce((s, r) => s + Math.abs(r.smoothedMonthly), 0)
-  return { total, count, monthlyAvg, recurringMonthly, list }
+  const monthlyNote = recurringMonthly > 0 ? 'מזיהוי הוצאה קבועה'
+    : !recent.length ? '' : avgMonths === 1 ? 'לפי חודש אחד' : `ממוצע ${avgMonths} חודשים`
+  return { total, count, monthly: recurringMonthly || monthlyAvg, monthlyNote, list }
+}
+
+// What is still owed to the bank, and for how many more months. With the
+// interest rate: every draw and every payment on its own day, and the interest
+// between them. Without it only the payments can be deducted, which is less than
+// what is owed, because part of each payment was interest.
+function _mortgageBalance(t, mort) {
+  const rate = (Number(t.p.mortgageRate) || 0) / 100
+  if (!rate) {
+    const left = Math.max(0, t.totalMortgage - mort.total)
+    return { left, rate, months: mort.monthly > 0 ? Math.ceil(left / mort.monthly) : null }
+  }
+  const today = _iso(new Date())
+  const events = t.pays.filter(x => Number(x.mortgage) > 0).map(x => ({ date: x.paidDate || x.dueDate || '', amount: Number(x.mortgage) }))
+    .concat(mort.list.map(x => ({ date: x.date, amount: -x.amount })))
+    .filter(e => e.date <= today).sort((a, b) => a.date.localeCompare(b.date))
+  let left = 0, at = events.find(e => e.date)?.date || today
+  for (const e of [...events, { date: today, amount: 0 }]) {
+    if (e.date) {
+      left += left * rate * (new Date(e.date) - new Date(at)) / (365 * 86400000)
+      at = e.date
+    }
+    left += e.amount
+  }
+  left = Math.max(0, left)
+  const interest = left * rate / 12
+  const months = mort.monthly > interest ? Math.ceil(-Math.log(1 - interest / mort.monthly) / Math.log(1 + rate / 12)) : null
+  return { left, rate, months }
 }
 
 // ===== RENDER =====
@@ -134,15 +171,12 @@ function renderProperty() {
   const p = t.p
   const cats = (typeof getCategoriesSorted === 'function' ? getCategoriesSorted() : []).filter(c => c.type === 'expense')
   const mort = _mortgagePaid(p.mortgageCategoryId)
-  const mortgageRemaining = Math.max(0, t.totalMortgage - mort.total)
-  const monthsLeft = mort.recurringMonthly > 0 ? mortgageRemaining / mort.recurringMonthly : null
 
   // Hero cards first — the numbers are what the screen is for. The setup card
   // is a set-once form, so it sits folded near the bottom (above documents).
   container.innerHTML = `
-    ${_propSummaryCards(t)}
-    ${_propPaymentsTable(t)}
-    ${_propMortgageCard(t, mort, mortgageRemaining, monthsLeft, p)}
+    ${_propIsEmpty(t) ? _propEmptyCard() : _propSummaryCards(t) + _propPaymentsTable(t)}
+    ${_propIsEmpty(t) && !mort.count ? '' : _propMortgageCard(t, mort, p)}
     ${_propExtraCostsCard(p, cats)}
     ${_propSetupCard(p, cats)}
     ${_propDocsCard()}
@@ -186,10 +220,11 @@ function propToggleSetupCard(force) {
   renderProperty()
 }
 
-function openPropertySetup() {
+function openPropertySetup(focusId = '') {
   propToggleSetupCard(true)
   const el = document.getElementById('propSetupCard')
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true })
 }
 
 function _propSetupCard(p, cats) {
@@ -199,8 +234,8 @@ function _propSetupCard(p, cats) {
     
   const costsHtml = (p.additionalCosts || []).map((c, i) => `
     <div style="display:flex; gap:0.5rem; margin-bottom: 0.35rem; align-items:center;">
-      <input type="text" class="form-input" placeholder="שם העלות (למשל: מס רכישה / עו''ד)" value="${c.name.replace(/"/g,'&quot;')}" onchange="updatePropCost(${i}, 'name', this.value)">
-      <input type="number" class="form-input" placeholder="סכום" value="${c.amount ? c.amount : ''}" onchange="updatePropCost(${i}, 'amount', this.value)" style="width: 110px;">
+      <input type="text" class="form-input" placeholder="למשל מס רכישה" aria-label="שם העלות" value="${escAttr(c.name || '')}" onchange="updatePropCost(${i}, 'name', this.value)">
+      <input type="number" class="form-input" placeholder="סכום" aria-label="סכום העלות" value="${c.amount ? c.amount : ''}" onchange="updatePropCost(${i}, 'amount', this.value)" style="width: 110px;">
       <button class="btn-ghost" onclick="removePropCost(${i})" style="padding: 0.2rem 0.5rem; color: var(--expense);" title="מחק עלות">✕</button>
     </div>
   `).join('')
@@ -221,8 +256,10 @@ function _propSetupCard(p, cats) {
           <input type="text" inputmode="numeric" value="${p.marketValue ? Number(p.marketValue).toLocaleString('en-US') : ''}" onfocus="this.value=this.value.replace(/,/g,'')" onblur="this.value=Number(this.value.replace(/,/g,'')||0).toLocaleString('en-US'); onPropertyMetaChange('marketValue', this.value.replace(/,/g,''))" class="form-input" style="direction:ltr;text-align:left" placeholder="0"></label>
         <label class="form-row"><span class="form-label">קטגוריית תשלומי משכנתא חודשיים</span>
           <select onchange="onPropertyMetaChange('mortgageCategoryId', this.value)" class="form-input">${catOpts}</select></label>
+        <label class="form-row"><span class="form-label">ריבית שנתית ממוצעת על המשכנתא, באחוזים</span>
+          <input type="number" inputmode="decimal" min="0" max="30" step="0.01" id="propMortgageRate" value="${p.mortgageRate || ''}" onchange="onPropertyMetaChange('mortgageRate', this.value)" class="form-input" style="direction:ltr;text-align:left" placeholder="4.5"></label>
         
-        <label class="form-row" style="grid-column: 1 / -1; margin-top:0.5rem; background: var(--bg-elevated); padding: 0.8rem; border-radius: 8px;">
+        <div class="form-row" style="grid-column: 1 / -1; margin-top:0.5rem; background: var(--bg-elevated); padding: 0.8rem; border-radius: 8px;">
           <span class="form-label" style="display:flex; justify-content:space-between; margin-bottom:0.75rem;">
             <span>עלויות נוספות לנכס (מס רכישה, עו"ד, תיווך, שמאי וכו')</span>
             <button class="btn-ghost" onclick="addPropCost()" style="font-size:0.75rem; padding: 0.15rem 0.5rem;">+ הוסף עלות</button>
@@ -230,7 +267,7 @@ function _propSetupCard(p, cats) {
           <div id="propAdditionalCosts">
             ${costsHtml || '<span style="font-size:0.8rem;color:var(--text-muted);">לא הוגדרו עלויות נוספות</span>'}
           </div>
-        </label>
+        </div>
         
         <label class="form-row" style="grid-column: 1 / -1"><span class="form-label">הערות כלליות לנכס</span>
           <textarea rows="2" onchange="onPropertyMetaChange('notes', this.value)" class="form-input" placeholder="הערות לעצמך — קומה, מ״ר, חניות, מחסן…">${escHtml(p.notes||'')}</textarea></label>
@@ -254,19 +291,40 @@ function _propSetupCard(p, cats) {
     </div>`
 }
 
+// Nothing entered yet: say what the screen is for instead of a row of zeros.
+function _propIsEmpty(t) { return !t.pays.length && !t.totalDue }
+function _propEmptyCard() {
+  return `<div class="card">${emptyStateHTML({
+    icon: uiIcon('home', 30),
+    title: 'מעקב אחרי רכישת דירה',
+    text: 'מזינים את מחיר הדירה ואת לוח התשלומים, והמסך מראה כמה שולם, כמה נשאר ומתי התשלום הבא.',
+    actions: [
+      { label: 'פרטי הנכס', onclick: 'openPropertySetup()', primary: true },
+      { label: 'הוסף תשלום', onclick: 'addPropertyPayment()' },
+      { label: 'ייבוא לוח תשלומים מאקסל', onclick: "document.getElementById('propXlsxInput').click()" },
+    ],
+  })}</div>`
+}
+
 function _propSummaryCards(t) {
   const ratioPct = (t.equityRatio * 100).toFixed(1)
+  const financed = t.totalEquity + t.totalMortgage > 0
   const paidPct = t.totalDue > 0 ? Math.min(100, (t.totalPaid / t.totalDue) * 100) : 0
-  const next = t.nextPayment
+  const late = t.overdue.length
+  const next = t.overdue[0] || t.nextPayment
+  const today = _iso(new Date())
   const nextLine = next
     ? `<div class="prop-next-date">${formatDate(next.dueDate)}</div>
        <div class="prop-next-amt">${formatCurrency(next.amount)}</div>
-       ${next.paymentNumber ? `<div style="font-size:.75rem;color:var(--text-muted)">תשלום #${next.paymentNumber}</div>` : ''}`
+       <div class="prop-summary-sub">${late
+         ? `באיחור של ${countOf(Math.round((new Date(today) - new Date(next.dueDate)) / 86400000), 'יום אחד', 'ימים')}${late > 1 ? `, ועוד ${countOf(late - 1, 'תשלום אחד', 'תשלומים')} באיחור` : ''}`
+         : next.paymentNumber ? `תשלום ${next.paymentNumber}` : ''}</div>
+       ${late && t.nextPayment ? `<div class="prop-summary-sub">הבא אחריו: ${formatDate(t.nextPayment.dueDate)}</div>` : ''}`
     : `<div class="prop-next-date" style="color:var(--text-muted)">אין תשלום פתוח</div>`
   return `
     <div class="prop-summary-grid">
       <div class="prop-summary-card prop-card-clickable" onclick="openPropertySetup()" title="לחץ לעדכון פרטי הנכס">
-        <div class="prop-summary-label">מחיר כולל (כולל מיסים וע.נוספות)</div>
+        <div class="prop-summary-label">מחיר כולל, עם מסים ועלויות</div>
         <div class="prop-summary-val">${formatCurrency(t.totalDue)}</div>
         <div class="prop-summary-sub">מחיר חוזה בסיס: ${formatCurrency(Number(t.p.basePrice) || 0)}</div>
       </div>
@@ -283,15 +341,15 @@ function _propSummaryCards(t) {
       <div class="prop-summary-card">
         <div class="prop-summary-label">הון עצמי</div>
         <div class="prop-summary-val">${formatCurrency(t.totalEquity)}</div>
-        <div class="prop-summary-sub">${ratioPct}% מהמימון ששולם</div>
+        <div class="prop-summary-sub">${financed ? `${ratioPct}% ממה ששולם` : ''}</div>
       </div>
       <div class="prop-summary-card">
         <div class="prop-summary-label">משכנתא</div>
         <div class="prop-summary-val">${formatCurrency(t.totalMortgage)}</div>
-        <div class="prop-summary-sub">${(100 - parseFloat(ratioPct)).toFixed(1)}% מהמימון ששולם</div>
+        <div class="prop-summary-sub">${financed ? `${(100 - parseFloat(ratioPct)).toFixed(1)}% ממה ששולם` : ''}</div>
       </div>
-      <div class="prop-summary-card prop-next-card">
-        <div class="prop-summary-label">תשלום הבא</div>
+      <div class="prop-summary-card prop-next-card${late ? ' prop-late-card' : ''}">
+        <div class="prop-summary-label">${late ? 'תשלום באיחור' : 'התשלום הבא'}</div>
         ${nextLine}
       </div>
     </div>`
@@ -335,11 +393,10 @@ function _propFoldTitle(open, label, onclick) {
 function _propPaymentsTable(t) {
   const sorted = t.pays.slice().sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''))
   const rows = sorted.length === 0
-    ? `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:2rem">אין תשלומים. הוסף שורה ↑</td></tr>`
+    ? `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:2rem">עוד אין תשלומים</td></tr>`
     : !_propPaysOpen
-      ? (t.nextPayment
-          ? _propRow(t.nextPayment)
-          : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:1rem">אין תשלום פתוח</td></tr>`)
+      ? ([...t.overdue, t.nextPayment].filter(Boolean).map(_propRow).join('')
+          || `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:1rem">אין תשלום פתוח</td></tr>`)
       : sorted.map(_propRow).join('')
 
   const totalsRow = `
@@ -371,23 +428,11 @@ function _propPaymentsTable(t) {
           ${totalsRow}
         </tbody>
       </table>
-      ${!_propPaysOpen && sorted.length > 1 ? `<div style="font-size:.75rem;color:var(--text-muted);margin-top:.4rem">מוצג התשלום הבא בלבד — <a style="cursor:pointer;text-decoration:underline" onclick="propTogglePaysCard()">הצג את כל ${sorted.length} התשלומים</a></div>` : ''}
+      ${!_propPaysOpen && sorted.length > 1 ? `<div style="font-size:.75rem;color:var(--text-muted);margin-top:.4rem">${t.overdue.length ? 'מוצגים תשלומים באיחור והתשלום הבא.' : 'מוצג רק התשלום הבא.'} <button class="link-btn" onclick="propTogglePaysCard()">הצג את כל ${sorted.length} התשלומים</button></div>` : ''}
       <div style="font-size:.75rem;color:var(--text-muted);margin-top:.6rem">
-        לחץ על שורה לעריכה. בהזנת "שולם בפועל" + "הון עצמי" — חלק המשכנתא מחושב אוטומטית.
+        לחיצה על שורה פותחת אותה לעריכה. אחרי הזנת "שולם בפועל" ו"הון עצמי", חלק המשכנתא מחושב לבד.
       </div>
     </div>`
-}
-
-async function editPropertyNote(id) {
-  const list = getPropertyPayments()
-  const row = list.find(x => x.id === id)
-  if (!row) return
-  const newNote = await promptDialog('הזן הערה לשורה זו (השאר ריק כדי למחוק):', { defaultValue: row.notes || '', multiline: true, title: 'הערה לשורה' })
-  if (newNote !== null) {
-    row.notes = newNote.trim()
-    savePropertyPayments(list)
-    renderProperty()
-  }
 }
 
 function _propRow(row) {
@@ -440,9 +485,19 @@ function _ensurePropDrawer() {
   return el
 }
 
+// "Add payment" stores the row at once so that it can be edited in place; one
+// that was closed without a single detail is taken out again.
+function _propDropBlank(id) {
+  const row = getPropertyPayments().find(x => x.id === id)
+  if (!row || row.dueDate || _propIsPaid(row) || row.amount || row.equity || row.mortgage || row.notes) return
+  if (propDocCountForPayment(id)) return
+  savePropertyPayments(getPropertyPayments().filter(x => x.id !== id))
+}
+
 function openPropDrawer(id) {
   const row = getPropertyPayments().find(x => x.id === id)
   if (!row) return
+  if (_propDrawerRowId && _propDrawerRowId !== id) _propDropBlank(_propDrawerRowId)
   _propDrawerRowId = id
   const el = _ensurePropDrawer()
   el.innerHTML = _propDrawerHtml(row)
@@ -453,7 +508,7 @@ function openPropDrawer(id) {
 function closePropDrawer() {
   const el = document.getElementById('propDrawer')
   if (el) el.classList.remove('open')
-  if (_propDrawerRowId) { _propDrawerRowId = null; renderProperty() }
+  if (_propDrawerRowId) { _propDropBlank(_propDrawerRowId); _propDrawerRowId = null; renderProperty() }
 }
 
 function openPropDrawerNext() {
@@ -538,43 +593,42 @@ function _syncPropDrawer() {
   if (docsEl) docsEl.innerHTML = _propDrawerDocsHtml(_propDrawerRowId)
 }
 
-function _propMortgageCard(t, mort, mortgageRemaining, monthsLeft, p) {
+function _propMortgageCard(t, mort, p) {
   const cat = p.mortgageCategoryId ? getCategoryById(p.mortgageCategoryId) : null
-  const paidPct = t.totalMortgage > 0 ? Math.min(100, (mort.total / t.totalMortgage) * 100) : 0
-  const monthsLine = monthsLeft != null && isFinite(monthsLeft) && monthsLeft > 0
-    ? `<div class="prop-summary-sub">~${Math.round(monthsLeft)} חודשים בקצב הנוכחי</div>`
-    : ''
+  const { left, rate, months } = _mortgageBalance(t, mort)
+  const paidPct = t.totalMortgage > 0 ? Math.min(100, Math.max(0, (1 - left / t.totalMortgage) * 100)) : 0
+  const monthsLine = left > 0 && months ? `<div class="prop-summary-sub">עוד ${months < 24 ? `כ-${countOf(months, 'חודש אחד', 'חודשים')}` : `כ-${Math.round(months / 12)} שנים`} בקצב הנוכחי</div>` : ''
   const subline = cat
-    ? `מבוסס על קטגוריה: <b>${catIconHTML(cat)} ${escHtml(cat.name)}</b> + רישומים ידניים. לא כולל את תשלומי הרכישה למעלה.`
-    : 'בחר קטגוריה בכרטיס "פרטי הנכס" כדי לשלב גם החזרים אוטומטיים ממסך ההוצאות. ניתן להזין רישומים ידניים בכל מקרה.'
+    ? `מחושב מהקטגוריה <b>${catIconHTML(cat)} ${escHtml(cat.name)}</b> ומהרישומים הידניים. לא כולל את תשלומי הרכישה שלמעלה.`
+    : 'בחירת קטגוריה בפרטי הנכס מוסיפה לכאן את התשלומים מתוך העסקאות. אפשר גם לרשום תשלומים ידנית.'
   return `
     <div class="card">
       <div class="card-title" style="display:flex;justify-content:space-between;align-items:center">
-        <span>תשלומי משכנתא חודשיים (לבנק)</span>
+        <span>תשלומי משכנתא חודשיים לבנק</span>
         <button class="btn-ghost" onclick="openMortgagePaidModal()" style="font-size:.85rem;padding:.4rem .9rem">פירוט תשלומים</button>
       </div>
       <div style="font-size:.85rem;color:var(--text-muted);margin-bottom:.75rem">${subline}</div>
       <div class="prop-summary-grid">
-        <div class="prop-summary-card prop-card-clickable" onclick="openMortgagePaidModal()" title="לחץ לראות את כל התשלומים">
-          <div class="prop-summary-label">סך ששולם עד היום ↗</div>
+        <div class="prop-summary-card prop-card-clickable" onclick="openMortgagePaidModal()" title="הצג את כל התשלומים">
+          <div class="prop-summary-label">שולם לבנק עד היום ↗</div>
           <div class="prop-summary-val expense-color">${formatCurrency(mort.total)}</div>
-          <div class="prop-summary-sub">${mort.count} תשלומים</div>
+          <div class="prop-summary-sub">${mort.count ? countOf(mort.count, 'תשלום אחד', 'תשלומים') : 'עוד לא נרשמו תשלומים'}</div>
         </div>
         <div class="prop-summary-card">
-          <div class="prop-summary-label">החזר חודשי שקול</div>
-          <div class="prop-summary-val">${formatCurrency(mort.recurringMonthly || mort.monthlyAvg)}</div>
-          <div class="prop-summary-sub">${mort.recurringMonthly > 0 ? 'מזיהוי הוצאה קבועה' : 'ממוצע 3 חודשים'}</div>
+          <div class="prop-summary-label">החזר חודשי</div>
+          <div class="prop-summary-val">${formatCurrency(mort.monthly)}</div>
+          <div class="prop-summary-sub">${mort.monthlyNote}</div>
         </div>
         <div class="prop-summary-card">
-          <div class="prop-summary-label">יתרת קרן (ללא ריבית)</div>
-          <div class="prop-summary-val">${formatCurrency(mortgageRemaining)}</div>
-          <div class="prop-progress-track"><div class="prop-progress-fill" style="width:${paidPct}%"></div></div>
+          <div class="prop-summary-label">${rate ? 'יתרת המשכנתא' : 'יתרה בלי ריבית'}</div>
+          <div class="prop-summary-val">${formatCurrency(left)}</div>
+          <div class="prop-progress-track"><div class="prop-progress-fill" style="width:${paidPct.toFixed(1)}%"></div></div>
           ${monthsLine}
         </div>
       </div>
-      <div style="font-size:.75rem;color:var(--text-muted);margin-top:.6rem">
-        "יתרת קרן" היא אומדן גס — היא לא מפרידה בין קרן לריבית. לחישוב מדויק נדרש לוח סילוקין מלא של כל מסלול.
-      </div>
+      <div style="font-size:.75rem;color:var(--text-muted);margin-top:.6rem">${rate
+        ? `הערכה לפי ריבית של ${p.mortgageRate}% בשנה והתשלומים בפועל. היתרה המדויקת מופיעה בדוח של הבנק.`
+        : `היתרה האמיתית גבוהה יותר, כי חלק מכל תשלום הוא ריבית. <button class="link-btn" onclick="openPropertySetup('propMortgageRate')">הזן ריבית לחישוב מדויק יותר</button>`}</div>
     </div>`
 }
 
@@ -672,7 +726,7 @@ function propRemoveExtraCat(catId) {
 // ===== EVENT HANDLERS =====
 function onPropertyMetaChange(field, value) {
   const p = getProperty()
-  if (field === 'basePrice') p[field] = parseFloat(value) || 0
+  if (field === 'basePrice' || field === 'mortgageRate') p[field] = parseFloat(value) || 0
   else p[field] = value
   saveProperty(p)
   // Free-text fields fire on every keystroke and feed no number on screen.
@@ -723,13 +777,15 @@ function addPropertyPayment() {
   list.push(row)
   savePropertyPayments(list)
   renderProperty()
+  if (typeof IS_MOBILE_UI !== 'undefined' && IS_MOBILE_UI) M_editPayment(row.id)
+  else openPropDrawer(row.id)
 }
 
 async function deletePropertyPayment(id) {
-  if (!await confirmDialog('למחוק את השורה?', { danger: true, confirmText: 'מחק' })) return
-  const list = getPropertyPayments().filter(x => x.id !== id)
-  savePropertyPayments(list)
+  if (!await confirmDialog('למחוק את התשלום?', { danger: true, confirmText: 'מחק' })) return
+  const undo = undoable(['finPropertyPayments'], () => savePropertyPayments(getPropertyPayments().filter(x => x.id !== id)))
   renderProperty()
+  toast('התשלום נמחק', { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 // ===== MORTGAGE PAID DRILL-DOWN =====
@@ -749,7 +805,7 @@ function _renderMortgagePaidModal() {
     : mort.list.map(x => {
         const srcBadge = x.source === 'manual'
           ? '<span class="prop-status prop-st-tba">ידני</span>'
-          : '<span class="prop-status prop-st-paid">אוטו׳</span>'
+          : '<span class="prop-status prop-st-paid">מהעסקאות</span>'
         const delBtn = x.source === 'manual'
           ? `<button class="prop-mort-del" onclick="deleteManualMortgage('${x.id}')" title="מחק" aria-label="מחק">${uiIcon('trash', 13)}</button>`
           : ''
@@ -762,19 +818,18 @@ function _renderMortgagePaidModal() {
         </tr>`
       }).join('')
 
-  const totalMonthly = mort.recurringMonthly || mort.monthlyAvg
   const today = _iso(new Date())
   document.getElementById('mortgagePaidBody').innerHTML = `
     <div class="prop-summary-grid" style="margin-bottom:1rem">
       <div class="prop-summary-card">
         <div class="prop-summary-label">סך כולל</div>
         <div class="prop-summary-val expense-color">${formatCurrency(mort.total)}</div>
-        <div class="prop-summary-sub">${mort.count} תשלומים</div>
+        <div class="prop-summary-sub">${countOf(mort.count, 'תשלום אחד', 'תשלומים')}</div>
       </div>
       <div class="prop-summary-card">
-        <div class="prop-summary-label">חודשי שקול</div>
-        <div class="prop-summary-val">${formatCurrency(totalMonthly)}</div>
-        <div class="prop-summary-sub">${mort.recurringMonthly > 0 ? 'מזיהוי הוצאה קבועה' : 'ממוצע 3 חודשים'}</div>
+        <div class="prop-summary-label">החזר חודשי</div>
+        <div class="prop-summary-val">${formatCurrency(mort.monthly)}</div>
+        <div class="prop-summary-sub">${mort.monthlyNote}</div>
       </div>
     </div>
 
@@ -822,90 +877,70 @@ async function deleteManualMortgage(id) {
 }
 
 // ===== EXCEL IMPORT =====
-// Maps the user's Hebrew column names to the schema. Columns may be partial;
-// missing columns are tolerated. Type column maps Hebrew labels → enum.
-function importPropertyXlsx(file) {
+// The user's own column names, in the order they are tried: "סכום ששולם" is what
+// was paid, not the amount, so the narrower name comes first.
+const _PROP_XLSX_COLUMNS = [
+  ['dueDate',       /מועד|due.?date/i],
+  ['paidDate',      /תאריך.*(תשלום|שולם|ביצוע)|paid.?date/i],
+  ['dueDate',       /^תאריך$/],
+  ['track',         /מסלול|^track$/i],
+  ['type',          /תשלום.*פעולה|פעולה.*תשלום|^סוג|^type$/i],
+  ['paymentNumber', /מס.*תשלום|payment.?(no|num)/i],
+  ['equity',        /הון.*עצמי|^equity$/i],
+  ['mortgage',      /משכנתא|^mortgage$/i],
+  ['paidAmount',    /שולם|paid.?amount/i],
+  ['amount',        /סכום|^amount$/i],
+  ['notes',         /הער|^notes?$/i],
+]
+
+async function importPropertyXlsx(file) {
   if (!file) return
-  if (typeof XLSX === 'undefined') { toast('ספריית האקסל לא נטענה', { type: 'error' }); return }
-  const reader = new FileReader()
-  reader.onload = async e => {
-    try {
-      const wb = XLSX.read(e.target.result, { type: 'array', cellDates: true })
-      const sheet = wb.Sheets[wb.SheetNames[0]]
-      const rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false })
-      const mapped = []
-      
-      for (const r of rows) {
-        const row = _propEmptyPayment()
-        
-        for (const k of Object.keys(r)) {
-          const key = String(k).trim()
-          const v = r[k]
-          
-          if (key.includes('מועד') || /due.?date/i.test(key)) row.dueDate = _xlsxToIso(v)
-          else if ((key.includes('תאריך') && key.includes('תשלום')) || /paid.?date/i.test(key)) row.paidDate = _xlsxToIso(v)
-          else if ((key.includes('תשלום') && key.includes('פעולה')) || /^type$/i.test(key)) row.type = _propTypeFromHebrew(v)
-          else if ((key.includes('מס') && key.includes('תשלום')) || /payment.?(no|num)/i.test(key)) {
-            const n = parseInt(String(v).replace(/\D/g, ''), 10)
-            row.paymentNumber = isFinite(n) ? n : null
-          }
-          else if (key.includes('סכום') || /^amount$/i.test(key)) row.amount = _xlsxToNumber(v)
-          else if (key.includes('שולם') || /paid.?amount/i.test(key)) row.paidAmount = _xlsxToNumber(v)
-          else if ((key.includes('הון') && key.includes('עצמי')) || /^equity$/i.test(key)) row.equity = _xlsxToNumber(v)
-          else if (key.includes('משכנתא') || /^mortgage$/i.test(key)) row.mortgage = _xlsxToNumber(v)
-          else if (key.includes('הער') || /^notes?$/i.test(key)) row.notes = String(v || '')
-          else if (key.includes('מסלול') || /^track$/i.test(key)) row.track = _propTrackFromHebrew(v)
-        }
-        
-        // סינון שורות ריקות ושורות סיכום בתחתית.
-        // שורה חוקית חייבת להכיל מספר כספי כלשהו באחת מעמודות הכסף!
-        if (!row.amount && !row.paidAmount && !row.equity && !row.mortgage) continue
-        
-        mapped.push(row)
-      }
-      
-      if (mapped.length === 0) { toast('לא נמצאו שורות תקפות באקסל', { type: 'error' }); return }
-      if (!await confirmDialog(`לייבא ${mapped.length} שורות? פעולה זו תחליף את הטבלה הקיימת.`, { danger: true, confirmText: 'ייבא' })) return
-      savePropertyPayments(mapped)
-      renderProperty()
-      toast(`יובאו ${mapped.length} שורות`, { type: 'success' })
-    } catch (err) {
-      toast('שגיאה בקריאת האקסל: ' + err.message, { type: 'error' })
+  document.getElementById('propXlsxInput').value = ''
+  try {
+    const mapped = _propRowsFromSheets(await extractSheetsFromFile(file))
+    if (!mapped.length) { toast('לא נמצאו תשלומים בקובץ. צריך שורת כותרות עם "מועד" ו"סכום"', { type: 'error' }); return }
+    const before = getPropertyPayments()
+    const found = countOf(mapped.length, 'תשלום אחד', 'תשלומים')
+    if (before.length && !await confirmDialog(`לייבא ${found}? הם יחליפו את ${countOf(before.length, 'התשלום הקיים', 'התשלומים הקיימים')}.`, { danger: true, confirmText: 'ייבא' })) return
+    // A row that was already here keeps its id: documents are linked to it.
+    const rest = before.slice()
+    for (const row of mapped) {
+      const i = rest.findIndex(o => o.type === row.type && (row.paymentNumber
+        ? o.paymentNumber === row.paymentNumber : o.dueDate === row.dueDate && o.amount === row.amount))
+      if (i >= 0) row.id = rest.splice(i, 1)[0].id
     }
-    document.getElementById('propXlsxInput').value = ''
+    const undo = undoable(['finPropertyPayments'], () => savePropertyPayments(mapped))
+    renderProperty()
+    toast(`${mapped.length === 1 ? 'יובא' : 'יובאו'} ${found}`, { type: 'success', action: { label: 'בטל', onClick: undo } })
+  } catch (err) {
+    toast('לא ניתן לקרוא את הקובץ: ' + err.message, { type: 'error' })
   }
-  reader.readAsArrayBuffer(file)
 }
 
-function _xlsxToIso(v) {
-  if (!v) return ''
-  if (v instanceof Date) {
-    // חובה להשתמש ב-UTC כדי להתגבר על קפיצות אזורי הזמן של אקסל
-    const y = v.getUTCFullYear()
-    const m = v.getUTCMonth() + 1
-    const d = v.getUTCDate()
-    return `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`
+// Payments from the first sheet that has a header row with an amount column.
+function _propRowsFromSheets(sheets) {
+  for (const { rows } of sheets) {
+    for (let h = 0; h < Math.min(rows.length, 15); h++) {
+      const fields = rows[h].map(c => _PROP_XLSX_COLUMNS.find(([, re]) => re.test(String(c ?? '').trim()))?.[0])
+      if (new Set(fields.filter(Boolean)).size < 2 || !fields.some(f => f === 'amount' || f === 'paidAmount')) continue
+      return rows.slice(h + 1).map(cells => {
+        const row = _propEmptyPayment()
+        fields.forEach((field, i) => {
+          const v = cells[i]
+          if (!field || v == null || v === '') return
+          if (field === 'dueDate' || field === 'paidDate') row[field] = parseDateValue(v) || ''
+          else if (field === 'type') row.type = _propTypeFromHebrew(v)
+          else if (field === 'track') row.track = _propTrackFromHebrew(v)
+          else if (field === 'notes') row.notes = String(v).trim()
+          else if (field === 'paymentNumber') row.paymentNumber = parseInt(String(v).replace(/\D/g, ''), 10) || null
+          else row[field] = Math.abs(parseAmountValue(v) || 0)
+        })
+        return row
+      // Blank rows, and a total at the bottom: money without a date or a number.
+      }).filter(r => (r.amount || r.paidAmount || r.equity || r.mortgage) && (r.dueDate || r.paidDate || r.paymentNumber || r.type !== 'payment'))
+    }
   }
-  const s = String(v).trim()
-  if (!s) return ''
-  // תפיסה מדויקת של יום/חודש/שנה בצורה של מחרוזת מפורשת
-  const m = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2}|\d{4})$/)
-  if (m) {
-    let yy = m[3]
-    if (yy.length === 2) yy = (parseInt(yy, 10) >= 70 ? '19' : '20') + yy
-    return `${yy}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`
-  }
-  return ''
-}
-
-function _xlsxToNumber(v) {
-  if (typeof v === 'number') return v
-  if (!v) return 0
-  // מחיקת סימני מטבע, פסיקים, רווחים ותאים שמכילים מקף או N/A
-  const s = String(v).replace(/[₪,\s]/g, '').replace(/^-+$/, '')
-  if (/n\/a/i.test(s)) return 0
-  const n = parseFloat(s)
-  return isFinite(n) ? n : 0
+  return []
 }
 
 function _propTypeFromHebrew(v) {

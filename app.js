@@ -47,6 +47,41 @@ const DB = {
   rev: key => _dbRev[key] || 0,
 }
 
+// Runs `change`, which may write only `keys`, and returns the function that takes
+// it back. If the same data was changed again since, it refuses: putting back the
+// older copy would silently take that later change back as well.
+function undoable(keys, change) {
+  const read = () => keys.map(k => localStorage.getItem(k))
+  const before = read()
+  change()
+  const after = read()
+  return () => {
+    if (read().some((v, i) => v !== after[i])) {
+      toast('בוצע שינוי נוסף מאז, ולכן אי אפשר לבטל', { type: 'error' })
+      return
+    }
+    keys.forEach((k, i) => {
+      if (before[i] !== null) { DB.set(k, JSON.parse(before[i])); return }
+      localStorage.removeItem(k)
+      _dbCache.delete(k)
+      _dbRev[k] = (_dbRev[k] || 0) + 1
+    })
+    invalidateAllCaches()
+    UK_rerenderActiveScreen()
+  }
+}
+
+// Everything derived from accounts, categories and vendor names, after a write
+// that may have touched any of them.
+function invalidateAllCaches() {
+  invalidatePLCache()
+  invalidateAccountCache()
+  invalidateSavingsCache()
+  invalidateCapitalIncomeCache()
+  invalidateVendorAliasCache()
+  invalidateCcLumpDetectCache()
+}
+
 // ===== UTILS =====
 // Money is written one way on every screen: sign, ₪, number — "−₪398.43". The
 // he-IL currency format puts the minus on the far side ("398.43-"). The LRM keeps
@@ -534,10 +569,7 @@ function applyBackupData(data) {
       else localStorage.removeItem(key)
     })
   }
-  if (typeof invalidatePLCache === 'function')            invalidatePLCache()
-  if (typeof invalidateSavingsCache === 'function')       invalidateSavingsCache()
-  if (typeof invalidateCapitalIncomeCache === 'function') invalidateCapitalIncomeCache()
-  if (typeof invalidateVendorAliasCache === 'function')   invalidateVendorAliasCache()
+  invalidateAllCaches()
   if (ok && _reopenMigrationsFor(data)) runMigrations()
   if (ok && typeof repairExcelDates === 'function') setTimeout(repairExcelDates, 0)
   return ok
@@ -1731,6 +1763,7 @@ const MIGRATIONS = [
   ['migration_relink_cc_lumps_v1',                '2026-09-14', () => migrateRelinkCcLumps_v1()],
   ['migration_false_card_links_v1',               '2026-12-24', () => migrateFalseCardLinks_v1()],
   ['migration_bit_names_v1',                      '2026-12-24', () => migrateBitNames_v1()],
+  ['migration_deleted_cat_refs_v1',               '2026-12-24', () => migrateDeletedCategoryRefs_v1()],
 ]
 
 function runMigrations() {

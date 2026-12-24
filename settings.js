@@ -664,18 +664,25 @@ async function deleteAccount(id) {
     ? `למחוק את חשבון "${acc?.name||''}"?\nפעולה זו תמחק גם ${owned} עסקאות שייכות אליו.`
     : `למחוק את חשבון "${acc?.name||''}"?`
   if (!await confirmDialog(msg, { danger: true, confirmText: 'מחק' })) return
-  // Drop tx on the deleted account, and scrub stale cross-account links.
-  const remainingTx = getTransactions().filter(t => t.accountId !== id)
-  remainingTx.forEach(t => {
-    if (t.transferAccountId === id)     delete t.transferAccountId
-    if (t.ccPaymentForAccountId === id) delete t.ccPaymentForAccountId
+  const undo = undoable(['finTransactions', 'finAccounts', 'finImportTemplates', 'finSourceDocs', 'finReconciliation'], () => {
+    // Drop tx on the deleted account, and scrub stale cross-account links.
+    const remainingTx = getTransactions().filter(t => t.accountId !== id)
+    remainingTx.forEach(t => {
+      if (t.transferAccountId === id)     delete t.transferAccountId
+      if (t.ccPaymentForAccountId === id) delete t.ccPaymentForAccountId
+    })
+    DB.set('finTransactions', remainingTx)
+    DB.set('finAccounts', getAccounts().filter(a => a.id !== id))
+    // Without these the same file is "already imported" into an account that is
+    // gone, and its known layout is tied to nowhere.
+    saveTemplates(getTemplates().map(t => t.accountId === id ? { ...t, accountId: null } : t))
+    saveSourceDocs(getSourceDocs().filter(d => d.accountId !== id))
+    const { [id]: _gone, ...rest } = getReconciliationData()
+    setReconciliationData(rest)
+    invalidateAllCaches()
   })
-  DB.set('finTransactions', remainingTx)
-  DB.set('finAccounts', getAccounts().filter(a => a.id !== id))
-  invalidatePLCache()
-  invalidateAccountCache()
-  if (typeof invalidateCcLumpDetectCache === 'function') invalidateCcLumpDetectCache()
   renderSettings()
+  toast(`החשבון "${acc?.name || ''}" נמחק`, { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 function renderAccountList() {
@@ -746,25 +753,79 @@ function saveCategory() {
   renderSettings()
 }
 
-// Shared delete: drops the category and scrubs stale categoryId pointers
-// on every transaction so the dataset isn't dirty (autocat learning reads
-// raw categoryId counts and would otherwise score a ghost id).
-function _deleteCategoryAndScrub(id) {
-  DB.set('finCategories', getCategories().filter(c => c.id !== id))
-  const txs = getTransactions()
-  let changed = 0
-  txs.forEach(t => { if (t.categoryId === id) { t.categoryId = ''; changed++ } })
-  if (changed > 0) DB.set('finTransactions', txs)
-  if (typeof invalidateSavingsCache === 'function')       invalidateSavingsCache()
-  if (typeof invalidateCapitalIncomeCache === 'function') invalidateCapitalIncomeCache()
+// ===== DELETING A CATEGORY =====
+// Everything that can point at a category. The list serves the deletion and its
+// undo — a new place that stores a category id has to be added here, or it is
+// left pointing at nothing: a budget row no screen shows, a rule that files
+// transactions under a category that does not exist.
+const CATEGORY_REF_KEYS = ['finCategories', 'finTransactions', 'finBudgets', 'finCategoryRules', 'finProperty', 'finAnalysisExcludedCats']
+
+// "3 עסקאות, תקציב לחודש אחד ו-2 כללי סיווג"
+function _joinHebrew(list) {
+  const last = list[list.length - 1]
+  return list.length < 2 ? last : `${list.slice(0, -1).join(', ')} ו${/^\d/.test(last) ? '-' : ''}${last}`
 }
 
-async function deleteCategory(id) {
-  const cat = getCategories().find(c => c.id === id)
-  if (cat?.system) { toast('לא ניתן למחוק קטגוריית מערכת', { type: 'error' }); return }
-  if (!await confirmDialog('האם למחוק קטגוריה זו?', { danger: true, confirmText: 'מחק' })) return
-  _deleteCategoryAndScrub(id)
-  renderSettings()
+function _categoryUsage(id) {
+  const txs = getTransactions().filter(t => t.categoryId === id).length
+  const months = getBudgets().filter(b => b.categoryId === id).length
+  const rules = getCategoryRules().filter(r => r.categoryId === id).length
+  return [
+    txs    && countOf(txs, 'עסקה אחת', 'עסקאות'),
+    months && (months === 1 ? 'תקציב לחודש אחד' : `תקציב ל-${months} חודשים`),
+    rules  && countOf(rules, 'כלל סיווג אחד', 'כללי סיווג'),
+  ].filter(Boolean)
+}
+
+// With `toId` the transactions, budgets and rules move to that category. Without
+// it the transactions lose their category, and the budgets and rules go too.
+function _deleteCategoryAndScrub(id, toId = '') {
+  DB.set('finCategories', getCategories().filter(c => c.id !== id))
+  _moveCategoryRefs(cid => cid === id, toId)
+}
+
+function _moveCategoryRefs(gone, toId = '') {
+  const txs = getTransactions()
+  let moved = 0
+  txs.forEach(t => {
+    if (!t.categoryId || !gone(t.categoryId)) return
+    t.categoryId = toId
+    if (!toId) delete t.categorySource
+    moved++
+  })
+  if (moved) DB.set('finTransactions', txs)
+  // Rows of an import that is still under review.
+  if (typeof _parsedTx !== 'undefined') _parsedTx.forEach(t => { if (t._categoryId && gone(t._categoryId)) t._categoryId = toId })
+
+  const kept = getBudgets().filter(b => !gone(b.categoryId))
+  if (toId) getBudgets().filter(b => gone(b.categoryId)).forEach(b => {
+    const there = kept.find(x => x.categoryId === toId && x.monthKey === b.monthKey)
+    if (there) there.amount = Math.round((there.amount + b.amount) * 100) / 100
+    else kept.push({ ...b, categoryId: toId })
+  })
+  saveBudgets(kept)
+
+  const rules = getCategoryRules()
+  saveCategoryRules(toId ? rules.map(r => gone(r.categoryId) ? { ...r, categoryId: toId } : r) : rules.filter(r => !gone(r.categoryId)))
+
+  const p = DB.get('finProperty', null)
+  if (p) {
+    if (p.mortgageCategoryId && gone(p.mortgageCategoryId)) p.mortgageCategoryId = toId
+    if (p.extraCategoryIds) {
+      p.extraCategoryIds = [...new Set(p.extraCategoryIds.map(x => gone(x) ? toId : x))].filter(x => x && x !== p.mortgageCategoryId)
+    }
+    saveProperty(p)
+  }
+  saveAnalysisExcludedCats(getAnalysisExcludedCats().filter(x => !gone(x)))
+  invalidateAllCaches()
+}
+
+// Categories deleted before the deletion took care of all this.
+function migrateDeletedCategoryRefs_v1() {
+  if (localStorage.getItem('migration_deleted_cat_refs_v1') === '1') return
+  const known = new Set([...getCategories().map(c => c.id), ANALYSIS_EXCL_UNCATEGORIZED])
+  _moveCategoryRefs(id => !known.has(id) && !_budgetCategoryProxy(id))
+  localStorage.setItem('migration_deleted_cat_refs_v1', '1')
 }
 
 function renderCategoryList() {
@@ -830,7 +891,7 @@ function openCatEditModal(id) {
     </div>`
 
   document.getElementById('catEditBody').innerHTML = `
-    <div class="modal-row"><label class="form-label">שם</label><input id="catEditName" value="${cat.name}"></div>
+    <div class="modal-row"><label class="form-label">שם</label><input id="catEditName" value="${escAttr(cat.name)}"></div>
     <div class="modal-row"><label class="form-label">אייקון</label>${iconPickerMarkup('catEditIcon', cat.icon || '')}</div>
     <div class="modal-row"><label class="form-label">צבע</label><input type="color" id="catEditColor" value="${cat.color || '#64748b'}"></div>
     <div class="modal-row"><label class="form-label">סוג</label><select id="catEditType" onchange="_onCatEditTypeChange()" ${cat.system?'disabled':''}>${typeOptions}</select></div>
@@ -862,26 +923,48 @@ function saveCatEdit() {
   cats[idx].name  = name
   cats[idx].icon  = document.getElementById('catEditIcon').value.trim() || 'ic:file'
   cats[idx].color = document.getElementById('catEditColor').value
-  if (!cats[idx].system) cats[idx].type = document.getElementById('catEditType').value
+  const type = cats[idx].system ? cats[idx].type : document.getElementById('catEditType').value
+  if (type !== cats[idx].type) {
+    // Its budgets follow, or they stay in the totals of the other side unseen.
+    saveBudgets(getBudgets().map(b => b.categoryId === _catEditId ? { ...b, type } : b))
+    cats[idx].type = type
+  }
   const isSavingsInput = document.getElementById('catEditIsSavings')
   cats[idx].isSavings = cats[idx].type === 'expense' && isSavingsInput && isSavingsInput.checked
   const isCapitalInput = document.getElementById('catEditIsSavingsReduction')
   cats[idx].isSavingsReduction = cats[idx].type === 'income' && isCapitalInput && isCapitalInput.checked
   DB.set('finCategories', cats)
-  if (typeof invalidateSavingsCache === 'function') invalidateSavingsCache()
-  if (typeof invalidateCapitalIncomeCache === 'function') invalidateCapitalIncomeCache()
+  invalidateAllCaches()
   closeCatEditModal()
   renderSettings()
 }
 
 async function deleteFromCatModal() {
-  if (!_catEditId) return
   const cat = getCategoryById(_catEditId)
   if (!cat || cat.system) return
-  if (!await confirmDialog('למחוק את הקטגוריה? עסקאות שסווגו אליה יוצגו כלא־מסווגות.', { danger: true, confirmText: 'מחק' })) return
-  _deleteCategoryAndScrub(_catEditId)
-  closeCatEditModal()
-  renderSettings()
+  const usage = _categoryUsage(cat.id)
+  const remove = toId => {
+    const undo = undoable(CATEGORY_REF_KEYS, () => _deleteCategoryAndScrub(cat.id, toId))
+    closeCatEditModal()
+    renderSettings()
+    toast(`הקטגוריה "${cat.name}" נמחקה`, { type: 'success', action: { label: 'בטל', onClick: undo } })
+  }
+  if (!usage.length) {
+    if (await confirmDialog(`למחוק את הקטגוריה "${cat.name}"?`, { danger: true, confirmText: 'מחק' })) remove('')
+    return
+  }
+  const options = getCategoriesSorted().filter(c => c.type === cat.type && c.id !== cat.id)
+    .map(c => `<option value="${c.id}">${escHtml(c.name)}</option>`).join('')
+  const sheet = UK_sheet({
+    title: `מחיקת "${cat.name}"`,
+    content: `<p style="margin:0 0 1rem;line-height:1.6">בקטגוריה יש ${_joinHebrew(usage)}.</p>
+      <label class="form-label" for="catDeleteMoveTo">להעביר אל</label>
+      <select id="catDeleteMoveTo" class="form-input"><option value="">בלי קטגוריה. התקציב והכללים יימחקו</option>${options}</select>`,
+    actions: [
+      { label: 'ביטול' },
+      { label: 'מחק קטגוריה', className: 'btn-danger', onClick: () => remove(sheet.body.querySelector('select').value) },
+    ],
+  })
 }
 
 // ===== PROMPT =====
@@ -939,26 +1022,18 @@ async function deleteImportBatch(batchId) {
   const batchTxs = txs.filter(t => (t.importBatch || '_manual') === batchId)
   const file = batchTxs[0]?.sourceFile || 'לא ידוע'
   if (!await confirmDialog(`למחוק ${batchTxs.length} עסקאות מהקובץ "${file}"?`, { danger: true, confirmText: 'מחק' })) return
-  const snapshot = txs.slice()
-  DB.set('finTransactions', txs.filter(t => (t.importBatch || '_manual') !== batchId))
+  const undo = undoable(['finTransactions'], () => DB.set('finTransactions', txs.filter(t => (t.importBatch || '_manual') !== batchId)))
   renderImportBatches()
-  toast(`${batchTxs.length} עסקאות נמחקו`, {
-    type: 'success',
-    action: { label: 'בטל', onClick: () => { DB.set('finTransactions', snapshot); renderImportBatches(); if (typeof renderDashboard === 'function') renderDashboard() } },
-  })
+  toast(`${countOf(batchTxs.length, 'עסקה אחת נמחקה', 'עסקאות נמחקו')}`, { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 async function deleteAllTransactions() {
   const count = getTransactions().length
   if (count === 0) { toast('אין עסקאות למחיקה', { type: 'info' }); return }
   if (!await confirmDialog(`למחוק את כל ${count} העסקאות? מומלץ לגבות קודם. ניתן לבטל מיד לאחר המחיקה.`, { danger: true, confirmText: 'מחק הכל' })) return
-  const snapshot = getTransactions().slice()
-  DB.set('finTransactions', [])
+  const undo = undoable(['finTransactions'], () => DB.set('finTransactions', []))
   renderImportBatches()
-  toast(`${count} עסקאות נמחקו`, {
-    type: 'success',
-    action: { label: 'בטל', onClick: () => { DB.set('finTransactions', snapshot); renderImportBatches(); if (typeof renderDashboard === 'function') renderDashboard() } },
-  })
+  toast(countOf(count, 'עסקה אחת נמחקה', 'עסקאות נמחקו'), { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 // ===== API KEY =====

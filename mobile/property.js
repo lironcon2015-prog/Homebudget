@@ -12,21 +12,19 @@ function M_renderProperty() {
   const p = t.p
   const cats = (typeof getCategoriesSorted === 'function' ? getCategoriesSorted() : []).filter(c => c.type === 'expense')
   const mort = _mortgagePaid(p.mortgageCategoryId)
-  const mortgageRemaining = Math.max(0, t.totalMortgage - mort.total)
-  const monthsLeft = mort.recurringMonthly > 0 ? mortgageRemaining / mort.recurringMonthly : null
 
   // Same order as desktop: hero numbers, payments, mortgage, then the set-once
   // property form (it folds itself — no M_accordion wrapper), then documents.
   host.innerHTML = `
     ${M_topbar('משכנתא ונכס')}
-    ${_propSummaryCards(t)}
-    ${M_sectionHead('תשלומים', `<button class="m-iconbtn" onclick="addPropertyPayment()" aria-label="הוסף תשלום">＋</button>`)}
+    ${_propIsEmpty(t) ? _propEmptyCard() : _propSummaryCards(t)}
+    ${_propIsEmpty(t) ? '' : M_sectionHead('תשלומים', `<button class="m-iconbtn" onclick="addPropertyPayment()" aria-label="הוסף תשלום">＋</button>`)}
     <div id="mPropPays">${
-      t.pays.length === 0
-        ? '<p class="m-empty-line">אין תשלומים. הוסף עם ＋</p>'
+      _propIsEmpty(t) ? '' : t.pays.length === 0
+        ? '<p class="m-empty-line">עוד אין תשלומים</p>'
         : t.pays.slice().sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '')).map(M_propPayCard).join('')
     }</div>
-    ${_propMortgageCard(t, mort, mortgageRemaining, monthsLeft, p)}
+    ${_propIsEmpty(t) && !mort.count ? '' : _propMortgageCard(t, mort, p)}
     ${_propExtraCostsCard(p, cats)}
     ${_propSetupCard(p, cats)}
     ${_propDocsCard()}
@@ -125,9 +123,10 @@ function M_editPayment(id) {
   </div>
   <div id="mPPDocs" style="display:none">
     ${docRows || '<p class="m-empty-line">אין מסמכים מקושרים לתשלום זה</p>'}
-    <button class="btn-ghost" style="width:100%;margin-top:.8rem" onclick="if(M_propPaySheet){M_propPaySheet.close();M_propPaySheet=null};propDocBrowse('${id}')">צרף מסמך / צלם שובר</button>
+    <button class="btn-ghost" style="width:100%;margin-top:.8rem" onclick="M_closePaySheet();propDocBrowse('${id}')">צרף מסמך / צלם שובר</button>
   </div>`
-  M_propPaySheet = UK_sheet({ title: `עריכת ${_propTypeLabel(row)}`, content: html })
+  M_propPaySheet = UK_sheet({ title: `עריכת ${_propTypeLabel(row)}`, content: html,
+    onClose: () => { M_propPaySheet = null; _propDropBlank(id); renderProperty() } })
 }
 
 function M_ppTab(which) {
@@ -138,7 +137,9 @@ function M_ppTab(which) {
   document.getElementById('mPPTabF').classList.toggle('on', !d)
 }
 
+function M_closePaySheet() { if (M_propPaySheet) M_propPaySheet.close() }
+
 function M_delPayment(id) {
-  if (M_propPaySheet) { M_propPaySheet.close(); M_propPaySheet = null }
+  M_closePaySheet()
   deletePropertyPayment(id)
 }
