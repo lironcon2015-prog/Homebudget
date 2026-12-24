@@ -1047,7 +1047,7 @@ function migrateCreditCardTransfers() {
     // Never auto-convert transactions that live inside a credit card account
     if (ccAccIds.has(t.accountId)) return
     const text = ((t.vendor || '') + ' ' + (t.description || '')).toLowerCase()
-    if (CC_KEYWORDS.some(kw => text.includes(kw))) {
+    if (CC_KEYWORDS.some(kw => ccBrandInText(text, kw))) {
       t.type = 'transfer'
       changed++
     }

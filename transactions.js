@@ -163,18 +163,12 @@ function _getFiltered() {
   // categoryId points at a category that was deleted.
   const validCatIds = new Set(getCategories().map(c => c.id))
   const isUncat = t => !t.categoryId || !validCatIds.has(t.categoryId)
-  // Hide the bank-side aggregate CC payment ONLY when it resolves to a SPECIFIC
-  // credit-card account that has its own itemized transactions imported (so the
-  // lump + detail rows aren't both counted). Matching uses that card's own
-  // identifiers (paymentVendorPatterns — set these to the card's 4-digit number
-  // for precise, per-card matching). Generic company-name keyword hits
-  // (_CC_LUMP_ANY) are NOT dropped, so charges for non-scraped cards stay visible
-  // and unrelated rows that merely mention a CC brand aren't removed.
-  const _ccAccsWithDetail = ccAccountsWithDetail(getTransactions())
-  const _dropCcLump = t => {
-    const target = ccLumpTargetForTx(t)
-    return !!target && target !== _CC_LUMP_ANY && _ccAccsWithDetail.has(target)
-  }
+  // Hide the bank-side aggregate CC payment when the card's own rows for that
+  // bill are here (shouldDropCcLump) — otherwise the same money is listed twice.
+  // Not when looking at the bank account itself: there it is simply a line of
+  // the statement, and the running balance jumped with nothing to explain it.
+  const _ccDetail = ccDetailByBill()
+  const _dropCcLump = t => t.accountId !== account && shouldDropCcLump(t, _ccDetail)
   return filterByEffectivePeriod(getTransactions(), period)
     .filter(t => {
       if (_dropCcLump(t)) return false
@@ -240,7 +234,7 @@ function _drawTxTable() {
   const viewAmt = t => _txViewAmount(t, accountId)
   // Same set the filter used — rows that look like a CC payment but couldn't be
   // tied to a card are flagged rather than silently listed.
-  const _ccDetailAccs = ccAccountsWithDetail(getTransactions())
+  const _ccDetailAccs = ccDetailByBill()
   const nonTransfer = filtered.filter(t => t.type !== 'transfer')
   const totalInc = nonTransfer.filter(t => viewAmt(t) > 0).reduce((s,t) => s + viewAmt(t), 0)
   const totalExp = nonTransfer.filter(t => viewAmt(t) < 0).reduce((s,t) => s + Math.abs(viewAmt(t)), 0)

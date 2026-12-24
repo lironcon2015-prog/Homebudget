@@ -251,10 +251,10 @@ function applyAnalysisExcludeModal() {
 
 function _renderExpensePie(periodTx) {
   const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccAccsWithDetail = ccAccountsWithDetail(periodTx)
+  const ccDetail = ccDetailByBill()
   const expByCat = {}
   periodTx.forEach(t => {
-    const ca = analysisExpenseAmount(t, savingsInvestIds, ccAccsWithDetail)
+    const ca = analysisExpenseAmount(t, savingsInvestIds, ccDetail)
     if (ca <= 0) return
     const cat = getCategoryById(t.categoryId)
     const key = cat?.id || '__none__'
@@ -342,11 +342,11 @@ function _expenseBreakdownRowHtml(r, totalForPct) {
 
 function _renderExpenseBreakdown(periodTx) {
   const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccAccsWithDetail = ccAccountsWithDetail(periodTx)
+  const ccDetail = ccDetailByBill()
   const expByCat = {}
   let totalForPct = 0
   periodTx.forEach(t => {
-    const ca = analysisExpenseAmount(t, savingsInvestIds, ccAccsWithDetail)
+    const ca = analysisExpenseAmount(t, savingsInvestIds, ccDetail)
     if (ca <= 0) return
     const cat = getCategoryById(t.categoryId)
     const key = cat?.id || '__none__'
@@ -596,10 +596,10 @@ function toggleHiddenTopVendorsList() {
 
 function _renderTopVendors(periodTx) {
   const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccAccsWithDetail = ccAccountsWithDetail(periodTx)
+  const ccDetail = ccDetailByBill()
   const byVendor = {}
   periodTx.forEach(t => {
-    const ca = analysisExpenseAmount(t, savingsInvestIds, ccAccsWithDetail)
+    const ca = analysisExpenseAmount(t, savingsInvestIds, ccDetail)
     if (ca <= 0) return
     const raw = (t.vendor || '—').trim()
     const display = resolveVendor(raw, t.amount, getTxAliasDay(t)) || raw || '—'
@@ -925,7 +925,7 @@ function _buildChatContext(question) {
     const monthSet = new Set(months)
     const windowTx = all.filter(t => monthSet.has(getTxEffectiveMonth(t)))
     const savingsInvestIds = (typeof analysisExpenseSavingsInvestIds === 'function') ? analysisExpenseSavingsInvestIds() : new Set()
-    const ccDetailWin = ccAccountsWithDetail(windowTx)
+    const ccDetailWin = ccDetailByBill()
     const catByMonth = {}
     for (const t of windowTx) {
       const amt = analysisExpenseAmount(t, savingsInvestIds, ccDetailWin)
@@ -951,9 +951,8 @@ function _buildChatContext(question) {
   const cutoff = new Date(today.getFullYear(), today.getMonth(), today.getDate() - windowDays)
   const cutoffIso = cutoff.toISOString().slice(0, 10)
   const recentRaw = all.filter(t => t.date && t.date >= cutoffIso && t.type !== 'transfer')
-  const ccAccsWithDetailChat = ccAccountsWithDetail(recentRaw)
   const recent = recentRaw
-    .filter(t => !shouldDropCcLump(t, ccAccsWithDetailChat))
+    .filter(t => !shouldDropCcLump(t))
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
     .slice(0, rowCap)
     .map(t => {

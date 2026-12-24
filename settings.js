@@ -362,7 +362,7 @@ function renderRulesList() {
     defEl.innerHTML = DEFAULT_CATEGORY_RULES.map(r => {
       const c = cats.find(x => x.id === r.categoryId)
       return `<div class="rules-default-row">
-        <span class="rules-pattern">${escHtml(r.patterns.join(' · '))}</span>
+        <span class="rules-pattern">${escHtml(defaultRulePatternLabels(r).join(' · '))}</span>
         <span class="rules-cat">→ ${c ? `${catIconHTML(c)} ${escHtml(c.name)}` : r.categoryId}</span>
       </div>`
     }).join('')

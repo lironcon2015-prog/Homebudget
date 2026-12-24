@@ -73,7 +73,7 @@ async function behaviorSnapshot(page) {
     const p = getActivePeriod()
     const tx = filterByEffectivePeriod(getTransactions(), p)
     const savIds = analysisExpenseSavingsInvestIds()
-    const ccDetail = ccAccountsWithDetail(tx)
+    const ccDetail = ccDetailByBill()
     const byCat = {}
     tx.forEach(t => {
       const a = analysisExpenseAmount(t, savIds, ccDetail)

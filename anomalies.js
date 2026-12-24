@@ -161,8 +161,8 @@ function _anomSev(conf) { return conf >= 0.8 ? 'high' : conf >= 0.62 ? 'med' : '
 // deposits ended up being reported as suspicious purchases).
 function _anomContext() {
   const all = (typeof getTransactions === 'function') ? getTransactions() : []
-  const ccDetail = (typeof ccAccountsWithDetail === 'function') ? ccAccountsWithDetail(all) : new Set()
-  const isLump = t => (typeof shouldDropCcLump === 'function') ? shouldDropCcLump(t, ccDetail) : false
+  const ccDetail = ccDetailByBill()
+  const isLump = t => shouldDropCcLump(t, ccDetail)
 
   // What can be "a suspicious charge" at all. Excluded, and why:
   //  - transfer / CC lump / refund: not a purchase (a refund's absolute value

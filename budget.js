@@ -114,7 +114,7 @@ function migrateExcludeFromUnforeseen_v1() {
   localStorage.setItem('migration_exclude_from_budget_v1', '1')
 }
 
-// CC lump detection moved to core.js (ccLumpTargetForTx / ccAccountsWithDetail
+// CC lump detection moved to core.js (ccLumpTargetForTx / ccDetailByBill
 // / shouldDropCcLump) — shared by analysis & budget. A lump that targets a CC
 // account with itemized data is treated as a duplicate of the per-purchase
 // rows; a lump targeting a CC with no statements stays counted (it's the only
@@ -125,7 +125,7 @@ function migrateExcludeFromUnforeseen_v1() {
 function _budgetMonthContext(monthTxs) {
   return {
     savingsInvestIds: analysisExpenseSavingsInvestIds(),
-    ccAccsWithDetail: ccAccountsWithDetail(monthTxs),
+    ccDetail: ccDetailByBill(),
   }
 }
 
@@ -138,7 +138,7 @@ function budgetExpenseAmount(t, ctx) {
   if (t.excludeFromBudget) return 0
   if (t.type === 'transfer') return 0
   if (ctx.savingsInvestIds.has(t.accountId)) return 0
-  if (shouldDropCcLump(t, ctx.ccAccsWithDetail)) return 0
+  if (shouldDropCcLump(t, ctx.ccDetail)) return 0
   if (t.type === 'refund' && t.amount > 0) return 0
   if (t.amount < 0) return Math.abs(t.amount)
   return 0
@@ -148,7 +148,7 @@ function budgetRefundAmount(t, ctx) {
   if (t.excludeFromBudget) return 0
   if (t.type !== 'refund' || !(t.amount > 0)) return 0
   if (ctx.savingsInvestIds.has(t.accountId)) return 0
-  if (shouldDropCcLump(t, ctx.ccAccsWithDetail)) return 0
+  if (shouldDropCcLump(t, ctx.ccDetail)) return 0
   return t.amount
 }
 
@@ -296,13 +296,13 @@ function computeBudgetRowTxs(catId, monthKey, type, { includeExcluded = false } 
     ? ((t) => {
         if (t.type !== 'refund' || !(t.amount > 0)) return 0
         if (ctx.savingsInvestIds.has(t.accountId)) return 0
-        if (shouldDropCcLump(t, ctx.ccAccsWithDetail)) return 0
+        if (shouldDropCcLump(t, ctx.ccDetail)) return 0
         return t.amount
       })
     : ((t) => {
         if (t.type === 'transfer') return 0
         if (ctx.savingsInvestIds.has(t.accountId)) return 0
-        if (shouldDropCcLump(t, ctx.ccAccsWithDetail)) return 0
+        if (shouldDropCcLump(t, ctx.ccDetail)) return 0
         if (t.type === 'refund' && t.amount > 0) return 0
         if (t.amount < 0) return Math.abs(t.amount)
         return 0

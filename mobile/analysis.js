@@ -131,10 +131,10 @@ function M_anVendors(periodTx) {
   const el = document.getElementById('mAnVendors')
   if (!el) return
   const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccAccsWithDetail = ccAccountsWithDetail(periodTx)
+  const ccDetail = ccDetailByBill()
   const byVendor = {}
   periodTx.forEach(t => {
-    const ca = analysisExpenseAmount(t, savingsInvestIds, ccAccsWithDetail)
+    const ca = analysisExpenseAmount(t, savingsInvestIds, ccDetail)
     if (ca <= 0) return
     const raw = (t.vendor || '—').trim()
     const display = resolveVendor(raw, t.amount, getTxAliasDay(t)) || raw || '—'

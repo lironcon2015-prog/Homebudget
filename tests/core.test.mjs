@@ -180,16 +180,56 @@ test('refundCandidateExpenses excludes transfers, other refunds and the row itse
 })
 
 // ===== CC lump detection / analysis scope =====
-test('shouldDropCcLump drops specific-pattern lump only when CC has detail', () => {
-  const lump = { accountId: 'chk', amount: -1500, type: 'expense', vendor: 'ויזה 1234', description: '' }
+// Bills are keyed 'card|month'; the amount is what the card's own rows add up to.
+const bills = o => new Map(Object.entries(o))
+
+test('shouldDropCcLump drops a card payment only when that bill has its detail', () => {
+  const lump = { accountId: 'chk', date: '2026-08-10', amount: -1500, type: 'expense', vendor: 'ויזה 1234', description: '' }
   const c = core()
-  // no detail → keep
-  assert.equal(c.shouldDropCcLump(lump, new Set()), false)
-  // detail present → drop
-  assert.equal(c.shouldDropCcLump(lump, new Set(['cc'])), true)
-  // generic keyword hit (no specific pattern) → never dropped
-  const generic = { accountId: 'chk', amount: -900, type: 'expense', vendor: 'ישראכרט', description: '' }
-  assert.equal(c.shouldDropCcLump(generic, new Set(['cc'])), false)
+  assert.equal(c.shouldDropCcLump(lump, bills({})), false)
+  assert.equal(c.shouldDropCcLump(lump, bills({ 'cc|2026-08': 1500 })), true)
+  // Another month's statement says nothing about this bill.
+  assert.equal(c.shouldDropCcLump(lump, bills({ 'cc|2026-07': 1500 })), false)
+  // generic keyword hit (no specific card) → never dropped
+  const generic = { accountId: 'chk', date: '2026-08-10', amount: -900, type: 'expense', vendor: 'ישראכרט', description: '' }
+  assert.equal(c.shouldDropCcLump(generic, bills({ 'cc|2026-08': 900 })), false)
+})
+
+// Three months at once used to come out thousands short of the three months one
+// by one: a card with a statement for June only hid July's and August's payment.
+test('a period of several months adds up to its months', () => {
+  const txs = [
+    { id: 'l6', accountId: 'chk', date: '2026-06-10', amount: -1500, type: 'expense', vendor: 'ויזה 1234' },
+    { id: 'd1', accountId: 'cc', date: '2026-06-02', amount: -1000, type: 'expense', vendor: 'חנות' },
+    { id: 'd2', accountId: 'cc', date: '2026-06-03', amount: -500, type: 'expense', vendor: 'מסעדה' },
+    { id: 'l7', accountId: 'chk', date: '2026-07-10', amount: -1700, type: 'expense', vendor: 'ויזה 1234' },
+    { id: 'l8', accountId: 'chk', date: '2026-08-10', amount: -1900, type: 'expense', vendor: 'ויזה 1234' },
+  ]
+  const c = core(txs)
+  const savIds = c.analysisExpenseSavingsInvestIds()
+  const total = (start, end) => c.filterByEffectivePeriod(txs, { start, end })
+    .reduce((s, t) => s + c.analysisExpenseAmount(t, savIds, c.ccDetailByBill()), 0)
+  const months = [['2026-06-01', '2026-06-30'], ['2026-07-01', '2026-07-31'], ['2026-08-01', '2026-08-31']].map(m => total(...m))
+  deepEq(months, [1500, 1700, 1900])
+  assert.equal(total('2026-06-01', '2026-08-31'), 5100)
+})
+
+test('a bill with a few stray rows and no statement keeps its payment', () => {
+  const c = core()
+  const lump = { accountId: 'chk', date: '2026-08-10', amount: -4000, type: 'expense', vendor: 'ויזה 1234' }
+  assert.equal(c.shouldDropCcLump(lump, bills({ 'cc|2026-08': 350 })), false)
+  assert.equal(c.shouldDropCcLump(lump, bills({ 'cc|2026-08': 3900 })), true)
+})
+
+test('a payment pushed over the month end by a weekend still finds its bill', () => {
+  const card = day => [ACCOUNTS[0], { ...ACCOUNTS[2], billingDay: day }]
+  const late = loadCore({ accounts: card(28), categories: CATEGORIES })
+  const lump = { accountId: 'chk', amount: -1500, type: 'expense', vendor: 'ויזה 1234' }
+  assert.equal(late.shouldDropCcLump({ ...lump, date: '2026-09-01' }, bills({ 'cc|2026-08': 1500 })), true)
+  const early = loadCore({ accounts: card(2), categories: CATEGORIES })
+  assert.equal(early.shouldDropCcLump({ ...lump, date: '2026-08-31' }, bills({ 'cc|2026-09': 1500 })), true)
+  // The user's own month assignment is final.
+  assert.equal(late.shouldDropCcLump({ ...lump, date: '2026-09-01', monthOverride: '2026-09' }, bills({ 'cc|2026-08': 1500 })), false)
 })
 
 // The bug this suite exists for: a card that IS an account kept showing its
@@ -203,7 +243,6 @@ test('a card is resolved by its learned identifiers, with no patterns set', () =
   const c = loadCore({ accounts: accs, categories: CATEGORIES })
   const lump = { accountId: 'chk', amount: -2400, type: 'expense', vendor: 'מקס איט פיננסים 7519', description: '' }
   assert.equal(c.ccLumpTargetForTx(lump), 'cc')
-  assert.equal(c.shouldDropCcLump(lump, new Set(['cc'])), true)
   // A full PAN in the line still finds a card that only knows its last four.
   const pan = { accountId: 'chk', amount: -2400, type: 'expense', vendor: 'חיוב כרטיס 4580123412347519', description: '' }
   assert.equal(c.ccLumpTargetForTx(pan), 'cc')
@@ -215,9 +254,24 @@ test("a card is resolved by its own name when the line names the same brand", ()
     { id: 'cc', name: 'ויזה כאל', type: 'credit_card' },
   ]
   const c = loadCore({ accounts: accs, categories: CATEGORIES })
-  const lump = { accountId: 'chk', amount: -3100, type: 'expense', vendor: 'כאל', description: '' }
-  assert.equal(c.ccLumpTargetForTx(lump), 'cc')
-  assert.equal(c.shouldDropCcLump(lump, new Set(['cc'])), true)
+  for (const vendor of ['כאל', 'תשלום לכאל', 'ויזה-כאל']) {
+    assert.equal(c.ccLumpTargetForTx({ accountId: 'chk', amount: -3100, type: 'expense', vendor }), 'cc', vendor)
+  }
+})
+
+// A transfer to מיכאל used to be read as a payment to כאל — and, once the card
+// had a statement, to disappear from the list and from every total.
+test('a brand inside another word is not a card payment', () => {
+  const accs = [
+    { id: 'chk', name: 'עו"ש', type: 'checking' },
+    { id: 'cal', name: 'ויזה כאל', type: 'credit_card' },
+    { id: 'max', name: 'מקס', type: 'credit_card' },
+  ]
+  const c = loadCore({ accounts: accs, categories: CATEGORIES })
+  for (const vendor of ['העברה למיכאל כהן', 'מיכאל', 'מקסימום טעם', 'מקס סטוק', 'MAX STOCK', 'מקס ברנר', 'California Pizza', 'רמקסון']) {
+    assert.equal(c.ccLumpTargetForTx({ accountId: 'chk', amount: -300, type: 'expense', vendor }), null, vendor)
+  }
+  assert.equal(c.ccLumpTargetForTx({ accountId: 'chk', amount: -300, type: 'expense', vendor: 'מקס איט פיננסים' }), 'max')
 })
 
 test('two candidate cards are never guessed between — the lump stays visible', () => {
@@ -229,18 +283,19 @@ test('two candidate cards are never guessed between — the lump stays visible',
   const c = loadCore({ accounts: accs, categories: CATEGORIES })
   const lump = { accountId: 'chk', amount: -3100, type: 'expense', vendor: 'ויזה', description: '' }
   assert.equal(c.ccLumpTargetForTx(lump), c._eval('_CC_LUMP_ANY'))
-  assert.equal(c.shouldDropCcLump(lump, new Set(['cc1', 'cc2'])), false)
+  const full = bills({ 'cc1|2026-08': 3100, 'cc2|2026-08': 3100 })
+  assert.equal(c.shouldDropCcLump({ ...lump, date: '2026-08-10' }, full), false)
   // ...and the UI is told to say so instead of listing it with no explanation.
-  assert.equal(c.ccLumpNeedsLink(lump, new Set(['cc1'])), true)
+  assert.equal(c.ccLumpNeedsLink(lump, full), true)
 })
 
 test('ccLumpNeedsLink is silent once the row carries a link', () => {
   const c = core()
   const linked = { accountId: 'chk', amount: -3100, type: 'expense', vendor: 'ישראכרט', ccPaymentForAccountId: 'cc' }
-  assert.equal(c.ccLumpNeedsLink(linked, new Set(['cc'])), false)
+  assert.equal(c.ccLumpNeedsLink(linked, bills({ 'cc|2026-08': 3100 })), false)
   // No card has itemized detail → nothing to double-count, nothing to flag.
   const loose = { accountId: 'chk', amount: -3100, type: 'expense', vendor: 'ישראכרט' }
-  assert.equal(c.ccLumpNeedsLink(loose, new Set()), false)
+  assert.equal(c.ccLumpNeedsLink(loose, bills({})), false)
 })
 
 test('autoLinkTransfersByPattern stores the link, and never overrides a manual one', () => {
@@ -262,24 +317,24 @@ test('autoLinkTransfersByPattern stores the link, and never overrides a manual o
 test('analysisExpenseAmount: transfers/savings rows excluded, refunds split off, CC detail included', () => {
   const c = core()
   const savIds = c.analysisExpenseSavingsInvestIds()
-  assert.equal(c.analysisExpenseAmount({ accountId: 'chk', amount: -100, type: 'expense' }, savIds, new Set()), 100)
-  assert.equal(c.analysisExpenseAmount({ accountId: 'cc', amount: -70, type: 'expense' }, savIds, new Set()), 70)
-  assert.equal(c.analysisExpenseAmount({ accountId: 'sav', amount: -70, type: 'expense' }, savIds, new Set()), 0)
-  assert.equal(c.analysisExpenseAmount({ accountId: 'chk', amount: -70, type: 'transfer' }, savIds, new Set()), 0)
+  assert.equal(c.analysisExpenseAmount({ accountId: 'chk', amount: -100, type: 'expense' }, savIds, bills({})), 100)
+  assert.equal(c.analysisExpenseAmount({ accountId: 'cc', amount: -70, type: 'expense' }, savIds, bills({})), 70)
+  assert.equal(c.analysisExpenseAmount({ accountId: 'sav', amount: -70, type: 'expense' }, savIds, bills({})), 0)
+  assert.equal(c.analysisExpenseAmount({ accountId: 'chk', amount: -70, type: 'transfer' }, savIds, bills({})), 0)
   // A refund is never a negative slice of the category it carries.
-  assert.equal(c.analysisExpenseAmount({ accountId: 'chk', amount: 30, type: 'refund' }, savIds, new Set()), 0)
+  assert.equal(c.analysisExpenseAmount({ accountId: 'chk', amount: 30, type: 'refund' }, savIds, bills({})), 0)
 })
 
 test('analysisRefundAmount shares the breakdown scope', () => {
   const c = core()
   const savIds = c.analysisExpenseSavingsInvestIds()
-  assert.equal(c.analysisRefundAmount({ accountId: 'chk', amount: 30, type: 'refund' }, savIds, new Set()), 30)
+  assert.equal(c.analysisRefundAmount({ accountId: 'chk', amount: 30, type: 'refund' }, savIds, bills({})), 30)
   // CC-side credits belong to the breakdown even though they are outside P&L,
   // exactly like CC expense detail rows.
-  assert.equal(c.analysisRefundAmount({ accountId: 'cc', amount: 30, type: 'refund' }, savIds, new Set()), 30)
-  assert.equal(c.analysisRefundAmount({ accountId: 'sav', amount: 30, type: 'refund' }, savIds, new Set()), 0)
-  assert.equal(c.analysisRefundAmount({ accountId: 'chk', amount: -30, type: 'refund' }, savIds, new Set()), 0)
-  assert.equal(c.analysisRefundAmount({ accountId: 'chk', amount: 30, type: 'income' }, savIds, new Set()), 0)
+  assert.equal(c.analysisRefundAmount({ accountId: 'cc', amount: 30, type: 'refund' }, savIds, bills({})), 30)
+  assert.equal(c.analysisRefundAmount({ accountId: 'sav', amount: 30, type: 'refund' }, savIds, bills({})), 0)
+  assert.equal(c.analysisRefundAmount({ accountId: 'chk', amount: -30, type: 'refund' }, savIds, bills({})), 0)
+  assert.equal(c.analysisRefundAmount({ accountId: 'chk', amount: 30, type: 'income' }, savIds, bills({})), 0)
 })
 
 test('refundBreakdownByCategory keeps each refund under the category it carries', () => {
@@ -361,6 +416,33 @@ test('matchVendorToCategory: user rules outrank defaults; account-derived rules 
   assert.equal(c.matchVendorToCategory('הפקדה לחיסכון חודשית', ''), 'cat_invest_out')  // from sav account patterns
   c.addCategoryRule('שופרסל', 'cat_invest_out')
   assert.equal(c.matchVendorToCategory('שופרסל דיל', ''), 'cat_invest_out')
+  // The user's own patterns keep matching inside words — they wrote them so.
+  c.addCategoryRule('סופר', 'cat_food')
+  assert.equal(c.matchVendorToCategory('הסופרמרקט של דני', ''), 'cat_food')
+})
+
+test('built-in rules match whole words, not pieces of other names', () => {
+  const c = core()
+  const wrong = {
+    'קטן וטעים': 'cat_fuel', 'מגדל העמק חניון': 'cat_insurance', 'מלון הוטל דן': 'cat_bills',
+    'ISTANBUL AIRPORT': 'cat_leisure', 'מגה ספורט': 'cat_food', 'BIT הראל כהן': 'cat_insurance',
+    'הזמנה 0195': 'cat_bills', 'ביט פז לוי': 'cat_fuel', 'חנות לבטן ולגב': 'cat_fuel',
+  }
+  for (const [vendor, cat] of Object.entries(wrong)) assert.notEqual(c.matchVendorToCategory(vendor, ''), cat, vendor)
+})
+
+test('built-in rules still find the merchants they are for', () => {
+  const c = core()
+  const right = {
+    'פז YELLOW צומת': 'cat_fuel', 'טן דלק': 'cat_fuel', 'פז גז': 'cat_bills', 'מגה בעיר': 'cat_food',
+    'מגדל חברה לביטוח': 'cat_insurance', "הראל-ביטוח ופיננסים": 'cat_insurance', 'הראל': 'cat_insurance',
+    "כלל חב' לביטוח": 'cat_insurance', "חב' החשמל לישראל": 'cat_bills', 'מקדונלדס רמת גן': 'cat_rest',
+    'NETFLIX.COM': 'cat_leisure', 'הוט מובייל': 'cat_bills', '019 מובייל': 'cat_bills', 'תשלום לשופרסל': 'cat_food',
+    'מכבי שרותי בריאות': 'cat_health', 'מרכז רופאים': 'cat_health', 'מס הכנסה': 'cat_bills',
+    // The refund outranks the authority it comes from.
+    'מס הכנסה החזר': 'cat_taxback', 'החזר מס הכנסה': 'cat_taxback',
+  }
+  for (const [vendor, cat] of Object.entries(right)) assert.equal(c.matchVendorToCategory(vendor, ''), cat, vendor)
 })
 
 test('getAccountBalanceSeries equals per-cutoff getAccountBalance (incl. undated tx)', () => {
@@ -521,4 +603,15 @@ test('a dangling categoryId neutralizes with "לא מסווג", as the breakdown
   // deleted-category money must land in that bucket or be unreachable.
   assert.equal(c.analysisExcludableTotals(txs).get(NONE), 1000)
   deepEq(c.applyAnalysisExclusions(txs, new Set([NONE])).map(t => t.id), ['c'])
+})
+
+test('a chosen period follows the calendar; only a custom range keeps its dates', () => {
+  const c = core()
+  const store = p => c.localStorage.setItem('finActivePeriod', JSON.stringify(p))
+  store({ key: 'this_month', label: 'החודש', start: '2020-01-01', end: '2020-01-31' })
+  const now = c.periodPresets().find(p => p.key === 'this_month')
+  deepEq(c.getActivePeriod(), now)
+  assert.notEqual(c.getActivePeriod().start, '2020-01-01')
+  store({ key: 'custom', label: 'טווח', start: '2020-01-01', end: '2020-03-31' })
+  assert.equal(c.getActivePeriod().start, '2020-01-01')
 })

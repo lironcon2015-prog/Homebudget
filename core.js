@@ -134,6 +134,32 @@ function sumCapitalIncome(txs) {
   return txs.reduce((s, t) => s + (isCapitalIncome(t) ? t.amount : 0), 0)
 }
 
+// ===== WORDS INSIDE FREE TEXT =====
+// Is `word` a word of its own in `text`? Merchant and brand names are short and
+// live inside unrelated ones: כאל in מיכאל, טן in קטן, stan in Istanbul. A plain
+// includes() hid transfers to people named מיכאל as card payments and filed a
+// restaurant under fuel. (\b is no help — it only knows Latin letters.)
+//
+// Hebrew glues one-letter prefixes on, so "לכאל" counts. `glue: false` turns
+// that off for words so short that the prefix makes a different one (טן → בטן).
+// `open` lets the word continue: "מקדונלד" → "מקדונלדס".
+// `text` must be lower-case.
+const _wordReCache = new Map()
+function _charClass(c) { return /[א-ת]/.test(c) ? 'א-ת' : /[a-z]/.test(c) ? 'a-z' : /\d/.test(c) ? '0-9' : '' }
+function textHasWord(text, word, { open = false, glue = true } = {}) {
+  const key = `${open ? 1 : 0}${glue ? 1 : 0}${word}`
+  let re = _wordReCache.get(key)
+  if (!re) {
+    const before = _charClass(word[0]), after = _charClass(word[word.length - 1])
+    const body = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
+    re = new RegExp((before ? `(?:^|[^${before}])` : '')
+      + (glue && before === 'א-ת' ? '[בלמהוש]?' : '') + body
+      + (!open && after ? `(?![${after}])` : ''))
+    _wordReCache.set(key, re)
+  }
+  return re.test(text)
+}
+
 // ===== CC LUMP DETECTION (shared by analysis & budget) =====
 // A "CC lump" is a bank-side aggregate payment that pays off a CC account.
 // We drop it from expense breakdowns ONLY IF that CC account already has
@@ -171,6 +197,12 @@ function _ccLineDigitRuns(text) {
   return out
 }
 
+// Chains whose name IS a card brand. Whole-word matching can't tell them apart.
+const _CC_BRAND_LOOKALIKES = /(?:מקס\s*(?:סטוק|ברנר)|max\s*(?:stock|brenner|mara|fashion))/g
+function ccBrandInText(text, brand) {
+  return textHasWord(text.replace(_CC_BRAND_LOOKALIKES, ' '), brand)
+}
+
 let _ccLumpDetectCache = null
 let _ccLumpDetectCacheTs = 0
 function _getCcLumpDetect() {
@@ -187,7 +219,7 @@ function _getCcLumpDetect() {
     // Learned automatically on import — no user configuration involved.
     idents: _ccIdentifierVariants(a.identifiers),
     // Brand words the card's OWN name/institution already carries ("ויזה כאל").
-    brands: keywords.filter(k => ((a.name || '') + ' ' + (a.institution || '')).toLowerCase().includes(k)),
+    brands: keywords.filter(k => ccBrandInText(((a.name || '') + ' ' + (a.institution || '')).toLowerCase(), k)),
   }))
   _ccLumpDetectCache = { hasCc, ccAccPatterns, keywords }
   _ccLumpDetectCacheTs = now
@@ -215,9 +247,9 @@ function ccResolveCardFromText(text, det) {
     })
     if (hits.length === 1) return hits[0].id
   }
-  const brandHits = det.ccAccPatterns.filter(a => a.brands.some(b => text.includes(b)))
+  const brandHits = det.ccAccPatterns.filter(a => a.brands.some(b => ccBrandInText(text, b)))
   if (brandHits.length === 1) return brandHits[0].id
-  if (det.keywords.some(k => text.includes(k))) return _CC_LUMP_ANY
+  if (det.keywords.some(k => ccBrandInText(text, k))) return _CC_LUMP_ANY
   return null
 }
 
@@ -234,30 +266,68 @@ function ccLumpTargetForTx(t) {
   return ccResolveCardFromText(text, det)
 }
 
-// Set of CC account ids that have at least one of their own (itemized)
-// transactions inside the given tx list.
-function ccAccountsWithDetail(txs) {
-  const out = new Set()
-  for (const t of txs) {
-    const info = _getAccountInfo(t.accountId)
-    if (info && info.type === 'credit_card') out.add(t.accountId)
+// What each card's own rows add up to, per bill: 'cardId|YYYY-MM' → purchases.
+//
+// Per bill, not per card. A card with a statement for June and none for July
+// used to count as "has detail" for a period holding both, so July's lump — the
+// only record of July — vanished from every total over more than one month.
+//
+// Built from ALL transactions rather than the list being shown: a filtered list
+// (one category excluded, one account) must not change whether a bill is covered.
+let _ccDetailCache = null
+let _ccDetailCacheRev = null
+function ccDetailByBill() {
+  const rev = (typeof DB.rev === 'function') ? `${DB.rev('finTransactions')}:${DB.rev('finAccounts')}` : null
+  if (rev !== null && _ccDetailCache && _ccDetailCacheRev === rev) return _ccDetailCache
+  const cards = new Set(getAccounts().filter(a => a.type === 'credit_card').map(a => a.id))
+  const out = new Map()
+  if (cards.size) {
+    for (const t of getTransactions()) {
+      if (!cards.has(t.accountId) || !(t.amount < 0) || t.type === 'transfer') continue
+      const key = t.accountId + '|' + getTxEffectiveMonth(t)
+      out.set(key, (out.get(key) || 0) - t.amount)
+    }
   }
+  if (rev !== null) { _ccDetailCache = out; _ccDetailCacheRev = rev }
   return out
 }
 
-function shouldDropCcLump(t, ccAccsWithDetail) {
-  if (!ccAccsWithDetail) return false
+// The bill a bank payment settles: the calendar month it left the account.
+// Except around a month's end, where a weekend moves the debit across it — a
+// card billing on the 28th can be debited on the 1st.
+function _ccLumpBillMonth(t, cardId) {
+  const month = getTxEffectiveMonth(t)
+  if (t.monthOverride) return month   // the user already said which month it is
+  const day = Number(String(t.date || '').slice(8, 10))
+  const billingDay = _getAccountInfo(cardId)?.billingDay || 10
+  if (billingDay >= 25 && day <= 5) return shiftMonth(month, -1)
+  if (billingDay <= 3 && day >= 28) return shiftMonth(month, 1)
+  return month
+}
+
+// Is the card's own detail enough to stand in for this payment? Half is the
+// point where dropping the lump misstates the total less than keeping it. It
+// matters where a bill has a few stray rows and no statement: purchases abroad
+// are billed in the month they were made, ahead of the statement they came in.
+const CC_DETAIL_MIN_SHARE = 0.5
+function _ccLumpCovered(t, cardId, detail) {
+  const total = detail.get(cardId + '|' + _ccLumpBillMonth(t, cardId)) || 0
+  return total > 0 && total >= Math.abs(t.amount) * CC_DETAIL_MIN_SHARE
+}
+
+function shouldDropCcLump(t, detail = ccDetailByBill()) {
   const target = ccLumpTargetForTx(t)
   if (!target) return false
   // Generic CC payment (matched a brand keyword but not a SPECIFIC card): we
   // can't tie it to a scraped card, and it's most likely a non-scraped card
   // whose lump is the only record of that spend — so KEEP it (counts as a
   // general credit-card expense in analysis/budget). Only a lump tied to a
-  // specific card that has itemized detail is dropped (its detail rows count
-  // instead). To neutralize a scraped card's lump, give that card identifying
-  // paymentVendorPatterns (e.g. its 4-digit number) so it matches specifically.
+  // specific card that has itemized detail for that bill is dropped (its detail
+  // rows count instead). To neutralize a scraped card's lump, give that card
+  // identifying paymentVendorPatterns (e.g. its 4-digit number) so it matches
+  // specifically.
   if (target === _CC_LUMP_ANY) return false
-  return ccAccsWithDetail.has(target)
+  return _ccLumpCovered(t, target, detail)
 }
 
 // A row we can SEE is a credit-card payment but cannot tie to a specific card,
@@ -266,8 +336,8 @@ function shouldDropCcLump(t, ccAccsWithDetail) {
 // spending) — but it is exactly the row that used to reappear with no
 // explanation, so the UI flags it and offers the one-click link instead of the
 // user having to guess why the same charge is listed twice.
-function ccLumpNeedsLink(t, ccAccsWithDetail) {
-  if (!ccAccsWithDetail || ccAccsWithDetail.size === 0) return false
+function ccLumpNeedsLink(t, detail = ccDetailByBill()) {
+  if (detail.size === 0) return false
   if (t.ccPaymentForAccountId) return false
   return ccLumpTargetForTx(t) === _CC_LUMP_ANY
 }
@@ -288,20 +358,20 @@ function ccLumpNeedsLink(t, ccAccsWithDetail) {
 //     slice of the category they happen to carry — a negative pie slice is
 //     unrenderable, and the refund's category is usually the refunded thing,
 //     not this period's spending on it.
-function _inAnalysisScope(t, savingsInvestIds, ccAccsWithDetail) {
+function _inAnalysisScope(t, savingsInvestIds, detail) {
   if (t.type === 'transfer') return false
-  if (shouldDropCcLump(t, ccAccsWithDetail)) return false
+  if (shouldDropCcLump(t, detail)) return false
   if (savingsInvestIds && savingsInvestIds.has(t.accountId)) return false
   return true
 }
-function analysisExpenseAmount(t, savingsInvestIds, ccAccsWithDetail) {
-  if (!_inAnalysisScope(t, savingsInvestIds, ccAccsWithDetail)) return 0
+function analysisExpenseAmount(t, savingsInvestIds, detail) {
+  if (!_inAnalysisScope(t, savingsInvestIds, detail)) return 0
   if (t.type === 'refund' && t.amount > 0) return 0
   if (t.amount < 0) return Math.abs(t.amount)
   return 0
 }
-function analysisRefundAmount(t, savingsInvestIds, ccAccsWithDetail) {
-  if (!_inAnalysisScope(t, savingsInvestIds, ccAccsWithDetail)) return 0
+function analysisRefundAmount(t, savingsInvestIds, detail) {
+  if (!_inAnalysisScope(t, savingsInvestIds, detail)) return 0
   return (t.type === 'refund' && t.amount > 0) ? t.amount : 0
 }
 function analysisExpenseSavingsInvestIds() {
@@ -313,7 +383,7 @@ function analysisExpenseSavingsInvestIds() {
 // guards as the expense breakdown so the two panels can't disagree.
 function refundBreakdownByCategory(txs) {
   const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccAccsWithDetail = ccAccountsWithDetail(txs)
+  const detail = ccDetailByBill()
   // Resolved from getCategories() rather than getCategoryById() so this stays
   // inside core.js's dependency surface, and so a categoryId pointing at a
   // deleted category falls into the same "לא מסווג" bucket the breakdown uses.
@@ -322,7 +392,7 @@ function refundBreakdownByCategory(txs) {
   let total = 0
   let count = 0
   for (const t of txs) {
-    const ra = analysisRefundAmount(t, savingsInvestIds, ccAccsWithDetail)
+    const ra = analysisRefundAmount(t, savingsInvestIds, detail)
     if (ra <= 0) continue
     const cat = t.categoryId ? byId.get(t.categoryId) : null
     const key = cat ? cat.id : ANALYSIS_EXCL_UNCATEGORIZED
@@ -392,12 +462,12 @@ function applyAnalysisExclusions(txs, excl) {
 // ANALYSIS_EXCL_UNCATEGORIZED.
 function analysisExcludableTotals(txs) {
   const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccAccs = ccAccountsWithDetail(txs)
+  const detail = ccDetailByBill()
   const known = _analysisCatIds()
   const out = new Map()
   for (const t of txs) {
     if (t.type === 'transfer') continue
-    const ca = analysisExpenseAmount(t, savingsInvestIds, ccAccs)
+    const ca = analysisExpenseAmount(t, savingsInvestIds, detail)
     if (ca === 0) continue
     const key = analysisCatKey(t, known)
     out.set(key, (out.get(key) || 0) + ca)
@@ -416,6 +486,11 @@ function sumAnalysisExcluded(txs, excl) {
 
 // ===== PERIOD PRESETS =====
 function _ym(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}` }
+// 'YYYY-MM' moved by whole months.
+function shiftMonth(month, delta) {
+  const [y, m] = String(month).split('-').map(Number)
+  return y && m ? _ym(new Date(y, m - 1 + delta, 1)) : ''
+}
 function _iso(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}` }
 
 // Whole CALENDAR days (local time) between a past timestamp and today — so an
@@ -502,6 +577,11 @@ function getActivePeriod() {
     const raw = localStorage.getItem('finActivePeriod')
     if (raw) {
       const p = JSON.parse(raw)
+      // A preset is a question about today, so its dates are worked out now.
+      // Keeping the ones from the day it was clicked left "this month" showing
+      // September in December, under the same label.
+      const preset = periodPresets().find(x => x.key === p?.key)
+      if (preset) return preset
       if (p?.start && p?.end) return p
     }
   } catch {}
@@ -956,28 +1036,60 @@ function fixCcStatementTypes() {
 //   1. User-defined rules (finCategoryRules)
 //   2. Account-derived rules (savings/investment accounts auto-contribute)
 //   3. Default seed rules for common Israeli merchants
-// First substring match (case-insensitive) wins.
+//
+// The user's own patterns match as plain substrings, first one wins — they typed
+// them against text they were looking at. The built-in ones run on everybody's
+// data unseen, so they match whole words only, and the longest match wins:
+// "מס הכנסה החזר" must reach the tax-refund rule and not stop at "מס הכנסה".
+//   word    a word of its own, with a glued prefix ("לשופרסל") if longer than 3
+//   word*   may continue: "מקדונלד*" → "מקדונלדס"
+//   =word   the payee is exactly this. For names that are also ordinary words
+//           or people: "הראל" the insurer, but not "הראל כהן".
+// Quotes are dropped and dashes read as spaces on both sides, so "חב' החשמל" and
+// "הראל-ביטוח" match. Payments between people (ביט, פייבוקס) skip this list: what
+// follows the app's name is a person, and "פז" there is not a petrol station.
 
 const DEFAULT_CATEGORY_RULES = [
-  { patterns: ['שופרסל','רמי לוי','ויקטורי','יוחננוף','יינות ביתן','מגה','קרפור','אושר עד','טיב טעם','מחסני השוק','האחים דהן','shufersal','rami levy'], categoryId: 'cat_food' },
-  { patterns: ['סופרפארם','super-pharm','סופר פארם','בי אנד לייף','ניובר','ליפמן פארם'], categoryId: 'cat_health' },
-  { patterns: ['מכבי','כללית','מאוחדת','לאומית','רופא','קופת חולים','בית מרקחת','מרפאה','רנטגן'], categoryId: 'cat_health' },
-  { patterns: ['פז ','דור אלון','סונול','פנגו','טן ','delek','paz','דלק חברה'], categoryId: 'cat_fuel' },
-  { patterns: ['רכבת ישראל','אגד','דן תחבורה','קווים','רב-קו','רב קו','סופרבוס','מוניות','egged','dan tnu','moovit','גט טקסי','יאנגו','gett'], categoryId: 'cat_transport' },
-  { patterns: ['חברת החשמל','חב החשמל','חברת חשמל','בזק','הוט','סלקום','פרטנר','פלאפון','012','019','015'], categoryId: 'cat_bills' },
+  { patterns: ['שופרסל','רמי לוי','ויקטורי','יוחננוף','יינות ביתן','מגה בעיר','=מגה','קרפור','אושר עד','טיב טעם','מחסני השוק','האחים דהן','shufersal*','rami levy'], categoryId: 'cat_food' },
+  { patterns: ['סופרפארם','super pharm','סופר פארם','בי אנד לייף','ניובר','ליפמן פארם'], categoryId: 'cat_health' },
+  { patterns: ['מכבי','כללית','מאוחדת','לאומית שירותי','לאומית שרותי','=לאומית','רופא*','קופת חולים','בית מרקחת','מרפא*','רנטגן'], categoryId: 'cat_health' },
+  { patterns: ['פז','דור אלון','סונול','פנגו','טן','delek*','paz','דלק חברה'], categoryId: 'cat_fuel' },
+  { patterns: ['רכבת ישראל','אגד','דן תחבורה','קווים','רב קו','סופרבוס','מוניות','egged','dan tnu*','moovit*','גט טקסי','יאנגו','gett'], categoryId: 'cat_transport' },
+  { patterns: ['חברת החשמל','חב החשמל','חברת חשמל','בזק','הוט','סלקום','פרטנר','פלאפון','012 סמייל','012 מובייל','012 smile','012smile','=012','019 מובייל','019 mobile','019mobile','=019','=015'], categoryId: 'cat_bills' },
   { patterns: ['מי אביבים','הגיחון','מיתב','מי רעננה','מי שבע','תאגיד מים','מקורות'], categoryId: 'cat_bills' },
   { patterns: ['פז גז','סופרגז','דור גז','אמישראגז','גזטל'], categoryId: 'cat_bills' },
   { patterns: ['ארנונה','עיריית','מועצה מקומית'], categoryId: 'cat_bills' },
-  { patterns: ['netflix','נטפליקס','spotify','ספוטיפיי','youtube','disney','apple.com','icloud','itunes','hbo','stan','paramount'], categoryId: 'cat_leisure' },
-  { patterns: ['קולנוע','הכרטיס','יס פלאנט','סינמה סיטי','רב-חן','היכל התרבות','פסטיבל','גלילאו','bookme','ticketim','ticmate'], categoryId: 'cat_leisure' },
-  { patterns: ['aliexpress','amazon','amzn','ebay','shein','asos','terminal x','next direct','wish','lightinthebox','temu','zara','h&m'], categoryId: 'cat_online' },
-  { patterns: ['מגדל','הראל','מנורה','הפניקס','כלל ביטוח','איילון ביטוח','ביטוח ישיר','שומרה','clal'], categoryId: 'cat_insurance' },
+  { patterns: ['netflix*','נטפליקס','spotify*','ספוטיפיי','youtube*','disney*','apple.com*','icloud*','itunes*','hbo','paramount*'], categoryId: 'cat_leisure' },
+  { patterns: ['קולנוע','יס פלאנט','סינמה סיטי','רב חן','היכל התרבות','פסטיבל','גלילאו','bookme','ticketim*','ticmate*'], categoryId: 'cat_leisure' },
+  { patterns: ['aliexpress*','amazon*','amzn*','ebay*','shein*','asos*','terminal x','next direct','wish','lightinthebox*','temu*','zara','h&m'], categoryId: 'cat_online' },
+  { patterns: ['מגדל ביטוח','מגדל לביטוח','מגדל חברה','מגדל חב','מגדל מקפת','מגדל גמל','מגדל פנסיה','=מגדל',
+               'הראל ביטוח','הראל חברה','הראל חב','הראל פנסיה','הראל גמל','=הראל',
+               'מנורה מבטחים','מנורה ביטוח','מנורה חברה','מנורה חב','=מנורה',
+               'הפניקס','כלל ביטוח','כלל חברה','כלל חב','איילון ביטוח','איילון חברה','איילון חב',
+               'ביטוח ישיר','חברה לביטוח','חב לביטוח','שומרה','clal'], categoryId: 'cat_insurance' },
   { patterns: ['ביטוח לאומי','מס הכנסה','רשות המסים','משרד התחבורה'], categoryId: 'cat_bills' },
-  { patterns: ['ארומה','ארקפה','גרג','roladin','רולדין','מקדונלד','בורגר','פיצה','דומינוס','kfc','wolt','10bis','tenbis','ten bis','גולדה','starbucks','bbb','japanika','humus'], categoryId: 'cat_rest' },
-  { patterns: ['עמלה','עמלת','ריבית חובה','ריבית זכות','ניהול חשבון','דמי ניהול','דמי כרטיס','שורות','התראות','דמי שורה'], categoryId: 'cat_bank' },
+  { patterns: ['ארומה','ארקפה','גרג','roladin*','רולדין','מקדונלד*','בורגר*','פיצה','דומינוס','kfc','wolt*','10bis*','tenbis*','ten bis','גולדה','starbucks*','bbb','japanika*','humus*'], categoryId: 'cat_rest' },
+  { patterns: ['עמלה','עמלת','עמלות','ריבית חובה','ריבית זכות','ניהול חשבון','דמי ניהול','דמי כרטיס','שורות','התראות','דמי שורה'], categoryId: 'cat_bank' },
   { patterns: ['משכורת','שכר עבודה','תלוש שכר'], categoryId: 'cat_salary' },
-  { patterns: ['החזר מס','מס הכנסה החזר','זיכוי מס'], categoryId: 'cat_taxback' },
+  { patterns: ['החזר מס','החזר מס הכנסה','החזר ממס הכנסה','מס הכנסה החזר','מס הכנסה זיכוי','זיכוי מס'], categoryId: 'cat_taxback' },
 ]
+
+// The built-in patterns as shown to the user, without the matching marks.
+function defaultRulePatternLabels(rule) {
+  return [...new Set(rule.patterns.map(p => p.replace(/^=|\*$/g, '')))]
+}
+
+function _ruleText(s) {
+  return String(s || '').toLowerCase().replace(/['"׳״`´’”“]/g, '').replace(/[-–—_/\\]+/g, ' ').replace(/\s+/g, ' ').trim()
+}
+const _P2P_PAYEE = /^(?:ביט|bit|פייבוקס|פיי ?בוקס|paybox)(?![א-תa-z])/
+
+function _defaultRulePatternHits(pattern, vendor, text) {
+  if (pattern[0] === '=') return vendor === pattern.slice(1)
+  const open = pattern.endsWith('*')
+  const word = open ? pattern.slice(0, -1) : pattern
+  return textHasWord(text, word, { open, glue: word.length > 3 })
+}
 
 function getCategoryRules() { return DB.get('finCategoryRules', []) }
 function saveCategoryRules(list) { DB.set('finCategoryRules', list) }
@@ -1009,19 +1121,24 @@ function matchVendorToCategory(vendor, description) {
   const text = ((vendor || '') + ' ' + (description || '')).toLowerCase().trim()
   if (!text) return ''
 
-  const userRules    = getCategoryRules().map(r => ({ patterns: [r.pattern], categoryId: r.categoryId }))
-  const accountRules = _accountDerivedRules()
-  const allRules     = [...userRules, ...accountRules, ...DEFAULT_CATEGORY_RULES]
-
-  for (const rule of allRules) {
-    const patterns = rule.patterns || (rule.pattern ? [rule.pattern] : [])
-    for (const p of patterns) {
+  const own = [...getCategoryRules().map(r => ({ patterns: [r.pattern], categoryId: r.categoryId })), ..._accountDerivedRules()]
+  for (const rule of own) {
+    for (const p of rule.patterns) {
       const needle = String(p).toLowerCase().trim()
-      if (!needle) continue
-      if (text.includes(needle)) return rule.categoryId
+      if (needle && text.includes(needle)) return rule.categoryId
     }
   }
-  return ''
+
+  const payee = _ruleText(vendor)
+  if (_P2P_PAYEE.test(payee)) return ''
+  const words = _ruleText(text)
+  let best = '', bestLen = 0
+  for (const rule of DEFAULT_CATEGORY_RULES) {
+    for (const p of rule.patterns) {
+      if (p.length > bestLen && _defaultRulePatternHits(p, payee, words)) { best = rule.categoryId; bestLen = p.length }
+    }
+  }
+  return best
 }
 
 // ===== VENDOR ALIASES =====

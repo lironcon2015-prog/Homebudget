@@ -141,10 +141,10 @@ function M_dashCats(periodTx) {
   const el = document.getElementById('mDashCats')
   if (!el) return
   const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccAccsWithDetail = ccAccountsWithDetail(periodTx)
+  const ccDetail = ccDetailByBill()
   const bycat = {}; let total = 0
   periodTx.forEach(t => {
-    const ca = analysisExpenseAmount(t, savingsInvestIds, ccAccsWithDetail)
+    const ca = analysisExpenseAmount(t, savingsInvestIds, ccDetail)
     if (ca <= 0) return
     const cat = getCategoryById(t.categoryId)
     const key = cat?.id || '__none__'

@@ -259,11 +259,11 @@ function _renderCategoryBreakdown(periodTx, expenses) {
   // payment is dropped only when that card has itemized detail in this period
   // (the detail rows are shown instead); cards with no detail keep the lump.
   const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccAccsWithDetail = ccAccountsWithDetail(periodTx)
+  const ccDetail = ccDetailByBill()
   const bycat = {}
   let pieTotal = 0
   periodTx.forEach(t => {
-    const ca = analysisExpenseAmount(t, savingsInvestIds, ccAccsWithDetail)
+    const ca = analysisExpenseAmount(t, savingsInvestIds, ccDetail)
     if (ca <= 0) return
     const cat = getCategoryById(t.categoryId)
     const key = cat?.id || '__none__'

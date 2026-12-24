@@ -31,12 +31,12 @@ function _reportData() {
   // countedExpenseAmount + drop-every-linked-lump combination silently lost
   // lump amounts for cards without detail from the breakdown.
   const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccAccsWithDetail = ccAccountsWithDetail(tx)
+  const ccDetail = ccDetailByBill()
   let expBreakdownTotal = 0
   const expByCat = {}
   const incByCat = {}
   for (const t of tx) {
-    const ce = analysisExpenseAmount(t, savingsInvestIds, ccAccsWithDetail)
+    const ce = analysisExpenseAmount(t, savingsInvestIds, ccDetail)
     if (ce > 0) {
       const c = getCategoryById(t.categoryId)
       const k = c ? c.id : '__none__'
