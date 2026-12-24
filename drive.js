@@ -426,11 +426,12 @@ async function _driveSyncOnce({ interactive, force }) {
     return 'idle'
   }
   const base = localStorage.getItem('driveLastPullAt') || ''
-  const tracked = localStorage.getItem(DRIVE_DIRTY_KEY) !== null
+  const flag = localStorage.getItem(DRIVE_DIRTY_KEY), tracked = flag !== null
+  const dirty = _driveDirty || flag === '1'      // or changed in another window of the app
   if (base && file.modifiedTime <= base) {
     // Untracked = an install from before the flag: anything it changed while
     // disconnected never went up. Nobody else wrote since, so send it now.
-    if (hasLocal && (_driveDirty || !tracked || force)) await _driveUpload(file)
+    if (hasLocal && (dirty || !tracked || force)) await _driveUpload(file)
     return 'idle'
   }
 
@@ -438,7 +439,7 @@ async function _driveSyncOnce({ interactive, force }) {
   // changes: connecting must not silently replace them).
   if (!interactive && _driveUiBusy()) return 'postponed'
   const data = await _driveDownload(file)
-  if (!hasLocal || (base && !_driveDirty)) {
+  if (!hasLocal || (base && !dirty)) {
     await _driveApplyRemote(file, data, 'pre-pull')
     _driveRefreshScreen()
     return 'idle'

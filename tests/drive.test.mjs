@@ -192,6 +192,30 @@ test('a change made during an upload is not marked as synced', async () => {
   deepEq(cloud.data.transactions.map(t => t.id), ['t1', 't2', 'during'])
 })
 
+// One device with the app open in two windows: one storage, two copies in memory.
+test('open twice: a save in one window keeps what the other one saved', async () => {
+  const { cloud, dev, storage } = await inSync()
+  const other = makeDevice(cloud, { storage })
+  assert.deepStrictEqual([...other.ids()], ['t1'])          // now it holds a copy of its own
+  dev.addTx('first')
+  other._onOtherWindowSave({ key: 'finTransactions' })
+  other.addTx('second')
+  dev._onOtherWindowSave({ key: 'finTransactions' })
+  assert.deepStrictEqual([...dev.ids()], ['t1', 'first', 'second'])
+})
+
+test('open twice: an unsynced change of the other window is not replaced by the cloud', async () => {
+  const { cloud, dev, storage } = await inSync()
+  const other = makeDevice(cloud, { storage })
+  await other.connect()
+  dev.addTx('mine')
+  other._onOtherWindowSave({ key: 'finTransactions' })
+  cloud.otherDeviceWrites(payload('t1', 'theirs'))
+  assert.strictEqual(await other.driveSync(), 'conflict')
+  assert.strictEqual(other._log.asked, 1)
+  assert.deepStrictEqual([...other.ids()], ['t1', 'mine'])
+})
+
 test('an expired token is renewed and the request repeated', async () => {
   const { cloud, dev } = await inSync()
   dev.addTx('t2')

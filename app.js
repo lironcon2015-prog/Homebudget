@@ -219,6 +219,24 @@ function navigate(target, fromHash = false) {
 
 function refreshScreen() { navigate(_currentPlace ? `${_currentScreen}/${_currentPlace}` : _currentScreen) }
 
+// The app can be open twice, in a tab and as the installed window. Each keeps
+// parsed copies of the data, so a save here would put an old copy over what the
+// other one has just saved.
+let _otherWindowTimer = null
+function _onOtherWindowSave(e) {
+  const keys = e.key === null ? [..._DB_CACHED_KEYS] : [e.key]   // null: the storage was cleared
+  keys.forEach(k => { _dbCache.delete(k); _dbRev[k] = (_dbRev[k] || 0) + 1 })
+  invalidateAllCaches()
+  if (e.key !== null && !_isBackupKey(e.key)) return
+  _driveChangeSeq++                                               // an upload on its way does not hold it
+  clearTimeout(_otherWindowTimer)
+  _otherWindowTimer = setTimeout(_refreshWhenFree, 100)
+}
+function _refreshWhenFree() {
+  if (_driveUiBusy()) _otherWindowTimer = setTimeout(_refreshWhenFree, 2000)
+  else refreshScreen()
+}
+
 function _onHashChange() { navigate(location.hash.slice(1), true) }
 
 function toggleMobileMenu() {
@@ -990,7 +1008,7 @@ function saveEditModal() {
     txs.push(fresh)
   } else {
     const idx = txs.findIndex(t => t.id === _editId)
-    if (idx < 0) return
+    if (idx < 0) { closeEditModal(); toast('העסקה הזו כבר נמחקה', { type: 'error' }); return }
     const _prevCatId = txs[idx].categoryId
     txs[idx].accountId  = document.getElementById('editAccount').value
     txs[idx].vendor     = document.getElementById('editVendor').value
@@ -1846,6 +1864,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (typeof driveUntracked === 'function') driveUntracked(boot)
   else boot()
   window.addEventListener('hashchange', _onHashChange)
+  window.addEventListener('storage', _onOtherWindowSave)
   navigate(location.hash.slice(1), true)
   // The installed app's shortcut to a new transaction (manifest.json).
   if (new URLSearchParams(location.search).get('new') === 'tx') {
