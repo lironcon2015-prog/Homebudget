@@ -553,7 +553,7 @@ function ANOM_detect() {
         add({
           key: `category-spike:${c}:${curMonth}`, rule: 'category-spike', confidence: 0.57,
           navCat: c === '__none__' ? '' : c, vendorKey: `cat:${c}`,
-          vendor: cat ? cat.name : 'לא מסווג', amount: -cur, date: todayIso,
+          vendor: cat ? cat.name : NO_CATEGORY, amount: -cur, date: todayIso,
           title: 'הוצאה גבוהה בקטגוריה', detail: `+${Math.round((cur / base - 1) * 100)}% מהחציון של ${vals.length} חודשים`,
         })
       }
@@ -644,39 +644,15 @@ function ANOM_actIdx(idx) {
 }
 function ANOM_dismissIdx(idx) { const a = ANOM_rowMap[idx]; if (a) ANOM_dismiss(a.key, _anomMuteKey(a)) }
 
-// Set the active period to the calendar month of `dateIso`.
-function _anomSetMonth(dateIso) {
-  if (!dateIso || typeof setActivePeriod !== 'function') return
-  const [y, m] = dateIso.split('-').map(Number)
-  if (!y || !m) return
-  const pad = n => String(n).padStart(2, '0')
-  const last = new Date(y, m, 0).getDate()
-  setActivePeriod({ key: 'custom', label: `${pad(m)}/${y}`, start: `${y}-${pad(m)}-01`, end: `${y}-${pad(m)}-${pad(last)}` })
-}
+const _anomBack = label => ({ fromLabel: 'עסקאות לבדיקה', label, onBack: () => { navigate('dashboard'); ANOM_openReview() } })
+const _anomMonth = dateIso => dateIso ? monthPeriod(dateIso.slice(0, 7)) : null
 
 function ANOM_goToTxVendor(vendor, dateIso) {
-  _anomSetMonth(dateIso)
-  if (typeof txSetReturnContext === 'function') txSetReturnContext({
-    fromLabel: 'עסקאות לבדיקה', label: vendor || '',
-    onBack: () => { if (typeof navigate === 'function') navigate('dashboard'); ANOM_openReview() },
-  })
-  if (typeof navigate === 'function') navigate('transactions')
-  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v }
-  set('txSearch', vendor || '')
-  set('txTypeFilter', 'all')
-  ;['txAccountFilter', 'txCategoryFilter', 'txFlowFilter', 'txAmountMin', 'txAmountMax'].forEach(id => set(id, ''))
-  if (typeof _txPage !== 'undefined') _txPage = 0
-  if (typeof _drawTxTable === 'function') _drawTxTable()
+  openTransactions({ search: vendor || '', period: _anomMonth(dateIso), back: _anomBack(vendor || '') })
 }
 
 function ANOM_goToTxCategory(catId, dateIso) {
-  _anomSetMonth(dateIso)
-  if (typeof txSetReturnContext === 'function') txSetReturnContext({
-    fromLabel: 'עסקאות לבדיקה',
-    onBack: () => { if (typeof navigate === 'function') navigate('dashboard'); ANOM_openReview() },
-  })
-  if (typeof goToTransactionsByCategory === 'function') goToTransactionsByCategory(catId || '__none__')
-  else if (typeof navigate === 'function') navigate('transactions')
+  openTransactions({ category: catId || '__none__', period: _anomMonth(dateIso), back: _anomBack('') })
 }
 
 function _anomRowHTML(a, idx) {

@@ -21,7 +21,8 @@ function UK_applyTheme(mode) {
   const resolved = _UK_resolveTheme(mode)
   document.documentElement.dataset.theme = resolved
   const tc = document.querySelector('meta[name="theme-color"]')
-  if (tc) tc.setAttribute('content', resolved === 'light' ? '#f4f5f7' : '#0a0e1a')
+  if (tc) tc.setAttribute('content', resolved === 'light' ? '#f1f2f6' : '#060608')
+  _UK_applyAccent()
 }
 
 function UK_setTheme(mode) {
@@ -51,18 +52,48 @@ function _UK_hexToRgba(hex, a) {
 
 function UK_getAccent() { return localStorage.getItem(UK_ACCENT_KEY) || '' }
 
-function UK_setAccent(hex) {
+const _UK_channels = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
+const _UK_mix = (hex, to, k) => '#' + _UK_channels(hex).map(c => Math.round(c + (to - c) * k).toString(16).padStart(2, '0')).join('')
+
+function _UK_contrast(a, b) {
+  const [hi, lo] = [a, b].map(hex => {
+    const [r, g, bl] = _UK_channels(hex).map(c => (c /= 255) <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
+    return .2126 * r + .7152 * g + .0722 * bl
+  }).sort((x, y) => y - x)
+  return (hi + .05) / (lo + .05)
+}
+
+// The nearest shade of `hex` that reads against `other`, moving towards white (255) or black (0).
+function _UK_readable(hex, other, to) {
+  let k = 0
+  while (k < 1 && _UK_contrast(_UK_mix(hex, to, k), other) < 4.5) k += .04
+  return _UK_mix(hex, to, Math.min(k, 1))
+}
+
+// Any colour can be picked, and it is used both as text and behind white text.
+// Orange behind white is 2:1, so each use gets the nearest shade that reads.
+function _UK_applyAccent() {
   const root = document.documentElement
-  if (hex) {
-    localStorage.setItem(UK_ACCENT_KEY, hex)
-    root.style.setProperty('--accent', hex)
-    const dim = _UK_hexToRgba(hex, 0.15)
-    if (dim) root.style.setProperty('--accent-dim', dim)
-  } else {
-    localStorage.removeItem(UK_ACCENT_KEY)
-    root.style.removeProperty('--accent')
-    root.style.removeProperty('--accent-dim')
+  const hex = UK_getAccent()
+  const vars = {}
+  if (/^#[0-9a-f]{6}$/i.test(hex)) {
+    const light = root.dataset.theme === 'light'
+    const solid = _UK_readable(hex, '#ffffff', 0)
+    vars['--accent'] = light ? _UK_readable(hex, '#eef0f5', 0) : _UK_readable(hex, '#15161d', 255)
+    vars['--accent-solid'] = solid
+    vars['--accent-dim'] = _UK_hexToRgba(hex, light ? 0.10 : 0.15)
+    vars['--brand-gradient'] = `linear-gradient(120deg, ${solid} 0%, ${_UK_mix(solid, 0, .2)} 100%)`
+    vars['--brand-veil'] = `linear-gradient(150deg, ${_UK_hexToRgba(hex, .18)} 0%, ${_UK_hexToRgba(hex, .08)} 100%)`
   }
+  for (const n of ['--accent', '--accent-solid', '--accent-dim', '--brand-gradient', '--brand-veil']) {
+    if (vars[n]) root.style.setProperty(n, vars[n]); else root.style.removeProperty(n)
+  }
+}
+
+function UK_setAccent(hex) {
+  if (hex) localStorage.setItem(UK_ACCENT_KEY, hex)
+  else localStorage.removeItem(UK_ACCENT_KEY)
+  _UK_applyAccent()
   UK_refreshChartColors()
   UK_syncAppearanceUI()
   UK_rerenderActiveScreen()
@@ -85,9 +116,11 @@ function UK_refreshChartColors() {
   const cs = getComputedStyle(document.documentElement)
   const v = n => cs.getPropertyValue(n).trim()
   const set = (k, val) => { if (val) CHART_COLORS[k] = val }
-  set('accent', v('--accent'))
-  set('accentBg', _UK_hexToRgba(v('--accent'), 0.65) || CHART_COLORS.accentBg)
-  set('surface', v('--bg-base'))
+  for (const k of ['accent', 'income', 'expense', 'refund']) {
+    set(k, v('--' + k))
+    set(k + 'Bg', _UK_hexToRgba(v('--' + k), k === 'accent' ? 0.65 : 0.55))
+  }
+  set('surface', v('--bg-surface'))
   set('grid', v('--border'))
   set('ticks', v('--text-secondary'))
   set('muted', v('--text-muted'))
@@ -97,10 +130,7 @@ function UK_refreshChartColors() {
 // Redraws the open screen after a data or theme change. Not the import screen:
 // opening it starts a new import, and the review in progress would be lost.
 function UK_rerenderActiveScreen() {
-  if (_currentScreen === 'import') return
-  if (typeof navigate === 'function' && typeof _currentScreen === 'string' && _currentScreen) {
-    navigate(_currentScreen)
-  }
+  if (_currentScreen && _currentScreen !== 'import') refreshScreen()
 }
 
 // Wire live updates for "system" mode + first chart-colour sync. Called on init.
@@ -173,8 +203,9 @@ function UK_sheet(opts = {}) {
     if (onClose) onClose()
   }
   const onKey = e => {
+    if (_topOverlay() !== overlay) return
     if (e.key === 'Escape') close()
-    else if (e.key === 'Tab' && typeof _trapFocus === 'function') _trapFocus(e, box)
+    else if (e.key === 'Tab') _trapFocus(e, box)
   }
   overlay.addEventListener('click', e => { if (e.target === overlay) close() })
   document.addEventListener('keydown', onKey)
@@ -329,7 +360,7 @@ function UK_vendorAvatar(arg, opts = {}) {
   }
   const color = _UK_hashColor(name)
   const initials = (typeof escHtml === 'function') ? escHtml(_UK_initials(name)) : _UK_initials(name)
-  return `<div class="tx-avatar uk-avatar uk-avatar-initials" style="width:${size}px;height:${size}px;background:${color}22;color:${color};font-size:${Math.round(size * 0.36)}px">${initials}</div>`
+  return `<div class="tx-avatar uk-avatar uk-avatar-initials" style="width:${size}px;height:${size}px;background:${color}22;font-size:${Math.round(size * 0.36)}px">${initials}</div>`
 }
 
 // Sync chart palette to the active theme at load-time — runs before app.js's

@@ -126,6 +126,7 @@ function confirmDialog(message, opts = {}) {
       resolve(val)
     }
     const onKey = e => {
+      if (_topOverlay() !== overlay) return
       if (e.key === 'Escape') { close(false); return }
       if (e.key === 'Enter') { close(true); return }
       if (e.key === 'Tab') _trapFocus(e, box)
@@ -205,6 +206,7 @@ function choiceDialog(message, { title = '', choices = [], cancelText = 'ביט�
     overlay.appendChild(box)
 
     const onKey = e => {
+      if (_topOverlay() !== overlay) return
       if (e.key === 'Escape') close(null)
       else if (e.key === 'Tab') _trapFocus(e, box)
     }
@@ -219,7 +221,7 @@ function choiceDialog(message, { title = '', choices = [], cancelText = 'ביט�
 // ===== V2 MODAL HERO =====
 // Shared header band for drill/edit modals: icon tile · name + meta · big
 // number. Pass amountHtml pre-formatted (formatCurrency output is HTML).
-function v2ModalHero({ icon = uiIcon('file', 20), tileBg = 'rgba(79,139,255,.13)', name = '', meta = '', amountHtml = '', amountCls = '' }) {
+function v2ModalHero({ icon = uiIcon('file', 20), tileBg = 'var(--accent-dim)', name = '', meta = '', amountHtml = '', amountCls = '' }) {
   return `
     <div class="mhero2">
       <div class="mhero2-tile" style="background:${tileBg}">${icon}</div>
@@ -253,7 +255,7 @@ function refundBucketLineHTML(bucket, opts = {}) {
         <span class="refund-bucket-name">${uiIcon('undo', 15)} ${REFUND_BUCKET_NAME}</span>
         <span class="refund-bucket-amt">${formatCurrency(-bucket.total)}</span>
       </div>
-      <div class="refund-bucket-sub">${bucket.count} ${bucket.count === 1 ? 'פעולה' : 'פעולות'}${names ? ' · ' + escHtml(names) + more : ''}</div>
+      <div class="refund-bucket-sub">${countOf(bucket.count, 'החזר אחד', 'החזרים')}${names ? ' · ' + escHtml(names) + more : ''}</div>
     </div>`
 }
 
@@ -284,14 +286,86 @@ function _refundSheetGo(catId) {
 
 // Keeps Tab/Shift+Tab cycling inside `container` (focus trap for modals).
 function _trapFocus(e, container) {
-  const focusables = container.querySelectorAll(
-    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-  )
-  if (!focusables.length) return
-  const first = focusables[0]
-  const last = focusables[focusables.length - 1]
-  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
-  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+  const all = [...container.querySelectorAll('button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])')]
+    .filter(el => !el.disabled && el.getClientRects().length)
+  if (!all.length) return
+  const at = all.indexOf(document.activeElement)
+  if (at < 0 || (e.shiftKey ? at === 0 : at === all.length - 1)) {
+    e.preventDefault()
+    all[e.shiftKey ? all.length - 1 : 0].focus()
+  }
+}
+
+// Escape and Tab belong to the window on top. A question asked over a window
+// used to close both.
+function _topOverlay() {
+  const open = document.querySelectorAll('.modal-overlay.open')
+  return open[open.length - 1] || null
+}
+
+// The windows that are written in index.html; the ones made here handle their own.
+document.addEventListener('keydown', e => {
+  const top = _topOverlay()
+  if (!top || !top.id || e.defaultPrevented) return
+  if (e.key === 'Tab') _trapFocus(e, top)
+  else if (e.key === 'Escape') top.querySelector('.modal-close')?.click()
+})
+
+// One form in one window, to add and to edit. `fields`:
+//   { key, label, value, type: 'text' | 'number' | 'lines' | 'select', options: [[value, text]], hint, half, show: values => bool }
+// `check(values)` returns the text of an error. Resolves to the values, to
+// { remove: true } when `remove` (a button's text) was pressed, or to null.
+function formDialog({ title, fields, confirmText = 'שמירה', check = null, remove = '' }) {
+  return new Promise(resolve => {
+    let result = null
+    const control = f => {
+      const attrs = `id="form_${f.key}" ${f.placeholder ? `placeholder="${escAttr(f.placeholder)}"` : ''}`
+      if (f.type === 'select') return `<select ${attrs}>${f.options.map(([v, text]) => `<option value="${escAttr(v)}" ${v === f.value ? 'selected' : ''}>${escHtml(text)}</option>`).join('')}</select>`
+      if (f.type === 'lines') return `<textarea ${attrs} rows="3">${escHtml((f.value || []).join('\n'))}</textarea>`
+      if (f.type === 'area') return `<textarea ${attrs} rows="5">${escHtml(f.value || '')}</textarea>`
+      return `<input type="text" ${attrs} ${f.type === 'number' ? 'inputmode="decimal" dir="ltr"' : ''} value="${escAttr(f.value ?? '')}" autocomplete="off">`
+    }
+    const sheet = UK_sheet({
+      title, width: 'min(520px,95vw)', onClose: () => resolve(result),
+      content: `<form class="form-sheet" novalidate>
+        <div class="form-sheet-fields">${fields.map(f => `
+          <div class="form-sheet-row ${f.half ? 'form-sheet-half' : ''}" data-key="${f.key}">
+            <label class="form-label" for="form_${f.key}">${f.label}</label>${control(f)}${f.hint ? `<div class="form-hint">${f.hint}</div>` : ''}
+          </div>`).join('')}</div>
+        <p class="error-msg" role="alert"></p>
+        <div class="form-sheet-foot">
+          ${remove ? `<button type="button" class="btn-ghost form-sheet-remove">${remove}</button>` : ''}
+          <button type="button" class="btn-ghost form-sheet-cancel">ביטול</button>
+          <button type="submit" class="btn-primary">${confirmText}</button>
+        </div>
+      </form>`,
+    })
+    const form = sheet.box.querySelector('form')
+    const values = () => Object.fromEntries(fields.map(f => {
+      const raw = form.querySelector(`#form_${f.key}`).value
+      return [f.key, f.type === 'number' ? parseAmountValue(raw) : f.type === 'lines' ? raw.split('\n').map(s => s.trim()).filter(Boolean) : raw.trim()]
+    }))
+    const sync = () => {
+      const v = values()
+      fields.forEach(f => { if (f.show) form.querySelector(`[data-key="${f.key}"]`).hidden = !f.show(v) })
+    }
+    form.addEventListener('change', sync)
+    form.addEventListener('submit', e => {
+      e.preventDefault()
+      const v = values()
+      // A sum that cannot be read is not an empty one.
+      const unread = fields.find(f => f.type === 'number' && v[f.key] === null && form.querySelector(`#form_${f.key}`).value.trim() && (!f.show || f.show(v)))
+      const error = unread ? `${unread.label}: צריך מספר` : check?.(v) || ''
+      form.querySelector('.error-msg').textContent = error
+      if (error) return
+      result = v
+      sheet.close()
+    })
+    form.querySelector('.form-sheet-cancel').onclick = () => sheet.close()
+    const removeBtn = form.querySelector('.form-sheet-remove')
+    if (removeBtn) removeBtn.onclick = () => { result = { remove: true }; sheet.close() }
+    sync()
+  })
 }
 
 // ===== PROMPT DIALOG =====
@@ -362,6 +436,7 @@ function promptDialog(message, opts = {}) {
       resolve(val)
     }
     const onKey = e => {
+      if (_topOverlay() !== overlay) return
       if (e.key === 'Escape') { close(null); return }
       if (e.key === 'Enter' && !multiline) { close(field.value); return }
       if (e.key === 'Tab') _trapFocus(e, box)
@@ -375,26 +450,6 @@ function promptDialog(message, opts = {}) {
     field.focus()
     field.select && field.select()
   })
-}
-
-// ===== BUTTON LOADING =====
-// Disables a button and swaps its label for a spinner while `fn` runs.
-async function withButtonLoading(btn, fn) {
-  if (!btn) return fn()
-  const orig = btn.innerHTML
-  const w = btn.offsetWidth
-  btn.disabled = true
-  btn.classList.add('btn-loading')
-  if (w) btn.style.minWidth = w + 'px'
-  btn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span>'
-  try {
-    return await fn()
-  } finally {
-    btn.disabled = false
-    btn.classList.remove('btn-loading')
-    btn.style.minWidth = ''
-    btn.innerHTML = orig
-  }
 }
 
 // ===== INLINE VALIDATION =====
@@ -434,31 +489,43 @@ function emptyStateHTML({ icon = '', title = '', text = '', actions = [] } = {})
   </div>`
 }
 
+// Redraws part of a screen without losing the field the person stands in. A
+// field that should be found again carries an id or a data-key.
+function keepFocus(container, redraw) {
+  const el = container.contains(document.activeElement) ? document.activeElement : null
+  const find = el?.id ? `#${CSS.escape(el.id)}` : el?.dataset.key ? `[data-key="${CSS.escape(el.dataset.key)}"]` : ''
+  redraw()
+  const next = find && container.querySelector(find)
+  if (!next || next === el) return
+  next.focus({ preventScroll: true })
+  if (next.select) next.select()
+}
+
 // ===== CHART COLOURS =====
 // Single source of truth mirroring the CSS tokens, so chart styling stops
 // scattering hardcoded hex across dashboard.js / analysis.js.
 const CHART_COLORS = {
-  income:    '#10b981',
-  incomeBg:  'rgba(16,185,129,.5)',
-  expense:   '#f43f5e',
-  expenseBg: 'rgba(244,63,94,.5)',
-  accent:    '#3b82f6',
-  accentBg:  'rgba(59,130,246,.65)',
+  income:    '#2dd4a0',
+  incomeBg:  'rgba(45,212,160,.55)',
+  expense:   '#fb6a86',
+  expenseBg: 'rgba(251,106,134,.55)',
+  accent:    '#4f8bff',
+  accentBg:  'rgba(79,139,255,.65)',
   refund:    '#38bdf8',
-  refundBg:  'rgba(56,189,248,.5)',
-  muted:     '#64748b',
+  refundBg:  'rgba(56,189,248,.55)',
+  muted:     '#828c9f',
   mutedBg:   'rgba(100,116,139,.4)',
   grid:      'rgba(255,255,255,0.06)',
-  ticks:     '#94a3b8',
-  surface:   '#09090b',
+  ticks:     '#a3acbd',
+  surface:   '#0c0d11',
   font:      'Heebo, sans-serif',
 }
 
 // The accent colour fading out under a line.
 function chartFade(ctx, height) {
   const g = ctx.createLinearGradient(0, 0, 0, height)
-  g.addColorStop(0, 'rgba(59,130,246,.35)')
-  g.addColorStop(1, 'rgba(59,130,246,0)')
+  g.addColorStop(0, _UK_hexToRgba(CHART_COLORS.accent, .35))
+  g.addColorStop(1, _UK_hexToRgba(CHART_COLORS.accent, 0))
   return g
 }
 
@@ -481,6 +548,68 @@ function drawChart(canvasId, config) {
     canvas.insertAdjacentHTML('afterend', '<p class="chart-missing">הגרף לא נטען. המספרים במסך מלאים.</p>')
     return null
   }
+}
+
+// Income, expenses and refunds by month: dashboard and analysis, both layouts.
+function drawFlowChart(canvasId, months, { small = false } = {}) {
+  const sums = months.map(m => ({ inc: sumIncome(m.txs), exp: sumExpenses(m.txs), ref: sumRefunds(m.txs) }))
+  const bar = (label, key) => ({ type: 'bar', label, data: sums.map(s => s[key]), borderRadius: small ? 5 : 6, borderSkipped: false,
+    backgroundColor: CHART_COLORS[{ inc: 'incomeBg', exp: 'expenseBg', ref: 'refundBg' }[key]] })
+  const font = { family: CHART_COLORS.font, size: small ? 10 : 11 }
+  const axis = { ticks: { color: CHART_COLORS.ticks, font }, border: { display: false } }
+  return drawChart(canvasId, ctx => ({
+    data: {
+      labels: months.map(m => monthShort(m.month)),
+      datasets: [
+        bar('הכנסות', 'inc'), bar('הוצאות', 'exp'),
+        // Only when there are any: an empty series still takes a place in the legend.
+        ...(sums.some(s => s.ref > 0) ? [bar('החזרים', 'ref')] : []),
+        { type: 'line', label: 'נטו', data: sums.map(s => s.inc - s.exp + s.ref), borderColor: CHART_COLORS.accent, backgroundColor: chartFade(ctx, small ? 200 : 280),
+          borderWidth: 2.5, tension: 0.45, fill: true, hidden: true, pointRadius: small ? 3 : 4, pointBackgroundColor: CHART_COLORS.accent },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { labels: { color: CHART_COLORS.ticks, font, boxWidth: small ? 10 : 12, padding: small ? 12 : 16 } },
+        tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${formatCurrencyPlain(c.raw)}` } },
+      },
+      scales: { x: { ...axis, grid: { display: false } }, y: { ...axis, ticks: { ...axis.ticks, callback: formatAxisMoney }, grid: { color: CHART_COLORS.grid } } },
+    },
+  }))
+}
+
+// A row of figures: { label, text, tone, icon, tip }.
+function statTilesHTML(tiles) {
+  return tiles.map(s => `
+    <div class="bento-stat" title="${escAttr(s.tip || '')}">
+      <div class="bento-stat-icon tone-${s.tone}">${uiIcon(s.icon, 18)}</div>
+      <div class="bento-stat-label">${s.label}</div>
+      <div class="bento-stat-value ${s.tone}-color">${s.text}</div>
+    </div>`).join('')
+}
+
+// One category: name, amount, share of the whole. A press lists its transactions.
+function catBarHTML({ catId, name, color, total }, whole, tag = '') {
+  return `<button type="button" class="cat-bar" onclick="goToTransactionsByCategory('${catId}')">
+    <span class="cat-bar-header"><span>${escHtml(name)}${tag}</span><span class="cat-bar-vals">${formatCurrency(total)}<span class="cat-bar-pct">${_catSharePct(total, whole)}</span></span></span>
+    <span class="cat-bar-track"><span class="cat-bar-fill" style="width:${whole > 0 ? Math.round(total / whole * 100) : 0}%;background:${color}"></span></span>
+  </button>`
+}
+
+// Share of a whole. Tiny rows would all read "0.0%", as if nothing was spent.
+function _catSharePct(total, whole) {
+  if (!(whole > 0)) return ''
+  const pct = total / whole * 100
+  return pct > 0 && pct < 0.1 ? '<0.1%' : pct.toFixed(1) + '%'
+}
+
+// Two right answers to "how much did I spend": what left the bank, and what was
+// bought. Whoever sees both numbers is told why.
+function spendingGapNote(periodTx, purchases) {
+  const bank = sumExpenses(periodTx)
+  if (Math.abs(bank - purchases) < 1) return ''
+  return `<p class="gap-note">סך הכול ${formatCurrency(purchases)} לפי הקניות עצמן. מהבנק ירדו ${formatCurrency(bank)}, כי חיוב הכרטיס לא תמיד שווה לסכום הקניות שבו.</p>`
 }
 
 // Text on a canvas does not switch to the font when it arrives; draw once more.

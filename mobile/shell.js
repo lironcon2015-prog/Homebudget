@@ -7,11 +7,11 @@ const MOBILE = { moreSheet: null, periodSheet: null }
 
 // Secondary screens that don't get a primary tab — reached from the "עוד" tab.
 const M_MORE_ITEMS = [
-  { screen: 'budget',    icon: 'percent',  label: 'תקציב' },
-  { screen: 'recurring', icon: 'refresh',  label: 'הוצאות/הכנסות קבועות' },
-  { screen: 'property',  icon: 'home',     label: 'משכנתא ונכס' },
-  { screen: 'import',    icon: 'download', label: 'ייבוא קובץ' },
-  { screen: 'settings',  icon: 'gear',     label: 'הגדרות' },
+  { screen: 'budget',    icon: 'percent' },
+  { screen: 'recurring', icon: 'refresh' },
+  { screen: 'property',  icon: 'home' },
+  { screen: 'import',    icon: 'download' },
+  { screen: 'settings',  icon: 'gear' },
 ]
 
 function M_openMore() {
@@ -19,7 +19,7 @@ function M_openMore() {
   const rows = M_MORE_ITEMS.map(it => `
     <button class="m-more-row" onclick="M_navMore('${it.screen}')">
       <span class="m-more-ic">${uiIcon(it.icon, 18)}</span>
-      <span class="m-more-label">${it.label}</span>
+      <span class="m-more-label">${SCREEN_NAMES[it.screen]}</span>
       <span class="m-more-chev">‹</span>
     </button>`).join('')
   const driveOn = (typeof _driveToken !== 'undefined' && _driveToken)
@@ -45,20 +45,7 @@ function M_navMore(screen) {
 // Jump straight to Settings → Backup (Drive sign-in / sync) from the More sheet.
 function M_openDriveBackup() {
   if (MOBILE.moreSheet) { MOBILE.moreSheet.close(); MOBILE.moreSheet = null }
-  openBackupSettings()
-}
-
-// Mark the active bottom-tab. "More" screens highlight the עוד tab.
-function M_syncTabs(screen) {
-  const primary = ['dashboard', 'transactions', 'analysis']
-  document.querySelectorAll('.bottom-nav .bnav-item').forEach(el => el.classList.remove('active'))
-  const key = primary.includes(screen) ? screen : (screen === 'more' ? 'more' : null)
-  if (key && key !== 'more') {
-    document.querySelectorAll(`.bottom-nav .bnav-item[data-screen="${key}"]`).forEach(el => el.classList.add('active'))
-  } else if (!primary.includes(screen)) {
-    const more = document.querySelector('.bottom-nav .bnav-item.m-more-tab')
-    if (more) more.classList.add('active')
-  }
+  openSettingsTab('backup')
 }
 
 // ===== SHARED MARKUP HELPERS =====
@@ -107,9 +94,9 @@ function M_renderPeriodBar(containerId, onChange) {
   const quick = M_PERIOD_QUICK.map(k => presets.find(p => p.key === k)).filter(Boolean)
   const isQuick = quick.some(p => p.key === active.key)
   el.innerHTML = `<div class="m-period-bar">
-    ${quick.map(p => `<button class="m-period-chip ${active.key === p.key ? 'active' : ''}" onclick="M_setPeriod('${p.key}','${containerId}')">${p.label}</button>`).join('')}
-    <button class="m-period-chip m-period-more ${isQuick ? '' : 'active'}" onclick="M_openPeriodMore('${containerId}')">${isQuick ? 'עוד' : (active.label || 'מותאם')} ▾</button>
-  </div>`
+    ${quick.map(p => `<button class="m-period-chip ${active.key === p.key ? 'active' : ''}" onclick="M_setPeriod('${p.key}','${containerId}')">${p.short || p.label}</button>`).join('')}
+    <button class="m-period-chip m-period-more ${isQuick ? '' : 'active'}" onclick="M_openPeriodMore('${containerId}')">${isQuick ? 'עוד' : 'אחר'} ▾</button>
+  </div>${isQuick ? '' : `<div class="m-period-note">${active.label}${isDayRange(active) ? ' · לפי תאריך העסקה' : ''}</div>`}`
 }
 
 function M_setPeriod(key, containerId) {
@@ -136,12 +123,13 @@ function M_openPeriodMore(containerId) {
     <div class="m-period-custom">
       <label class="form-label">טווח מותאם</label>
       <div class="m-amt-range">
-        <input id="mPerStart" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" value="${_isoToDmy(active.start || '')}" oninput="typeof _onDateMaskInput==='function'&&_onDateMaskInput(this)">
-        <input id="mPerEnd" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" value="${_isoToDmy(active.end || '')}" oninput="typeof _onDateMaskInput==='function'&&_onDateMaskInput(this)">
+        <input id="mPerStart" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" aria-label="מתאריך" value="${_isoToDmy(active.start || '')}" oninput="_onDateMaskInput(this)">
+        <input id="mPerEnd" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" aria-label="עד תאריך" value="${_isoToDmy(active.end || '')}" oninput="_onDateMaskInput(this)">
       </div>
-      <button class="btn-primary" style="width:100%;margin-top:.5rem" onclick="M_applyCustomPeriod('${containerId}')">החל טווח</button>
+      <div id="mPerError" class="error-msg" role="alert"></div>
+      <button class="btn-primary" style="width:100%;margin-top:.5rem" onclick="M_applyCustomPeriod('${containerId}')">הצגת הטווח</button>
     </div>`
-  MOBILE.periodSheet = UK_sheet({ title: 'בחר תקופה', content: `<div class="m-more-list">${rows}</div>${custom}` })
+  MOBILE.periodSheet = UK_sheet({ title: 'תקופה', content: `<div class="m-more-list">${rows}</div>${custom}` })
 }
 
 function M_pickPeriodMore(key, containerId) {
@@ -150,10 +138,9 @@ function M_pickPeriodMore(key, containerId) {
 }
 
 function M_applyCustomPeriod(containerId) {
-  const s = _dmyToIso(document.getElementById('mPerStart').value)
-  const e = _dmyToIso(document.getElementById('mPerEnd').value)
-  if (!s || !e) { if (typeof toast === 'function') toast('טווח תאריכים לא תקין', { type: 'error' }); return }
-  const p = { key: 'custom', label: `${formatDate(s)} → ${formatDate(e)}`, start: s, end: e }
+  const { period: p, error } = parseCustomPeriod(document.getElementById('mPerStart').value, document.getElementById('mPerEnd').value)
+  document.getElementById('mPerError').textContent = error || ''
+  if (error) return
   setActivePeriod(p)
   if (MOBILE.periodSheet) { MOBILE.periodSheet.close(); MOBILE.periodSheet = null }
   const el = document.getElementById(containerId)

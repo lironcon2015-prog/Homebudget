@@ -16,7 +16,7 @@ function M_renderProperty() {
   // Same order as desktop: hero numbers, payments, mortgage, then the set-once
   // property form (it folds itself — no M_accordion wrapper), then documents.
   host.innerHTML = `
-    ${M_topbar('משכנתא ונכס')}
+    ${M_topbar(SCREEN_NAMES.property)}
     ${_propIsEmpty(t) ? _propEmptyCard() : _propSummaryCards(t)}
     ${_propIsEmpty(t) ? '' : M_sectionHead('תשלומים', `<button class="m-iconbtn" onclick="addPropertyPayment()" aria-label="הוסף תשלום">＋</button>`)}
     <div id="mPropPays">${
@@ -29,7 +29,6 @@ function M_renderProperty() {
     ${_propSetupCard(p, cats)}
     ${_propDocsCard()}
   `
-  if (typeof M_syncTabs === 'function') M_syncTabs('property')
   if (typeof M_repaintSync === 'function') M_repaintSync()
 }
 
@@ -61,8 +60,8 @@ function M_propPayCard(row) {
     : ''
   const docCount = propDocCountForPayment(row.id)
   const chips = [
-    eq > 0 ? `<span class="m-pp-chip" style="color:#4ade80">הון ${M_fmtK(eq)}</span>` : '',
-    mo > 0 ? `<span class="m-pp-chip" style="color:#60a5fa">משכ׳ ${M_fmtK(mo)}</span>` : '',
+    eq > 0 ? `<span class="m-pp-chip" style="color:var(--income)">הון ${M_fmtK(eq)}</span>` : '',
+    mo > 0 ? `<span class="m-pp-chip" style="color:var(--accent)">משכ׳ ${M_fmtK(mo)}</span>` : '',
     row.track ? `<span class="m-pp-chip">${PROPERTY_TRACKS[row.track]?.label || ''}</span>` : '',
     docCount > 0 ? `<span class="m-pp-chip" onclick="event.stopPropagation();propDocShowForPayment('${row.id}')">${uiIcon('paperclip', 12)}${docCount}</span>` : '',
     row.notes ? `<span class="m-pp-chip">${uiIcon('message', 12)}</span>` : '',

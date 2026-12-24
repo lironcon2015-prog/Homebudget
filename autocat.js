@@ -26,65 +26,45 @@ function _buildVendorCategoryRules(txs) {
   return rules
 }
 
-// Returns { autoApplied:[{txId,catId,vendor}], ambiguous:[{vendor,key,txIds,candidates}] }
+// Rows without a category whose vendor already has one. `sure`: rowId → category.
+// `unsure`: vendors that got different categories before; the user decides.
 function computeAutoCategorizePlan() {
-  const all = getTransactions()
-  const rules = _buildVendorCategoryRules(all)
-
-  const autoApplied = []
-  const ambiguous = {}
-
+  const all = getTransactions(), rules = _buildVendorCategoryRules(all), detail = ccDetailByBill()
+  const sure = new Map(), unsure = new Map()
   for (const t of all) {
-    if (t.categoryId || !t.vendor) continue
-    // Skip transfers/refunds that are non-counted — they usually don't need categories
-    if (t.type === 'transfer') continue
-    const k = normalizeVendorForAutocat(t.vendor)
-    if (!k || !rules[k]) continue
-    const entries = Object.entries(rules[k]).sort((a, b) => b[1] - a[1])
-    const total = entries.reduce((s, e) => s + e[1], 0)
-    const [topCat, topCount] = entries[0]
-    if (entries.length === 1 || topCount / total >= AUTOCAT_CONFIDENCE_THRESHOLD) {
-      autoApplied.push({ txId: t.id, catId: topCat, vendor: t.vendor })
-    } else {
-      if (!ambiguous[k]) ambiguous[k] = { vendor: t.vendor, key: k, txIds: [], candidates: entries }
-      ambiguous[k].txIds.push(t.id)
-    }
+    if (!t.vendor || !needsCategory(t, detail)) continue
+    const key = normalizeVendorForAutocat(t.vendor)
+    if (!key || !rules[key]) continue
+    const seen = Object.entries(rules[key]).sort((a, b) => b[1] - a[1])
+    const total = seen.reduce((s, [, n]) => s + n, 0)
+    if (seen[0][1] / total >= AUTOCAT_CONFIDENCE_THRESHOLD) sure.set(t.id, seen[0][0])
+    else if (unsure.has(key)) unsure.get(key).txIds.push(t.id)
+    else unsure.set(key, { vendor: t.vendor, txIds: [t.id], seen })
   }
-  return { autoApplied, ambiguous: Object.values(ambiguous) }
+  return { sure, unsure: [...unsure.values()] }
 }
 
-// Auto-categorization NEVER overwrites an existing categoryId. The plan is
-// already built from uncategorized rows only, but we re-check here so any
-// future caller of these helpers is bound by the same contract.
-function applyAutoCategorizeConfident(plan) {
-  if (plan.autoApplied.length === 0) return 0
-  const map = new Map(plan.autoApplied.map(a => [a.txId, a.catId]))
+// Writes the categories the map holds, and never over one that exists.
+function _setCategories(byId, source) {
   const txs = getTransactions()
   let n = 0
   txs.forEach(t => {
-    if (!map.has(t.id)) return
-    if (t.categoryId) return
-    t.categoryId = map.get(t.id)
-    t.categorySource = 'autocat'
+    if (t.categoryId || !byId.has(t.id)) return
+    t.categoryId = byId.get(t.id)
+    t.categorySource = source
     n++
   })
-  DB.set('finTransactions', txs)
+  if (n) DB.set('finTransactions', txs)
   return n
 }
 
-function applyCategoryToTxIds(txIds, catId) {
-  if (!catId) return 0
-  const set = new Set(txIds)
-  const txs = getTransactions()
+function _applyCategories(byId, source) {
   let n = 0
-  txs.forEach(t => {
-    if (!set.has(t.id)) return
-    if (t.categoryId) return
-    t.categoryId = catId
-    t.categorySource = 'autocat'
-    n++
-  })
-  DB.set('finTransactions', txs)
+  const undo = undoable(['finTransactions'], () => { n = _setCategories(byId, source) })
+  if (n) {
+    toast(countOf(n, 'עסקה אחת קיבלה קטגוריה', 'עסקאות קיבלו קטגוריה'), { type: 'success', action: { label: 'בטל', onClick: undo } })
+    refreshScreen()
+  }
   return n
 }
 
@@ -92,78 +72,44 @@ function applyCategoryToTxIds(txIds, catId) {
 let _autocatPlan = null
 
 function runAutoCategorize() {
-  _autocatPlan = computeAutoCategorizePlan()
-  const { autoApplied, ambiguous } = _autocatPlan
-  const applied = applyAutoCategorizeConfident(_autocatPlan)
-
-  if (autoApplied.length === 0 && ambiguous.length === 0) {
-    toast('אין עסקאות חדשות לסיווג אוטומטי. ודא שיש עסקאות ללא קטגוריה עם ספק שכבר סווג בעבר.', { type: 'info', duration: 5000 })
-    if (typeof renderTransactions === 'function') renderTransactions()
+  const plan = computeAutoCategorizePlan()
+  if (!plan.sure.size && !plan.unsure.length) {
+    toast(getTransactions().some(t => needsCategory(t))
+      ? 'לא נמצאו ספקים מוכרים. אחרי שספק מקבל קטגוריה פעם אחת, הסיווג האוטומטי ממשיך לבד.'
+      : 'לכל העסקאות כבר יש קטגוריה', { type: 'info', duration: 6000 })
     return
   }
-
-  if (ambiguous.length === 0) {
-    toast(`סווגו אוטומטית ${applied} עסקאות`, { type: 'success' })
-    if (typeof renderTransactions === 'function') renderTransactions()
-    return
-  }
-
-  _showAutocatAmbiguousModal(applied, ambiguous)
+  _applyCategories(plan.sure, 'autocat')
+  if (plan.unsure.length) _openAutocatChoices(plan.unsure)
 }
 
-function _showAutocatAmbiguousModal(appliedCount, ambiguous) {
+function _openAutocatChoices(unsure) {
+  _autocatPlan = unsure
   const cats = getCategoriesSorted()
-  const catOpts = ['expense', 'income'].map(type => {
-    const list = cats.filter(c => c.type === type)
-    if (!list.length) return ''
-    const label = type === 'expense' ? 'הוצאה' : 'הכנסה'
-    return `<optgroup label="${label}">${list.map(c => `<option value="${c.id}">${catIconText(c)} ${c.name}</option>`).join('')}</optgroup>`
-  }).join('')
-
-  const summary = appliedCount > 0
-    ? `סווגו אוטומטית ${appliedCount} עסקאות. דרושה החלטה ב-${ambiguous.length} ספקים:`
-    : `דרושה החלטה ב-${ambiguous.length} ספקים:`
-
-  const rows = ambiguous.map((a, i) => {
-    const candLabel = a.candidates.map(([cid, cnt]) => {
-      const c = cats.find(x => x.id === cid)
-      return `${catIconHTML(c)} ${c?.name || 'לא ידוע'} (${cnt})`
-    }).join(' · ')
-    return `
-      <div class="autocat-row" data-idx="${i}">
-        <div class="autocat-row-head">
-          <span class="autocat-vendor">${a.vendor}</span>
-          <span class="autocat-count">${a.txIds.length} עסקאות</span>
-        </div>
-        <div class="autocat-candidates">סיווגים קיימים: ${candLabel}</div>
-        <select class="autocat-select" data-key="${a.key}">
-          <option value="">— דלג —</option>
-          ${catOpts}
-        </select>
-      </div>`
-  }).join('')
-
+  const options = [['expense', 'הוצאות'], ['income', 'הכנסות']].map(([type, label]) =>
+    `<optgroup label="${label}">${cats.filter(c => c.type === type).map(c => `<option value="${escHtml(c.id)}">${escHtml(c.name)}</option>`).join('')}</optgroup>`).join('')
   document.getElementById('autocatModalBody').innerHTML = `
-    <div class="autocat-summary">${summary}</div>
-    <div class="autocat-list">${rows}</div>`
+    <p class="autocat-summary">${countOf(unsure.length, 'ספק אחד קיבל', 'ספקים קיבלו')} עד היום קטגוריות שונות. מה מתאים לעסקאות שנשארו בלי קטגוריה?</p>
+    <div class="autocat-list">${unsure.map((v, i) => `
+      <div class="autocat-row">
+        <label class="autocat-row-head" for="autocat${i}">
+          <span class="autocat-vendor">${escHtml(resolveVendor(v.vendor) || v.vendor)}</span>
+          <span class="autocat-count">${countOf(v.txIds.length, 'עסקה אחת', 'עסקאות')}</span>
+        </label>
+        <div class="autocat-candidates">עד היום: ${v.seen.map(([id, n]) => `${escHtml(getCategoryById(id)?.name || 'קטגוריה שנמחקה')} (${n})`).join(', ')}</div>
+        <select class="autocat-select" id="autocat${i}"><option value="">להשאיר בלי קטגוריה</option>${options}</select>
+      </div>`).join('')}</div>`
   document.getElementById('autocatModal').classList.add('open')
 }
 
 function applyAutocatChoices() {
-  if (!_autocatPlan) return
-  const selects = document.querySelectorAll('#autocatModalBody .autocat-select')
-  let applied = 0
-  selects.forEach(sel => {
-    const catId = sel.value
-    if (!catId) return
-    const key = sel.dataset.key
-    const entry = _autocatPlan.ambiguous.find(a => a.key === key)
-    if (!entry) return
-    applied += applyCategoryToTxIds(entry.txIds, catId)
+  const byId = new Map()
+  _autocatPlan.forEach((v, i) => {
+    const categoryId = document.getElementById('autocat' + i).value
+    if (categoryId) v.txIds.forEach(id => byId.set(id, categoryId))
   })
   closeAutocatModal()
-  toast(applied === 0 ? 'לא בוצעו סיווגים נוספים' : `סווגו ${applied} עסקאות נוספות`, { type: applied === 0 ? 'info' : 'success' })
-  if (typeof renderTransactions === 'function') renderTransactions()
+  _applyCategories(byId, 'autocat')
 }
 
 function closeAutocatModal() {
@@ -172,96 +118,53 @@ function closeAutocatModal() {
 }
 
 // ===== GEMINI VENDOR CATEGORIZATION =====
-// Opt-in fallback: collect unique vendors of uncategorized non-transfer
-// transactions, send them to Gemini as a batch, receive {vendor → categoryId}
-// mapping, apply. Users who prefer fully-local processing can skip this and
-// rely on deterministic rules + manual tagging.
+// Only when asked for: sends the vendor names that have no category (names, no
+// amounts) and gets a category for each. The local rules above come first.
 async function runGeminiCategorize() {
   const apiKey = getApiKey()
-  if (!apiKey) { toast('חסר מפתח Gemini בהגדרות', { type: 'error' }); return }
+  if (!apiKey) { toast('לסיווג עם AI צריך מפתח Gemini', { type: 'error', action: { label: 'להגדרות', onClick: () => openSettingsTab('api') } }); return }
 
-  const txs = getTransactions()
-  const targets = txs.filter(t => !t.categoryId && t.vendor && t.type !== 'transfer')
-  if (targets.length === 0) { toast('אין עסקאות לא־מסווגות', { type: 'info' }); return }
-
-  // Unique vendors (normalized dedupe, but send original form to Gemini)
-  const seen = new Set()
-  const uniqueVendors = []
-  for (const t of targets) {
-    const k = normalizeVendorForAutocat(t.vendor)
-    if (!k || seen.has(k)) continue
-    seen.add(k)
-    uniqueVendors.push(t.vendor)
+  const detail = ccDetailByBill()
+  const vendors = new Map()      // normalised → as written
+  for (const t of getTransactions()) {
+    const key = t.vendor && needsCategory(t, detail) ? normalizeVendorForAutocat(t.vendor) : ''
+    if (key && !vendors.has(key)) vendors.set(key, t.vendor)
   }
-
-  if (uniqueVendors.length > 200) {
-    if (!(await confirmDialog(`${uniqueVendors.length} ספקים שונים. ההרצה עלולה לארוך. להמשיך?`, { confirmText: 'המשך' }))) return
-  }
+  if (!vendors.size) { toast('לכל העסקאות כבר יש קטגוריה', { type: 'info' }); return }
+  if (vendors.size > 200 && !(await confirmDialog(`יש ${vendors.size} ספקים בלי קטגוריה. הסיווג יכול לקחת כמה דקות.`, { confirmText: 'להתחיל' }))) return
 
   const cats = getCategories()
-  const catList = cats
-    .filter(c => c.type === 'expense' || c.type === 'income')
-    .map(c => `- ${c.name} (id=${c.id}, ${c.type === 'expense' ? 'הוצאה' : 'הכנסה'})`)
-    .join('\n')
-
   const prompt = `סווג כל שם ספק לאחת מהקטגוריות הבאות.
 החזר JSON בלבד בפורמט {"vendor_name":"category_id"} — ללא טקסט נוסף, ללא backticks.
 אם אין התאמה ברורה, השמט את הספק. השתמש ב-id המדויק מהרשימה (cat_...).
 
 קטגוריות זמינות:
-${catList}
+${cats.filter(c => c.type === 'expense' || c.type === 'income').map(c => `- ${c.name} (id=${c.id}, ${c.type === 'expense' ? 'הוצאה' : 'הכנסה'})`).join('\n')}
 
 ספקים לסיווג:
-${uniqueVendors.map(v => `- ${v}`).join('\n')}`
+${[...vendors.values()].map(v => `- ${v}`).join('\n')}`
 
   const btns = document.querySelectorAll('button[onclick="runGeminiCategorize()"]')
-  btns.forEach(b => { b.disabled = true; b.textContent = 'מסווג עם AI...' })
-
+  btns.forEach(b => { b.disabled = true })
+  toast('שמות הספקים נשלחו לסיווג', { type: 'info' })
   try {
-    const body = {
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.1, maxOutputTokens: 32768 }
+    const data = await callGemini(apiKey, { contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.1, maxOutputTokens: 32768 } })
+    const answer = (data.candidates?.[0]?.content?.parts || []).filter(p => !p.thought && p.text).map(p => p.text).join('')
+    const from = answer.indexOf('{'), to = answer.lastIndexOf('}')
+    let found
+    try { found = JSON.parse(answer.slice(from, to + 1)) } catch { throw new Error('התשובה לא התקבלה במבנה הנכון. אפשר לנסות שוב.') }
+    const known = new Set(cats.map(c => c.id)), byVendor = new Map()
+    for (const [vendor, id] of Object.entries(found)) if (known.has(id)) byVendor.set(normalizeVendorForAutocat(vendor), id)
+    const now = ccDetailByBill(), byId = new Map()
+    for (const t of getTransactions()) {
+      const id = t.vendor && needsCategory(t, now) && byVendor.get(normalizeVendorForAutocat(t.vendor))
+      if (id) byId.set(t.id, id)
     }
-    const data = await callGemini(apiKey, body)
-    const parts = data.candidates?.[0]?.content?.parts || []
-    let text = ''
-    for (const p of parts) { if (!p.thought && p.text) { text = p.text; break } }
-    if (!text) text = parts.filter(p => !p.thought).map(p => p.text || '').join('')
-    text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
-
-    let mapping = {}
-    try { mapping = JSON.parse(text) } catch {
-      // Try to extract {...} substring
-      const i = text.indexOf('{'), j = text.lastIndexOf('}')
-      if (i >= 0 && j > i) mapping = JSON.parse(text.slice(i, j + 1))
-    }
-
-    // Normalize mapping keys for matching
-    const catIds = new Set(cats.map(c => c.id))
-    const lookup = {}
-    for (const [vendor, catId] of Object.entries(mapping)) {
-      if (!catIds.has(catId)) continue
-      lookup[normalizeVendorForAutocat(vendor)] = catId
-    }
-
-    // Apply
-    const all = getTransactions()
-    let applied = 0
-    all.forEach(t => {
-      if (t.categoryId || !t.vendor || t.type === 'transfer') return
-      const k = normalizeVendorForAutocat(t.vendor)
-      if (k && lookup[k]) { t.categoryId = lookup[k]; t.categorySource = 'ai'; applied++ }
-    })
-    DB.set('finTransactions', all)
-    toast(applied === 0
-      ? 'ה-AI לא הצליח לסווג אף ספק. נסה להוסיף כללים ידניים.'
-      : `ה-AI סיווג ${applied} עסקאות (${Object.keys(lookup).length} ספקים)`,
-      { type: applied === 0 ? 'info' : 'success', duration: 5000 })
-    if (typeof renderTransactions === 'function') renderTransactions()
+    if (!_applyCategories(byId, 'ai')) toast('לא נמצאה קטגוריה מתאימה לאף ספק', { type: 'info' })
   } catch (err) {
     console.error('Gemini categorize error:', err)
-    toast('שגיאה בסיווג עם AI: ' + err.message, { type: 'error', duration: 6000 })
+    toast('הסיווג לא הושלם: ' + err.message, { type: 'error', duration: 6000 })
   } finally {
-    btns.forEach(b => { b.disabled = false; b.textContent = 'סווג לא־מסווגים עם AI' })
+    btns.forEach(b => { b.disabled = false })
   }
 }

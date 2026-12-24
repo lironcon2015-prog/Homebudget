@@ -2,8 +2,9 @@ let _pieChart = null
 let _trendChart = null
 let _yoyChart = null
 
+// The phone has its own shell (M_renderAnalysis) around the same blocks.
 function renderAnalysis() {
-  if (typeof IS_MOBILE_UI !== 'undefined' && IS_MOBILE_UI && typeof M_renderAnalysis === 'function') return M_renderAnalysis()
+  if (typeof IS_MOBILE_UI !== 'undefined' && IS_MOBILE_UI) return M_renderAnalysis()
   renderPeriodSelector('analysisPeriodSelector', () => _drawAnalysis())
   _drawAnalysis()
 }
@@ -27,106 +28,40 @@ function analysisTxSets() {
 }
 
 function _drawAnalysis() {
-  if (typeof IS_MOBILE_UI !== 'undefined' && IS_MOBILE_UI && typeof M_anDraw === 'function') return M_anDraw()
   const { period, excl, allRaw, rawPeriodTx, all, periodTx } = analysisTxSets()
-  document.getElementById('analysisPeriodLabel').textContent = period.label || `${period.start} → ${period.end}`
+  const label = document.getElementById('analysisPeriodLabel')
+  if (label) label.textContent = period.label
   _renderAnalysisExcludeBanner('analysisExcludeBanner', rawPeriodTx, excl)
-
-  const income         = sumIncome(periodTx)
-  const expenses       = sumExpenses(periodTx)
-  const refunds        = sumRefunds(periodTx)
-  const hiddenSavings  = sumHiddenSavings(periodTx)
-  const capitalIncome  = sumCapitalIncome(periodTx)
-  const net            = income - expenses + refunds
-  // "True savings rate" treats hidden-savings expenses as kept money and
-  // strips capital income (dividends, asset sales, savings withdrawals)
-  // so it reflects only what we saved out of real earned income:
-  //   realIncome   = income - capitalIncome
-  //   realSavings  = net + hiddenSavings - capitalIncome
-  //   savingsPct   = realSavings / realIncome
-  const pnlPct       = income > 0 ? (net / income * 100) : 0
-  const realIncome   = income - capitalIncome
-  const realSavings  = net + hiddenSavings - capitalIncome
-  const savingsPct   = realIncome > 0 ? (realSavings / realIncome * 100) : 0
-  const hasHidden    = hiddenSavings > 0
-  const hasCapital   = capitalIncome > 0
-  const showSavingsCard = hasHidden || hasCapital
-
-  const cards = [
-    { label: 'סך הכנסות', value: income,   color: 'var(--income)',  icon: uiIcon('trendingup', 18), bg: 'var(--income-bg)' },
-    { label: 'סך הוצאות', value: expenses, color: 'var(--expense)', icon: uiIcon('trendingdown', 18), bg: 'var(--expense-bg)' },
-    { label: 'רווח / הפסד', value: net,    color: net>=0?'var(--income)':'var(--expense)', icon: uiIcon('chart', 18), bg: net>=0?'var(--income-bg)':'var(--expense-bg)' },
-    { label: showSavingsCard ? 'רווח/הפסד כאחוז מהכנסה' : 'אחוז חיסכון', value: pnlPct,
-      color: pnlPct>=0?'var(--income)':'var(--expense)', icon: uiIcon('percent', 18),
-      bg: pnlPct>=0?'var(--income-bg)':'var(--expense-bg)', pct: true,
-      tooltip: '(הכנסות − הוצאות) / הכנסות — רווח/הפסד מתוך סך ההכנסה' },
-  ]
-  if (refunds > 0) {
-    cards.push({
-      label: 'החזרים', value: refunds, color: 'var(--refund)',
-      icon: uiIcon('undo', 18), bg: 'var(--refund-bg)',
-      tooltip: 'כסף שחזר בתקופה. ההוצאות מוצגות ברוטו — ההחזר נספר כאן ובנטו',
-    })
-  }
-  if (showSavingsCard) {
-    const parts = []
-    if (hasHidden)  parts.push(`+ ${formatCurrency(hiddenSavings)} חסכונות חבויים`)
-    if (hasCapital) parts.push(`− ${formatCurrency(capitalIncome)} הכנסה הונית`)
-    cards.push({
-      label: 'אחוז חיסכון אמיתי',
-      value: savingsPct,
-      color: savingsPct>=0?'var(--income)':'var(--expense)', icon: uiIcon('vault', 18),
-      bg: savingsPct>=0?'var(--income-bg)':'var(--expense-bg)', pct: true,
-      tooltip: 'מוסיף בחזרה הוצאות שסומנו כחיסכון ומנטרל הכנסה הונית'
-    })
-  }
-  // Recurring monthly-equivalent — surfaces the "fixed slice" alongside
-  // the period totals. Cadence-intrinsic, not period-bound.
-  if (typeof recurringMonthlyTotals === 'function') {
-    const rt = recurringMonthlyTotals()
-    if (rt.count > 0) {
-      cards.push({
-        label: 'קבועות חודשי שקול',
-        value: rt.net,
-        color: rt.net >= 0 ? 'var(--income)' : 'var(--expense)',
-        icon: uiIcon('refresh', 18),
-        bg: rt.net >= 0 ? 'var(--income-bg)' : 'var(--expense-bg)',
-        tooltip: `${rt.count} פעולות קבועות · חודשי שקול`
-      })
-    }
-  }
-  document.getElementById('pnlStats').innerHTML = cards.map(s => `
-    <div class="stat-card" ${s.tooltip?`title="${s.tooltip}"`:''}>
-      <div class="stat-icon" style="background:${s.bg}">${s.icon}</div>
-      <div>
-        <div class="stat-label">${s.label}</div>
-        <div class="stat-value" style="color:${s.color}">${s.pct ? s.value.toFixed(1) + '%' : formatCurrency(s.value)}</div>
-      </div>
-    </div>`).join('')
-
-  // Expense pie (excludes CC-payment bank rows — details live in CC account)
-  _renderExpensePie(periodTx)
-
-  // Expense breakdown (same scope as pie, in list form)
-  _renderExpenseBreakdown(periodTx)
-
-  // Income breakdown
-  _renderIncomeBreakdown(periodTx, income)
-
-  // Trend chart: 12 months ending at period.end
-  _renderTrendChart(all, period)
-
-  // YoY comparison
+  _renderFigures(periodTx)
+  _renderExpenseSplit(periodTx)
+  _renderIncomeBreakdown(periodTx)
+  _trendChart = drawFlowChart('trendChart', chartMonths(all, period, { min: 3 }), { small: !!document.querySelector('html.m-ui') })
   _renderYoY(all, period)
-
-  // Cash flow statement — deliberately on the RAW set. It reconciles opening
-  // and closing balances that came from real account data, so neutralizing an
-  // outflow here would leave a statement whose middle no longer explains its
-  // ends. It carries a note instead while the lens is on.
+  // On the RAW set, on purpose. It ties opening balances to closing ones, both
+  // real account data, so taking an outflow out here would leave a statement
+  // whose middle no longer explains its ends. A note says so instead.
   _renderCashFlowStatement(allRaw, period, excl.size > 0)
-
-  // Top vendors
   _renderTopVendors(periodTx)
+}
+
+function _renderFigures(periodTx) {
+  const f = periodFigures(periodTx)
+  const kept = f.hiddenSavings > 0 || f.capitalIncome > 0
+  const sign = v => v >= 0 ? 'income' : 'expense'
+  const pct = v => (v * 100).toFixed(1) + '%'
+  const ofIncome = f.income > 0 ? f.net / f.income : 0
+  const cards = [
+    { label: 'הכנסות', text: formatCurrency(f.income), tone: 'income', icon: 'trendingup' },
+    { label: 'הוצאות', text: formatCurrency(f.expenses), tone: 'expense', icon: 'trendingdown', tip: 'מה שירד מהבנק ושולם במזומן' },
+  ]
+  if (f.refunds > 0) cards.push({ label: 'החזרים', text: formatCurrency(f.refunds), tone: 'refund', icon: 'undo', tip: 'כסף שחזר בתקופה. הוא לא מנוכה מההוצאות' })
+  cards.push({ label: 'נטו', text: formatCurrency(f.net), tone: sign(f.net), icon: 'chart', tip: 'הכנסות פחות הוצאות, בתוספת החזרים' })
+  if (kept) cards.push({ label: 'נטו מתוך ההכנסות', text: pct(ofIncome), tone: sign(ofIncome), icon: 'percent', tip: 'הנטו חלקי ההכנסות' })
+  cards.push({ label: 'אחוז חיסכון', text: pct(f.savingsRate), tone: sign(f.savingsRate), icon: kept ? 'vault' : 'percent',
+    tip: kept ? 'הפקדות לחיסכון נחשבות כסף שנשמר, והכנסות הוניות לא נספרות' : 'הנטו חלקי ההכנסות' })
+  const rec = recurringMonthlyTotals()
+  if (rec.count > 0) cards.push({ label: 'קבועות בחודש', text: formatCurrency(rec.net), tone: sign(rec.net), icon: 'refresh', tip: `${countOf(rec.count, 'תנועה קבועה אחת', 'תנועות קבועות')}, בממוצע לחודש` })
+  document.getElementById('pnlStats').innerHTML = statTilesHTML(cards)
 }
 
 // ===== EXCLUSION LENS UI =====
@@ -136,7 +71,7 @@ function _drawAnalysis() {
 let _analysisRawPeriodTx = []
 
 function _analysisExclLabel(id) {
-  if (id === ANALYSIS_EXCL_UNCATEGORIZED) return 'לא מסווג'
+  if (id === ANALYSIS_EXCL_UNCATEGORIZED) return NO_CATEGORY
   const c = getCategoryById(id)
   return c ? c.name : 'קטגוריה שנמחקה'
 }
@@ -155,7 +90,7 @@ function _renderAnalysisExcludeBanner(elId, rawPeriodTx, excl) {
       <span class="excl-banner-title">${uiIcon('eyeoff', 14)} מנוטרל מהניתוח</span>
       <span class="excl-banner-cats">${chips}</span>
       <span class="excl-banner-amt">${formatCurrency(removed)}</span>
-      <button class="excl-banner-clear" onclick="clearAnalysisExclusions()">בטל נטרול</button>
+      <button class="excl-banner-clear" onclick="clearAnalysisExclusions()">ביטול הנטרול</button>
     </div>`
 }
 
@@ -181,7 +116,7 @@ function openAnalysisExcludeModal() {
     .filter(c => c.type === 'expense')
     .map(c => ({ key: c.id, name: c.name, total: totals.get(c.id) || 0 }))
   if (totals.has(ANALYSIS_EXCL_UNCATEGORIZED) || excl.has(ANALYSIS_EXCL_UNCATEGORIZED)) {
-    rows.push({ key: ANALYSIS_EXCL_UNCATEGORIZED, name: 'לא מסווג', total: totals.get(ANALYSIS_EXCL_UNCATEGORIZED) || 0 })
+    rows.push({ key: ANALYSIS_EXCL_UNCATEGORIZED, name: NO_CATEGORY, total: totals.get(ANALYSIS_EXCL_UNCATEGORIZED) || 0 })
   }
   // A category deleted while still excluded would otherwise be un-uncheckable.
   for (const id of excl) {
@@ -213,8 +148,8 @@ function openAnalysisExcludeModal() {
   body.innerHTML = `
     <p class="excl-help">קטגוריות מסומנות יוצאו מכל חישובי הניתוח — כרטיסי הסיכום, הגרפים, הפירוט והמגמה — כאילו הכסף לא יצא. הנתונים עצמם לא משתנים, וגם לא לוח הבקרה.</p>
     <div class="excl-presets">
-      <button class="btn-ghost" onclick="_exclSelectSavings()">סמן חסכונות והשקעות</button>
-      <button class="btn-ghost" onclick="_exclSelectNone()">נקה סימון</button>
+      <button class="btn-ghost" onclick="_exclSelectSavings()">סימון חסכונות והשקעות</button>
+      <button class="btn-ghost" onclick="_exclSelectNone()">ניקוי הסימון</button>
     </div>
     <div class="excl-list">${html || '<p style="color:var(--text-muted);font-size:.85rem;text-align:center;padding:1.5rem">אין קטגוריות הוצאה</p>'}</div>`
   modal.classList.add('open')
@@ -249,272 +184,91 @@ function applyAnalysisExcludeModal() {
   _drawAnalysis()
 }
 
-function _renderExpensePie(periodTx) {
-  const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccDetail = ccDetailByBill()
-  const expByCat = {}
-  periodTx.forEach(t => {
-    const ca = analysisExpenseAmount(t, savingsInvestIds, ccDetail)
-    if (ca <= 0) return
-    const cat = getCategoryById(t.categoryId)
-    const key = cat?.id || '__none__'
-    if (!expByCat[key]) expByCat[key] = { name: cat?.name||'לא מסווג', color: cat?.color||'#64748b', total: 0 }
-    expByCat[key].total += ca
-  })
-  const expRows = Object.values(expByCat).map((r, i) => ({ ...r, catId: Object.keys(expByCat)[i] })).sort((a,b)=>b.total-a.total)
-
-  if (expRows.length > 0) {
-    _pieChart = drawChart('expensePieChart', {
-      type: 'doughnut',
-      data: {
-        labels: expRows.map(r=>r.name),
-        datasets: [{ data: expRows.map(r=>r.total), backgroundColor: expRows.map(r=>r.color), borderWidth: 2, borderColor: CHART_COLORS.surface }]
-      },
-      options: {
-        responsive: true, maintainAspectRatio: false,
-        onClick: (_evt, items) => {
-          if (items.length === 0) return
-          const idx = items[0].index
-          const cid = expRows[idx]?.catId
-          if (cid) goToTransactionsByCategory(cid)
-        },
-        onHover: (evt, items) => {
-          evt.native.target.style.cursor = items.length > 0 ? 'pointer' : 'default'
-        },
-        plugins: {
-          legend: { position: 'bottom', labels: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 }, padding: 10 } },
-          tooltip: { callbacks: { label: ctx => ` ${ctx.label}: ${formatCurrencyPlain(ctx.raw)}` } }
-        }
-      }
-    })
-  }
-}
-
-// Navigate to transactions filtered by a category. catId may be '__none__'.
-function goToTransactionsByCategory(catId) {
-  // If we were drilling from the "all categories" expand modal, close it so the
-  // filtered transactions are actually visible (it otherwise covers the screen).
-  if (typeof closeExpenseBreakdownModal === 'function') closeExpenseBreakdownModal()
-  // Remember where we came from so the transactions screen can offer a back bar.
-  if (typeof txSetReturnContext === 'function' && typeof _currentScreen === 'string' && _currentScreen && _currentScreen !== 'transactions') {
-    const cat = (typeof getCategoryById === 'function') ? getCategoryById(catId) : null
-    txSetReturnContext({ screen: _currentScreen, fromLabel: 'חזרה', label: cat ? cat.name : '' })
-  }
-  navigate('transactions')
-  // navigate() synchronously calls renderTransactions() which builds the
-  // filter dropdown; we can safely set the value immediately after.
-  const sel = document.getElementById('txCategoryFilter')
-  if (sel) {
-    sel.value = catId
-    if (typeof _txPage !== 'undefined') _txPage = 0
-    _drawTxTable()
-  }
-}
-
-// Keep latest expense rows at module scope so the "expand" modal can render
-// the full list without re-computing on its own.
-let _expenseBreakdownAll = []
-
-// Share of the period's total expenses. Sub-0.1% rows would all read "0.0%",
-// so they collapse to a single "<0.1%" instead of looking like zero spending.
-function _catSharePct(total, totalForPct) {
-  if (!(totalForPct > 0)) return ''
-  const pct = total / totalForPct * 100
-  if (pct > 0 && pct < 0.1) return '<0.1%'
-  return pct.toFixed(1) + '%'
-}
-
-function _expenseBreakdownRowHtml(r, totalForPct) {
-  const share = _catSharePct(r.total, totalForPct)
-  return `
-    <div class="cat-bar-item cat-bar-clickable" onclick="goToTransactionsByCategory('${r.catId}')" title="לחץ כדי לראות עסקאות בקטגוריה זו">
-      <div class="cat-bar-header">
-        <span>${escHtml(r.name)}</span>
-        <span class="cat-bar-vals"><span class="cat-bar-pct">${share}</span><span style="color:var(--expense);font-weight:600">${formatCurrency(r.total)}</span></span>
-      </div>
-      <div class="cat-bar-track">
-        <div class="cat-bar-fill" style="width:${totalForPct>0?Math.round(r.total/totalForPct*100):0}%;background:${r.color}"></div>
-      </div>
-    </div>`
-}
-
-function _renderExpenseBreakdown(periodTx) {
-  const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccDetail = ccDetailByBill()
-  const expByCat = {}
-  let totalForPct = 0
-  periodTx.forEach(t => {
-    const ca = analysisExpenseAmount(t, savingsInvestIds, ccDetail)
-    if (ca <= 0) return
-    const cat = getCategoryById(t.categoryId)
-    const key = cat?.id || '__none__'
-    if (!expByCat[key]) expByCat[key] = { name: cat?.name || 'לא מסווג', color: cat?.color || '#64748b', total: 0 }
-    expByCat[key].total += ca
-    totalForPct += ca
-  })
-  const rows = Object.values(expByCat).map((r, i) => ({ ...r, catId: Object.keys(expByCat)[i] })).sort((a,b) => b.total - a.total)
-  _expenseBreakdownAll = { rows, totalForPct }
-
-  // Refund credits sit below the bars, outside the % base: the percentages
-  // describe how gross spending split, and a credit is not a share of it.
-  const refundLine = refundBucketLineHTML(refundBreakdownByCategory(periodTx))
-  const container = document.getElementById('expenseBreakdown')
-  if (rows.length === 0) {
-    container.innerHTML = refundLine ||
-      '<p style="color:var(--text-muted);font-size:.85rem;text-align:center;padding:2rem">אין הוצאות לתקופה</p>'
-    return
-  }
-  const top = rows.slice(0, 10)
-  const more = rows.length - top.length
-  const expandBtn = more > 0
-    ? `<button class="btn-ghost" style="width:100%;margin-top:.5rem;font-size:.85rem" onclick="openExpenseBreakdownModal()">הצג את כל ${rows.length} הקטגוריות (+${more})</button>`
-    : ''
-  container.innerHTML = top.map(r => _expenseBreakdownRowHtml(r, totalForPct)).join('') + expandBtn + refundLine
-}
-
-function openExpenseBreakdownModal() {
-  const { rows = [], totalForPct = 0 } = _expenseBreakdownAll || {}
-  const body = document.getElementById('expenseBreakdownModalBody')
-  if (!body) return
-  body.innerHTML = rows.length === 0
-    ? '<p style="color:var(--text-muted);font-size:.85rem;text-align:center;padding:2rem">אין הוצאות</p>'
-    : rows.map(r => _expenseBreakdownRowHtml(r, totalForPct)).join('')
-  document.getElementById('expenseBreakdownModal').classList.add('open')
-}
-function closeExpenseBreakdownModal() {
-  document.getElementById('expenseBreakdownModal').classList.remove('open')
-}
-
-function _renderIncomeBreakdown(periodTx, income) {
-  const capIds = getCapitalIncomeCategoryIds()
-  const incByCat = {}
-  periodTx.filter(isCountedIncome).forEach(t => {
-    const cat = getCategoryById(t.categoryId)
-    const key = cat?.id || '__none__'
-    if (!incByCat[key]) incByCat[key] = { name: cat?.name||'לא מסווג', color: cat?.color||'#22c55e', total: 0, isCapital: !!(cat && capIds.has(cat.id)) }
-    incByCat[key].total += t.amount
-  })
-  const incRows = Object.values(incByCat).map((r, i) => ({ ...r, catId: Object.keys(incByCat)[i] })).sort((a,b)=>b.total-a.total)
-  document.getElementById('incomeBreakdown').innerHTML = incRows.length === 0
-    ? '<p style="color:var(--text-muted);font-size:.85rem;text-align:center;padding:2rem">אין הכנסות לתקופה</p>'
-    : incRows.map(r => `
-      <div class="cat-bar-item cat-bar-clickable" onclick="goToTransactionsByCategory('${r.catId}')" title="לחץ כדי לראות עסקאות בקטגוריה זו">
-        <div class="cat-bar-header">
-          <span>${escHtml(r.name)}${r.isCapital ? ` <span class="cat-capital-badge" title="הכנסה הונית — מנוכה מאחוז החיסכון האמיתי">${uiIcon('trendingdown', 12)}</span>` : ''}</span>
-          <span style="color:var(--income);font-weight:600">${formatCurrency(r.total)}</span>
-        </div>
-        <div class="cat-bar-track">
-          <div class="cat-bar-fill" style="width:${income>0?Math.round(r.total/income*100):0}%;background:${r.color}"></div>
-        </div>
-      </div>`).join('')
-}
-
-function _renderTrendChart(all, period) {
-  // Use period months, but if fewer than 3 months in period, show last 12 ending at period.end
-  let months = monthsInPeriod(period)
-  if (months.length < 3) {
-    const [ey, em] = period.end.split('-').map(Number)
-    months = []
-    for (let i = 11; i >= 0; i--) {
-      const d = new Date(ey, em - 1 - i, 1)
-      months.push(_ym(d))
-    }
-  }
-  const monthTx = months.map(mo => all.filter(t => getTxEffectiveMonth(t) === mo))
-  const incomes = monthTx.map(sumIncome)
-  const exps    = monthTx.map(sumExpenses)
-  const refs    = monthTx.map(sumRefunds)
-  const nets    = incomes.map((v,i) => v - exps[i] + refs[i])
-  const labels  = months.map(mo => mo.slice(5) + '/' + mo.slice(2,4))
-  const hasRefunds = refs.some(v => v > 0)
-
-  _trendChart = drawChart('trendChart', ctx => ({
+// The bars are the legend of the ring beside them.
+const SPLIT_ROWS = 8
+function _renderExpenseSplit(periodTx) {
+  const { rows, total } = expensesByCategory(periodTx)
+  const refunds = refundBucketLineHTML(refundBreakdownByCategory(periodTx))
+  const ring = document.getElementById('expenseRing')
+  ring.style.display = rows.length ? '' : 'none'
+  // One row more is shown rather than hidden behind "one more category".
+  const shown = rows.length > SPLIT_ROWS + 1 ? rows.slice(0, SPLIT_ROWS) : rows
+  const rest = rows.slice(shown.length)
+  document.getElementById('expenseBreakdown').innerHTML = (rows.length ? '' : '<p class="empty-line">אין הוצאות בתקופה הזו</p>')
+    + shown.map(r => catBarHTML(r, total)).join('')
+    + (rest.length ? `<details class="cat-more"><summary>עוד ${rest.length} קטגוריות, ${formatCurrency(rest.reduce((s, r) => s + r.total, 0))}</summary>${rest.map(r => catBarHTML(r, total)).join('')}</details>` : '')
+    + refunds + spendingGapNote(periodTx, total)
+  if (!rows.length) { _pieChart = null; return }
+  document.getElementById('expenseRingTotal').innerHTML = formatCurrency(total)
+  _pieChart = drawChart('expensePieChart', {
+    type: 'doughnut',
     data: {
-      labels,
-      datasets: [
-        { type: 'bar',  label: 'הכנסות', data: incomes, backgroundColor: CHART_COLORS.incomeBg,  borderRadius: 6, borderSkipped: false },
-        { type: 'bar',  label: 'הוצאות', data: exps,    backgroundColor: CHART_COLORS.expenseBg, borderRadius: 6, borderSkipped: false },
-        ...(hasRefunds ? [{ type: 'bar', label: 'החזרים', data: refs, backgroundColor: CHART_COLORS.refundBg, borderRadius: 6, borderSkipped: false }] : []),
-        { type: 'line', label: 'נטו',    data: nets,    borderColor: CHART_COLORS.accent, backgroundColor: chartFade(ctx, 300),
-          borderWidth: 2.5, tension: 0.45, fill: true, hidden: true,
-          pointRadius: 4, pointBackgroundColor: CHART_COLORS.accent, pointBorderColor: CHART_COLORS.surface, pointBorderWidth: 2 },
-      ]
+      labels: rows.map(r => r.name),
+      datasets: [{ data: rows.map(r => r.total), backgroundColor: rows.map(r => r.color), borderWidth: 2, borderColor: CHART_COLORS.surface }],
     },
     options: {
-      responsive: true, maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: CHART_COLORS.muted, font: { family: CHART_COLORS.font, size: 11 }, boxWidth: 12, padding: 16 } } },
-      scales: {
-        x: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 } }, grid: { display: false }, border: { display: false } },
-        y: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 }, callback: formatAxisMoney },
-             grid: { color: CHART_COLORS.grid }, border: { display: false } }
-      }
-    }
-  }))
+      responsive: true, maintainAspectRatio: false, cutout: '70%',
+      onClick: (_e, items) => { if (items.length) goToTransactionsByCategory(rows[items[0].index].catId) },
+      onHover: (e, items) => { e.native.target.style.cursor = items.length ? 'pointer' : 'default' },
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => ` ${c.label}: ${formatCurrencyPlain(c.raw)}` } } },
+    },
+  })
+}
+
+// Transactions of one category. '__none__' is the ones without any.
+function goToTransactionsByCategory(catId) {
+  openTransactions({ category: catId })
+}
+
+function _renderIncomeBreakdown(periodTx) {
+  const { rows, total } = incomeByCategory(periodTx)
+  const capital = getCapitalIncomeCategoryIds()
+  const tag = r => capital.has(r.catId) ? ` <span class="cat-capital-badge" title="הכנסה הונית: לא נספרת באחוז החיסכון">הונית</span>` : ''
+  document.getElementById('incomeBreakdown').innerHTML = rows.map(r => catBarHTML(r, total, tag(r))).join('')
+    || '<p class="empty-line">אין הכנסות בתקופה הזו</p>'
 }
 
 function _renderYoY(all, period) {
-  const prevPeriod = shiftPeriodByYear(period, 1)
-  const curTx = filterByEffectivePeriod(all, period)
-  const prvTx = filterByEffectivePeriod(all, prevPeriod)
-
-  const curInc = sumIncome(curTx),  prvInc = sumIncome(prvTx)
-  const curExp = sumExpenses(curTx), prvExp = sumExpenses(prvTx)
-  const curRef = sumRefunds(curTx),  prvRef = sumRefunds(prvTx)
-  const curNet = curInc - curExp + curRef, prvNet = prvInc - prvExp + prvRef
-
-  const delta = (c, p) => p === 0 ? (c === 0 ? 0 : 100) : ((c - p) / Math.abs(p) * 100)
-  const dInc = delta(curInc, prvInc)
-  const dExp = delta(curExp, prvExp)
-  const dRef = delta(curRef, prvRef)
-  const dNet = delta(curNet, prvNet)
-  const refRow = (curRef > 0 || prvRef > 0) ? `
-      <div class="yoy-label">החזרים</div>
-      <div class="refund-color">${formatCurrency(curRef)}</div>
-      <div class="yoy-muted">${formatCurrency(prvRef)}</div>
-      <div class="${dRef>=0?'income-color':'expense-color'}">${dRef>=0?'+':''}${dRef.toFixed(1)}%</div>
-` : ''
-
-  document.getElementById('yoyTable').innerHTML = `
+  const el = document.getElementById('yoyTable'), box = document.getElementById('yoyChartBox')
+  const c = comparePeriods(all, period, 12)
+  const has = !!c && c.prev.length > 0
+  if (box) box.style.display = has ? '' : 'none'
+  if (!has) {
+    el.innerHTML = `<p class="empty-line">${c ? `אין נתונים להשוואה: לא נמצאו עסקאות ${comparisonLabel({ ...c, partial: false }, 12).replace('מול ', 'מ-')}` : 'אין עדיין נתונים לתקופה הזו'}</p>`
+    return
+  }
+  const cur = periodFigures(c.cur), prev = periodFigures(c.prev)
+  const rows = [['הכנסות', 'income', true], ['הוצאות', 'expenses', false], ['החזרים', 'refunds', true], ['נטו', 'net', true]]
+    .filter(([, key]) => key !== 'refunds' || cur.refunds > 0 || prev.refunds > 0)
+  const change = (key, goodUp) => {
+    const pct = pctChange(cur[key], prev[key])
+    if (pct === null) return '<div class="yoy-muted">—</div>'
+    return `<div class="${pct === 0 ? 'yoy-muted' : (pct > 0) === goodUp ? 'income-color' : 'expense-color'}">${pct === 0 ? 'ללא שינוי' : `<bdi dir="ltr">${pct > 0 ? '+' : '−'}${Math.abs(pct)}%</bdi>`}</div>`
+  }
+  el.innerHTML = `
     <div class="yoy-grid">
-      <div></div>
-      <div class="yoy-head">תקופה נוכחית</div>
-      <div class="yoy-head">שנה קודמת</div>
-      <div class="yoy-head">שינוי</div>
-
-      <div class="yoy-label">הכנסות</div>
-      <div class="income-color">${formatCurrency(curInc)}</div>
-      <div class="yoy-muted">${formatCurrency(prvInc)}</div>
-      <div class="${dInc>=0?'income-color':'expense-color'}">${dInc>=0?'+':''}${dInc.toFixed(1)}%</div>
-
-      <div class="yoy-label">הוצאות</div>
-      <div class="expense-color">${formatCurrency(curExp)}</div>
-      <div class="yoy-muted">${formatCurrency(prvExp)}</div>
-      <div class="${dExp<=0?'income-color':'expense-color'}">${dExp>=0?'+':''}${dExp.toFixed(1)}%</div>
-${refRow}
-      <div class="yoy-label">נטו</div>
-      <div class="${curNet>=0?'income-color':'expense-color'}">${formatCurrency(curNet)}</div>
-      <div class="yoy-muted">${formatCurrency(prvNet)}</div>
-      <div class="${dNet>=0?'income-color':'expense-color'}">${dNet>=0?'+':''}${dNet.toFixed(1)}%</div>
-    </div>`
-
+      <div></div><div class="yoy-head">עכשיו</div><div class="yoy-head">שנה קודם</div><div class="yoy-head">שינוי</div>
+      ${rows.map(([label, key, goodUp]) => `
+        <div class="yoy-label">${label}</div><div>${formatCurrency(cur[key])}</div><div class="yoy-muted">${formatCurrency(prev[key])}</div>${change(key, goodUp)}`).join('')}
+    </div>
+    <p class="gap-note">${comparisonLabel(c, 12)}</p>`
+  if (!box) return
+  const font = { family: CHART_COLORS.font, size: 11 }
+  const set = (label, f, color) => ({ label, data: rows.map(([, key]) => f[key]), backgroundColor: color, borderRadius: 6, borderSkipped: false })
   _yoyChart = drawChart('yoyChart', {
     type: 'bar',
-    data: {
-      labels: refRow ? ['הכנסות', 'הוצאות', 'החזרים', 'נטו'] : ['הכנסות', 'הוצאות', 'נטו'],
-      datasets: [
-        { label: 'שנה קודמת',    data: refRow ? [prvInc, prvExp, prvRef, prvNet] : [prvInc, prvExp, prvNet], backgroundColor: CHART_COLORS.mutedBg, borderRadius: 6, borderSkipped: false },
-        { label: 'תקופה נוכחית', data: refRow ? [curInc, curExp, curRef, curNet] : [curInc, curExp, curNet], backgroundColor: CHART_COLORS.accentBg, borderRadius: 6, borderSkipped: false },
-      ]
-    },
+    data: { labels: rows.map(r => r[0]), datasets: [set('שנה קודם', prev, CHART_COLORS.mutedBg), set('עכשיו', cur, CHART_COLORS.accentBg)] },
     options: {
       responsive: true, maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: CHART_COLORS.muted, font: { family: CHART_COLORS.font, size: 11 }, boxWidth: 12, padding: 16 } } },
+      plugins: {
+        legend: { labels: { color: CHART_COLORS.ticks, font, boxWidth: 12, padding: 16 } },
+        tooltip: { callbacks: { label: x => ` ${x.dataset.label}: ${formatCurrencyPlain(x.raw)}` } },
+      },
       scales: {
-        x: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 } }, grid: { display: false }, border: { display: false } },
-        y: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 }, callback: formatAxisMoney },
-             grid: { color: CHART_COLORS.grid }, border: { display: false } }
-      }
-    }
+        x: { ticks: { color: CHART_COLORS.ticks, font }, grid: { display: false }, border: { display: false } },
+        y: { ticks: { color: CHART_COLORS.ticks, font, callback: formatAxisMoney }, grid: { color: CHART_COLORS.grid }, border: { display: false } },
+      },
+    },
   })
 }
 
@@ -538,120 +292,70 @@ function _renderCashFlowStatement(all, period, exclActive) {
   `
 }
 
-// Top vendors grouping uses the ALIASED (display) name so unified vendors
-// cluster together. Clicking a row opens a vendor drill modal showing every
-// underlying raw vendor + all transactions, with the option to alias.
-//
-// SCOPE: must match the expense breakdown (analysisExpenseAmount) so vendors
-// that don't appear in "הוצאות לפי קטגוריה" never show up here. That excludes
-// the lump-sum CC payment bank row (its detail CC lines already contribute)
-// and the savings/investment-side rows.
-let _topVendorMap = {}  // idx → { displayName, rawVendors: Set<string> }
+// Grouped by the name on screen, so names the user joined count as one. The
+// amounts are the ones the category split counts: a card payment whose purchases
+// are listed is not a vendor.
+let _topVendorMap = {}   // v0, v1… → display name: Hebrew does not survive inside onclick
+
+function expensesByVendor(txs) {
+  const accs = analysisExpenseSavingsInvestIds(), detail = ccDetailByBill(), by = new Map()
+  for (const t of txs) {
+    const spent = analysisExpenseAmount(t, accs, detail)
+    if (spent <= 0) continue
+    const raw = (t.vendor || '').trim(), name = resolveVendor(raw, t.amount, getTxAliasDay(t)) || raw || '—'
+    if (!by.has(name)) by.set(name, { name, total: 0, count: 0, raw: new Set() })
+    const row = by.get(name)
+    row.total += spent; row.count++; row.raw.add(raw)
+  }
+  return [...by.values()].sort((a, b) => b.total - a.total)
+}
 
 function getHiddenTopVendors() { return DB.get('finHiddenTopVendors', []) }
-function saveHiddenTopVendors(list) { DB.set('finHiddenTopVendors', list) }
 
-function hideTopVendor(displayName) {
-  const list = getHiddenTopVendors()
-  if (!list.includes(displayName)) {
-    list.push(displayName)
-    saveHiddenTopVendors(list)
-  }
+function toggleTopVendor(idx) {
+  const name = _topVendorMap[idx], hidden = getHiddenTopVendors()
+  DB.set('finHiddenTopVendors', hidden.includes(name) ? hidden.filter(n => n !== name) : [...hidden, name])
   _drawAnalysis()
-}
-
-function unhideTopVendor(displayName) {
-  saveHiddenTopVendors(getHiddenTopVendors().filter(n => n !== displayName))
-  _drawAnalysis()
-}
-
-function hideTopVendorByIdx(idx) {
-  const entry = _topVendorMap[idx]
-  if (!entry) return
-  hideTopVendor(entry.displayName)
-}
-
-function toggleHiddenTopVendorsList() {
-  const el = document.getElementById('hiddenTopVendorsList')
-  if (!el) return
-  el.classList.toggle('open')
 }
 
 function _renderTopVendors(periodTx) {
-  const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccDetail = ccDetailByBill()
-  const byVendor = {}
-  periodTx.forEach(t => {
-    const ca = analysisExpenseAmount(t, savingsInvestIds, ccDetail)
-    if (ca <= 0) return
-    const raw = (t.vendor || '—').trim()
-    const display = resolveVendor(raw, t.amount, getTxAliasDay(t)) || raw || '—'
-    if (!byVendor[display]) byVendor[display] = { displayName: display, total: 0, count: 0, rawVendors: new Set() }
-    byVendor[display].total += ca
-    byVendor[display].count++
-    if (raw) byVendor[display].rawVendors.add(raw)
-  })
-  const hidden = new Set(getHiddenTopVendors())
-  const allSorted = Object.values(byVendor).sort((a,b) => b.total - a.total)
-  const visible   = allSorted.filter(r => !hidden.has(r.displayName))
-  const rows      = visible.slice(0, 10)
-  const hiddenRows = allSorted.filter(r => hidden.has(r.displayName))
-  // Hidden vendors the user hid but don't exist in current period — keep so they can still be unhidden
-  const hiddenOrphans = [...hidden].filter(n => !byVendor[n]).map(n => ({ displayName: n, total: 0, count: 0, rawVendors: new Set() }))
-  const hiddenAll = [...hiddenRows, ...hiddenOrphans]
-
+  const hiddenNames = getHiddenTopVendors()
+  const all = expensesByVendor(periodTx)
+  const rows = all.filter(r => !hiddenNames.includes(r.name)).slice(0, 10)
+  // Hidden ones with nothing in this period are listed too, or they could not be brought back.
+  const hidden = hiddenNames.map(name => all.find(r => r.name === name) || { name, total: 0, count: 0, raw: new Set() })
   _topVendorMap = {}
-  rows.forEach((r, i) => { _topVendorMap['v' + i] = { displayName: r.displayName, rawVendors: [...r.rawVendors] } })
-
-  const escapeAttr = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;')
-
-  const tableHtml = rows.length === 0
-    ? '<p style="color:var(--text-muted);font-size:.85rem;text-align:center;padding:1.5rem">אין נתונים</p>'
-    : `<table class="data-table top-vendors-table" style="font-size:.85rem">
-        <thead><tr><th>ספק</th><th>עסקאות</th><th>סה"כ</th><th style="width:2.5rem"></th></tr></thead>
-        <tbody>${rows.map((r, i) => {
-          const aliased = r.rawVendors.size > 1 ? ` <span title="מאוחד מ-${r.rawVendors.size} שמות" style="font-size:.72rem;color:var(--text-muted)">${uiIcon('link', 11)}</span>` : ''
-          return `<tr class="vendor-row">
-            <td style="font-weight:500" onclick="openVendorDrillByIdx('v${i}')" title="לחץ כדי לראות את כל העסקאות">${escHtml(r.displayName)}${aliased}</td>
-            <td onclick="openVendorDrillByIdx('v${i}')">${r.count}</td>
-            <td class="amount-exp" onclick="openVendorDrillByIdx('v${i}')">${formatCurrency(r.total)}</td>
-            <td><button class="vendor-hide-btn" onclick="event.stopPropagation();hideTopVendorByIdx('v${i}')" title="הסתר מהרשימה">✕</button></td>
-          </tr>`
-        }).join('')}</tbody>
-      </table>`
-
-  const hiddenToggle = hiddenAll.length === 0 ? '' : `
-    <div class="hidden-vendors-wrap">
-      <button class="btn-ghost hidden-vendors-toggle" onclick="toggleHiddenTopVendorsList()">
-        הצג ספקים מוסתרים (${hiddenAll.length})
+  const row = (r, i, isHidden) => {
+    const id = `v${i}`
+    _topVendorMap[id] = r.name
+    const joined = r.raw.size > 1 ? ` · ${r.raw.size} שמות שאוחדו` : ''
+    return `<div class="vendor-row">
+      <button type="button" class="vendor-open" onclick="openVendorDrillByIdx('${id}')">
+        ${UK_vendorAvatar(r.name, { size: 34 })}
+        <span class="vendor-text"><span class="vendor-name">${escHtml(r.name)}</span><span class="vendor-sub">${r.count ? countOf(r.count, 'עסקה אחת', 'עסקאות') + joined : 'אין עסקאות בתקופה הזו'}</span></span>
+        ${r.total ? `<span class="vendor-sum">${formatCurrency(r.total)}</span>` : ''}
       </button>
-      <div id="hiddenTopVendorsList" class="hidden-vendors-list">
-        ${hiddenAll.map(r => `
-          <div class="hidden-vendor-row">
-            <span class="hidden-vendor-name">${escHtml(r.displayName)}</span>
-            ${r.total > 0 ? `<span class="hidden-vendor-total amount-exp">${formatCurrency(r.total)}</span>` : '<span class="hidden-vendor-total" style="color:var(--text-muted);font-size:.75rem">—</span>'}
-            <button class="btn-ghost hidden-vendor-restore" onclick="unhideTopVendor('${escapeAttr(r.displayName)}')" title="החזר לרשימה">↩ החזר</button>
-          </div>`).join('')}
-      </div>
+      ${isHidden
+        ? `<button type="button" class="card-link" onclick="toggleTopVendor('${id}')">החזרה לרשימה</button>`
+        : `<button type="button" class="vendor-hide-btn" onclick="toggleTopVendor('${id}')" title="הסתרה מהרשימה" aria-label="הסתרת ${escAttr(r.name)} מהרשימה">✕</button>`}
     </div>`
-
-  document.getElementById('topVendors').innerHTML = tableHtml + hiddenToggle
+  }
+  document.getElementById('topVendors').innerHTML = (rows.map((r, i) => row(r, i, false)).join('') || '<p class="empty-line">אין הוצאות בתקופה הזו</p>')
+    + (hidden.length ? `<details class="cat-more"><summary>${countOf(hidden.length, 'ספק מוסתר אחד', 'ספקים מוסתרים')}</summary>${hidden.map((r, i) => row(r, rows.length + i, true)).join('')}</details>` : '')
 }
 
-// ===== VENDOR DRILL =====
-// State for the drill modal. We store by displayName (post-alias) so the
-// drill shows ALL transactions the user considers "the same vendor" — even
-// after creating a new alias the modal updates live.
-let _vendorDrill = null  // { displayName: string, range: '3m'|'6m'|'12m'|'all'|'custom', customStart, customEnd }
+// ===== ONE VENDOR =====
+// By the name on screen, so everything the user counts as the same vendor is
+// here, from every account and of every type.
+let _vendorDrill = null   // { name, range, from, to }: from/to are what was typed
+const VENDOR_RANGES = [['3m', '3 חודשים'], ['6m', '6 חודשים'], ['12m', '12 חודשים'], ['all', 'הכול'], ['custom', 'טווח מותאם']]
 
 function openVendorDrillByIdx(idx) {
-  const entry = _topVendorMap[idx]
-  if (!entry) return
-  openVendorDrill(entry.displayName)
+  if (_topVendorMap[idx]) openVendorDrill(_topVendorMap[idx])
 }
 
-function openVendorDrill(displayName) {
-  _vendorDrill = { displayName, range: '12m', customStart: '', customEnd: '' }
+function openVendorDrill(name) {
+  _vendorDrill = { name, range: '12m', from: '', to: '' }
   _renderVendorDrill()
   document.getElementById('vendorDrillModal').classList.add('open')
 }
@@ -662,207 +366,147 @@ function closeVendorDrill() {
 }
 
 function setVendorDrillRange(range) {
-  if (!_vendorDrill) return
   _vendorDrill.range = range
   _renderVendorDrill()
 }
 
 function applyVendorDrillCustom() {
-  if (!_vendorDrill) return
-  _vendorDrill.customStart = _dmyToIso(document.getElementById('vendorDrillCustomStart').value)
-  _vendorDrill.customEnd   = _dmyToIso(document.getElementById('vendorDrillCustomEnd').value)
-  _vendorDrill.range = 'custom'
+  _vendorDrill.from = document.getElementById('vendorDrillFrom').value
+  _vendorDrill.to = document.getElementById('vendorDrillTo').value
   _renderVendorDrill()
 }
 
-function _getVendorDrillBounds() {
-  const now = new Date()
-  const endIso = _iso(now)
-  if (_vendorDrill.range === 'all') return { start: '0000-01-01', end: endIso }
-  if (_vendorDrill.range === 'custom') {
-    return {
-      start: _vendorDrill.customStart || _iso(new Date(now.getFullYear(), now.getMonth()-12, 1)),
-      end:   _vendorDrill.customEnd   || endIso,
-    }
-  }
-  const monthsBack = _vendorDrill.range === '12m' ? 12 : _vendorDrill.range === '6m' ? 6 : 3
-  return { start: _iso(new Date(now.getFullYear(), now.getMonth() - monthsBack, 1)), end: endIso }
+function _vendorDrillPeriod() {
+  const { range, from, to } = _vendorDrill, today = _iso(new Date())
+  const months = { '3m': 3, '6m': 6, '12m': 12 }[range]
+  if (months) return { start: _monthsEarlier(today, months), end: today }
+  if (range === 'all' || (!from && !to)) return { start: '0000-01-01', end: '9999-12-31' }
+  const { period, error } = parseCustomPeriod(from, to)
+  return period || { start: '9999-12-31', end: '0000-01-01', error }
 }
 
 function _renderVendorDrill() {
   if (!_vendorDrill) return
-  const { displayName } = _vendorDrill
-  document.getElementById('vendorDrillTitle').textContent = `עסקאות – "${displayName}"`
-
-  // Pull ALL tx (any account, any type) whose resolved vendor matches this
-  // display name. No P&L filter — the user wants full picture.
-  const allTx = getTransactions().filter(t => (resolveVendor(t.vendor, t.amount, getTxAliasDay(t)) || t.vendor || '').trim() === displayName)
-  const rawNames = [...new Set(allTx.map(t => (t.vendor || '').trim()).filter(Boolean))]
-
-  const { start, end } = _getVendorDrillBounds()
-  const filtered = allTx
-    .filter(t => t.date && t.date >= start && t.date <= end)
-    .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-
-  const totalAmount = filtered.reduce((s, t) => s + t.amount, 0)
-  const totalAbs    = filtered.reduce((s, t) => s + Math.abs(t.amount), 0)
-  const avg         = filtered.length > 0 ? totalAmount / filtered.length : 0
-
-  const rangeBtn = (key, label) =>
-    `<button class="period-btn ${_vendorDrill.range===key?'active':''}" onclick="setVendorDrillRange('${key}')">${label}</button>`
-  const customRow = _vendorDrill.range === 'custom' ? `
-    <div class="period-custom" style="display:flex;margin-top:.5rem">
-      <label class="form-label" style="margin:0">מ:</label>
-      <input type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" id="vendorDrillCustomStart" value="${_isoToDmy(_vendorDrill.customStart || start)}" oninput="_onDateMaskInput(this)">
-      <label class="form-label" style="margin:0">עד:</label>
-      <input type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" id="vendorDrillCustomEnd" value="${_isoToDmy(_vendorDrill.customEnd || end)}" oninput="_onDateMaskInput(this)">
-      <button class="btn-primary" style="padding:.35rem .9rem" onclick="applyVendorDrillCustom()">החל</button>
-    </div>` : ''
-
-  // Alias block: if multiple raw names map here OR this looks like one raw
-  // name the user may want to rename, show alias controls.
-  const existingAlias = getVendorAliases().find(a => a.displayName === displayName)
-  const existingMin = typeof existingAlias?.amountMin === 'number' ? existingAlias.amountMin : ''
-  const existingMax = typeof existingAlias?.amountMax === 'number' ? existingAlias.amountMax : ''
-  const aliasBlock = `
-    <div class="vendor-alias-panel">
-      <div class="vendor-alias-head">
-        איחוד שמות ספקים
-        ${existingAlias ? '<span class="vendor-alias-tag">קיים</span>' : ''}
-      </div>
-      <div class="vendor-alias-sub">כל ביטוי (שורה אחת לכל אחד) שיימצא בשם הספק יוצג מעתה כ־"${escHtml(displayName)}". ההאחדה חלה מיידית על כל העסקאות הקיימות ועל כל ייבוא עתידי. ניתן להגביל את האיחוד לטווח סכומים — שימושי כשאותה מילת מפתח (למשל "העברה בנקאית") מציינת תשלומים שונים בסכומים שונים.</div>
-      <div class="vendor-alias-body">
-        <label class="form-label">שם תצוגה</label>
-        <input id="vendorAliasDisplayName" value="${(existingAlias?.displayName || displayName).replace(/"/g, '&quot;')}">
-        <label class="form-label" style="margin-top:.6rem">ביטויים לזיהוי (שורה לכל אחד)</label>
-        <textarea id="vendorAliasPatterns" rows="3" placeholder="למשל:&#10;משיכת שיק 2500&#10;שיק שכירות">${escHtml((existingAlias?.patterns || rawNames).join('\n'))}</textarea>
-        <div style="display:flex;gap:.6rem;margin-top:.6rem;flex-wrap:wrap">
-          <div style="flex:1;min-width:120px">
-            <label class="form-label">סכום מינימום</label>
-            <input id="vendorAliasAmountMin" type="number" step="0.01" placeholder="ללא" value="${existingMin}">
-          </div>
-          <div style="flex:1;min-width:120px">
-            <label class="form-label">סכום מקסימום</label>
-            <input id="vendorAliasAmountMax" type="number" step="0.01" placeholder="ללא" value="${existingMax}">
-          </div>
-        </div>
-        <div style="font-size:.75rem;color:var(--text-muted);margin-top:.3rem">לסכום מדויק — מלאו את שני השדות עם אותו הערך. ריק = ללא הגבלה. מתבסס על ערך מוחלט.</div>
-        <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.6rem">
-          ${existingAlias ? `<button class="btn-danger" style="font-size:.8rem;padding:.35rem .8rem" onclick="deleteVendorAliasFromDrill('${existingAlias.id}')">מחק איחוד</button>` : ''}
-          <button class="btn-primary" style="font-size:.8rem;padding:.35rem .8rem" onclick="saveVendorAliasFromDrill(${existingAlias ? `'${existingAlias.id}'` : 'null'})">${existingAlias ? 'עדכן איחוד' : 'צור איחוד'}</button>
-        </div>
-      </div>
-    </div>`
-
-  const rawList = rawNames.length > 1
-    ? `<div class="vendor-raw-list">נמצא תחת ${rawNames.length} שמות גולמיים: ${rawNames.map(r => `<span class="vendor-raw-chip">${escHtml(r)}</span>`).join(' ')}</div>`
-    : ''
-
-  const rows = filtered.length === 0
-    ? `<tr><td colspan="5" style="text-align:center;padding:2rem;color:var(--text-muted)">אין עסקאות בתקופה</td></tr>`
-    : filtered.map(t => {
-        const cat = getCategoryById(t.categoryId)
-        const acc = getAccounts().find(a => a.id === t.accountId)
-        return `
-          <tr>
-            <td>${formatDate(t.date)}</td>
-            <td style="font-weight:500">${escHtml(t.vendor || '—')}</td>
-            <td style="font-size:.78rem;color:var(--text-muted)">${escHtml(acc?.name || '—')}</td>
-            <td>${cat ? `<span class="cat-badge" style="background:${cat.color}22;color:${cat.color}">${catIconHTML(cat)} ${escHtml(cat.name)}</span>` : '<span style="color:var(--text-muted)">—</span>'}</td>
-            <td class="${t.amount>0?'amount-inc':'amount-exp'}" style="font-weight:600">${t.amount>0?'+':''}${formatCurrency(t.amount)}</td>
-          </tr>`
-      }).join('')
-
+  const { name, range, from, to } = _vendorDrill
+  document.getElementById('vendorDrillTitle').textContent = name
+  const mine = getTransactions().filter(t => (resolveVendor(t.vendor, t.amount, getTxAliasDay(t)) || t.vendor || '').trim() === name)
+  const raw = [...new Set(mine.map(t => (t.vendor || '').trim()).filter(Boolean))]
+  const { start, end, error } = _vendorDrillPeriod()
+  const rows = mine.filter(t => t.date && t.date >= start && t.date <= end).sort((a, b) => b.date.localeCompare(a.date))
+  const total = rows.reduce((s, t) => s + t.amount, 0)
+  const accounts = new Map(getAccounts().map(a => [a.id, a.name]))
+  const alias = getVendorAliases().find(a => a.displayName === name)
+  const stat = (label, value) => `<div><span class="drill-stat-label">${label}</span><span class="drill-stat-val">${value}</span></div>`
   document.getElementById('vendorDrillBody').innerHTML = `
-    <div class="period-selector" style="margin-bottom:1rem">
-      <div class="period-presets">
-        ${rangeBtn('3m', '3 חודשים')}
-        ${rangeBtn('6m', '6 חודשים')}
-        ${rangeBtn('12m', '12 חודשים')}
-        ${rangeBtn('all', 'הכל')}
-        ${rangeBtn('custom', 'טווח מותאם')}
-      </div>
-      ${customRow}
-    </div>
+    <div class="period-presets">${VENDOR_RANGES.map(([key, label]) => `<button class="period-btn ${range === key ? 'active' : ''}" onclick="setVendorDrillRange('${key}')">${label}</button>`).join('')}</div>
+    ${range === 'custom' ? `<div class="period-custom open">
+      <label class="form-label" for="vendorDrillFrom">מתאריך</label>
+      <input type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" id="vendorDrillFrom" value="${from}" oninput="_onDateMaskInput(this)">
+      <label class="form-label" for="vendorDrillTo">עד תאריך</label>
+      <input type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" id="vendorDrillTo" value="${to}" oninput="_onDateMaskInput(this)">
+      <button class="btn-primary" onclick="applyVendorDrillCustom()">הצגה</button>
+      <span class="error-msg" role="alert">${error || ''}</span>
+    </div>` : ''}
     <div class="drill-stats">
-      <div><span class="drill-stat-label">עסקאות</span><span class="drill-stat-val">${filtered.length}</span></div>
-      <div><span class="drill-stat-label">סה"כ</span><span class="drill-stat-val ${totalAmount>=0?'income-color':'expense-color'}">${totalAmount>=0?'+':''}${formatCurrency(totalAmount)}</span></div>
-      <div><span class="drill-stat-label">ממוצע</span><span class="drill-stat-val">${formatCurrency(avg)}</span></div>
-      <div><span class="drill-stat-label">טווח</span><span class="drill-stat-val" style="font-size:.85rem">${formatDate(start)} – ${formatDate(end)}</span></div>
+      ${stat('עסקאות', rows.length)}${stat('סך הכול', formatCurrency(total))}${rows.length ? stat('ממוצע לעסקה', formatCurrency(total / rows.length)) : ''}
+      ${rows.length ? stat('תאריכים', rows.length > 1 ? `${formatDate(rows[rows.length - 1].date)} עד ${formatDate(rows[0].date)}` : formatDate(rows[0].date)) : ''}
     </div>
-    ${rawList}
-    ${aliasBlock}
-    <div style="overflow-x:auto;margin-top:1rem">
-      <table class="data-table">
-        <thead><tr><th>תאריך</th><th>ספק (מקור)</th><th>חשבון</th><th>קטגוריה</th><th style="text-align:left">סכום</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-    </div>`
+    <div class="drill-names">
+      ${raw.length > 1 ? `<div>${raw.length} שמות שמוצגים כספק אחד: ${raw.map(r => `<span class="vendor-raw-chip">${escHtml(r)}</span>`).join(' ')}</div>` : ''}
+      <button class="btn-ghost btn-sm" onclick="editDrillAlias()">${alias ? 'עריכת האיחוד' : 'שינוי השם או איחוד עם ספק אחר'}</button>
+    </div>
+    ${!rows.length ? '<p class="empty-line">אין עסקאות בטווח הזה</p>' : `<div class="table-scroll"><table class="data-table">
+      <thead><tr><th>תאריך</th><th>השם בדוח</th><th>חשבון</th><th>קטגוריה</th><th class="num">סכום</th></tr></thead>
+      <tbody>${rows.map(t => {
+        const cat = getCategoryById(t.categoryId)
+        return `<tr>
+          <td>${formatDate(t.date)}</td><td class="drill-raw">${escHtml(t.vendor || '—')}</td><td class="drill-acc">${escHtml(accounts.get(t.accountId) || '—')}</td>
+          <td class="drill-cat">${cat ? `${catIconHTML(cat)} ${escHtml(cat.name)}` : NO_CATEGORY}</td>
+          <td class="num ${t.amount > 0 ? 'amount-inc' : 'amount-exp'}">${formatCurrency(t.amount, { sign: true })}</td>
+        </tr>`
+      }).join('')}</tbody>
+    </table></div>`}`
 }
 
-function saveVendorAliasFromDrill(existingId) {
-  const displayName = document.getElementById('vendorAliasDisplayName').value.trim()
-  const patternsRaw = document.getElementById('vendorAliasPatterns').value
-  const minRaw = document.getElementById('vendorAliasAmountMin')?.value
-  const maxRaw = document.getElementById('vendorAliasAmountMax')?.value
-  const patterns = patternsRaw.split('\n').map(s => s.trim()).filter(Boolean)
-  if (!displayName) { toast('שם תצוגה חובה', { type: 'error' }); return }
-  if (patterns.length === 0) { toast('יש להזין לפחות ביטוי אחד', { type: 'error' }); return }
-  // Preserve any day-of-month constraint set from settings/drill — this modal
-  // doesn't expose those fields, so we'd otherwise wipe them on save.
-  const prevAlias = (existingId && existingId !== 'null')
-    ? (getVendorAliases().find(a => a.id === existingId) || {})
-    : {}
-  if (existingId && existingId !== 'null') {
-    updateVendorAlias(existingId, patterns, displayName, minRaw, maxRaw, prevAlias.dayMin, prevAlias.dayMax)
-  } else {
-    addVendorAlias(patterns, displayName, minRaw, maxRaw)
-  }
-  if (_vendorDrill) _vendorDrill.displayName = displayName
-  _renderVendorDrill()
-  // Re-render the analysis screen so top vendors + breakdown reflect alias
-  _drawAnalysis()
-}
-
-async function deleteVendorAliasFromDrill(id) {
-  if (!await confirmDialog('למחוק את האיחוד? שמות גולמיים יוצגו כמו שהם.', { danger: true, confirmText: 'מחק' })) return
-  deleteVendorAlias(id)
+async function editDrillAlias() {
+  const { name } = _vendorDrill
+  const alias = getVendorAliases().find(a => a.displayName === name)
+  const raw = [...new Set(getTransactions().filter(t => resolveVendor(t.vendor, t.amount, getTxAliasDay(t)) === name).map(t => (t.vendor || '').trim()).filter(Boolean))]
+  const saved = await openAliasForm(alias?.id, { displayName: name, patterns: raw })
+  if (saved && _vendorDrill) _vendorDrill.name = saved
   _renderVendorDrill()
   _drawAnalysis()
 }
 
 // ===== CHAT =====
-let _chatMessages = []
-// Opt-in deep mode: widens the transaction window + row cap sent to the model.
-// Off by default to keep per-question token cost low; the user flips it on only
-// when they explicitly want a deeper, longer-horizon analysis.
+let _chatTurns = []        // { q, a, failed }: a turn without `a` is still being answered
+const CHAT_MEMORY = 6      // earlier questions sent along, so "and last month?" is understood
+// Off by default: every question sends data, and the deep mode sends four times as much.
 let _chatDeepMode = false
 function toggleChatDeep(el) { _chatDeepMode = !!el.checked }
 
 async function sendChat() {
   const input = document.getElementById('chatInput')
-  const msg = input.value.trim()
-  if (!msg) return
+  const q = input.value.trim()
+  if (!q || _chatTurns.some(t => t.a === undefined)) return
   const apiKey = getApiKey()
-  if (!apiKey) { toast('חסר מפתח Gemini API – הזן בהגדרות', { type: 'error' }); return }
+  if (!apiKey) { toast('כדי לשאול צריך מפתח Gemini', { type: 'error', action: { label: 'להגדרות', onClick: () => openSettingsTab('api') } }); return }
 
+  const said = (role, text) => ({ role, parts: [{ text }] })
+  const before = _chatTurns.filter(t => !t.failed).slice(-CHAT_MEMORY).flatMap(t => [said('user', t.q), said('model', t.a)])
+  const turn = { q }
+  _chatTurns.push(turn)
   input.value = ''
-  _chatMessages.push({ role: 'user', text: msg })
-  _renderChat(true)
-
-  const context = _buildChatContext(msg)
-
+  _renderChat()
   try {
-    const data = await callGemini(apiKey, { contents:[{ parts:[{ text: context }] }], generationConfig:{ temperature:0.3 } })
-    const resParts = data.candidates?.[0]?.content?.parts || []
-    let answer = ''
-    for (const p of resParts) { if (!p.thought && p.text) { answer = p.text; break } }
-    if (!answer) answer = resParts[0]?.text || 'לא התקבלה תשובה'
-    _chatMessages.push({ role: 'ai', text: answer })
-  } catch(e) {
-    _chatMessages.push({ role: 'ai', text: 'שגיאה: ' + e.message })
+    const data = await callGemini(apiKey, { contents: [...before, said('user', _buildChatContext(q))], generationConfig: { temperature: 0.3 } })
+    turn.a = (data.candidates?.[0]?.content?.parts || []).filter(p => !p.thought && p.text).map(p => p.text).join('')
+    if (!turn.a) throw new Error('לא התקבלה תשובה')
+  } catch (e) {
+    turn.failed = true
+    turn.a = e.message
   }
   _renderChat()
+}
+
+// The model answers in Markdown. These are the parts it uses; everything else
+// stays text. Escaped first, so an answer can never carry markup of its own.
+function chatHTML(text) {
+  const inline = s => escHtml(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*\*/g, '')
+  const out = []
+  let open = ''
+  const close = () => { if (open) out.push(`</${open}>`); open = '' }
+  for (const line of String(text).split('\n')) {
+    const s = line.trim()
+    const item = s.match(/^(?:[-*•]|(\d+)[.)])\s+(.+)$/), cells = s.match(/^\|(.+)\|$/)
+    if (!s) continue
+    if (item) {
+      const tag = item[1] ? 'ol' : 'ul'
+      if (open !== tag) { close(); out.push(item[1] ? `<ol start="${item[1]}">` : '<ul>'); open = tag }
+      out.push(`<li>${inline(item[2])}</li>`)
+    } else if (cells) {
+      if (/^[\s|:-]+$/.test(s)) continue
+      const cell = open === 'table' ? 'td' : 'th'
+      if (open !== 'table') { close(); out.push('<table>'); open = 'table' }
+      out.push(`<tr>${cells[1].split('|').map(c => `<${cell}>${inline(c.trim())}</${cell}>`).join('')}</tr>`)
+    } else {
+      close()
+      const head = s.match(/^#{1,6}\s+(.+)$/)
+      out.push(head ? `<h4>${inline(head[1])}</h4>` : /^([-*_])\1{2,}$/.test(s) ? '' : `<p>${inline(s)}</p>`)
+    }
+  }
+  close()
+  return out.join('')
+}
+
+function _renderChat() {
+  const el = document.getElementById('chatMessages')
+  if (!el) return   // the answer came after the user moved to another screen
+  el.innerHTML = _chatTurns.map(t => `
+    <div class="chat-msg user">${escHtml(t.q)}</div>
+    <div class="chat-msg ai ${t.failed ? 'chat-failed' : ''}">${t.a === undefined ? '<span class="spinner spinner-sm" role="status" aria-label="ממתין לתשובה"></span>' : t.failed ? `לא הצלחתי לענות: ${escHtml(t.a)}` : chatHTML(t.a)}</div>`).join('')
+    || '<p class="empty-line">למשל: על מה הוצאתי יותר מהרגיל החודש?</p>'
+  el.scrollTop = el.scrollHeight
 }
 
 function _buildChatContext(question) {
@@ -872,7 +516,7 @@ function _buildChatContext(question) {
   const all = getTransactions()
   const cats = getCategories()
   const accs = getAccounts()
-  const catName = id => (cats.find(c => c.id === id)?.name) || 'לא מסווג'
+  const catName = id => (cats.find(c => c.id === id)?.name) || NO_CATEGORY
   const accInfo = id => accs.find(a => a.id === id)
 
   const byMonth = {}
@@ -979,23 +623,4 @@ ${deep ? 'מצב ניתוח מעמיק מופעל — נתח לעומק, כול�
 ${JSON.stringify(recent)}
 
 שאלת המשתמש: ${question}`
-}
-
-function _renderChat(loading = false) {
-  const container = document.getElementById('chatMessages')
-  if (_chatMessages.length === 0) {
-    container.innerHTML = '<div class="chat-empty">שאל שאלה על הנתונים הפיננסיים שלך<br><small>לדוגמה: "מה הקטגוריה היקרה ביותר?"</small></div>'
-    return
-  }
-  container.innerHTML = _chatMessages.map(m => `
-    <div class="chat-msg ${m.role}">
-      <div class="chat-avatar">${m.role==='user'?'את/ה':'AI'}</div>
-      <div class="chat-bubble">${escHtml(m.text).replace(/\n/g, '<br>')}</div>
-    </div>`).join('')
-  if (loading) container.innerHTML += `
-    <div class="chat-msg ai">
-      <div class="chat-avatar">AI</div>
-      <div class="chat-bubble"><span class="spinner" style="width:16px;height:16px;border-width:2px;display:inline-block;vertical-align:middle"></span></div>
-    </div>`
-  container.scrollTop = container.scrollHeight
 }

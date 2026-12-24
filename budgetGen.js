@@ -49,29 +49,6 @@ function _bgTrimmedMean25(values) {
   return { trimmed, outliers, wasTrimmed: outliers.length > 0 }
 }
 
-function _bgCurrentMonthKey() {
-  const n = new Date()
-  return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}`
-}
-
-function _bgPrevMonthKey(monthKey) {
-  const [y, m] = monthKey.split('-').map(Number)
-  const d = new Date(y, m - 2, 1)
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`
-}
-
-// Last N complete calendar months BEFORE targetMonth.
-// For target=2026-05 with n=3 → ['2026-02','2026-03','2026-04'].
-function _bgLastCompleteMonthsBefore(targetMonth, n) {
-  const [y, m] = targetMonth.split('-').map(Number)
-  const out = []
-  for (let i = n; i >= 1; i--) {
-    const d = new Date(y, m - 1 - i, 1)
-    out.push(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`)
-  }
-  return out
-}
-
 // Amount contributed by a tx to a category's baseline, by category type.
 // Expense uses budgetExpenseAmount with a per-month context (CC detail per
 // category, lump CC payments dropped only when the targeted CC account has
@@ -106,11 +83,11 @@ function _bgRecurringHitsMonth(r, monthKey) {
 }
 
 function generateBudgetProposals(targetMonth) {
-  const target = targetMonth || _bgCurrentMonthKey()
+  const target = targetMonth || _ym(new Date())
   _budgetGenTargetMonth = target
-  const months = _bgLastCompleteMonthsBefore(target, 3)
+  const months = [-3, -2, -1].map(d => shiftMonth(target, d))
   const cats = getCategories()
-  const recurring = (typeof getRecurring === 'function' ? getRecurring() : []) || []
+  const recurring = getRecurring() || []
   const txs = getTransactions()
 
   // Pre-filter to baseline months by EFFECTIVE month, so CC purchases at
@@ -119,16 +96,10 @@ function generateBudgetProposals(targetMonth) {
   const monthsSet = new Set(months)
   const periodTx = txs.filter(t => t.date && monthsSet.has(getTxEffectiveMonth(t)))
 
-  // Per-month context (CC-detail set is month-scoped, so the lump-drop rule
-  // can flip month to month as cards come and go).
-  const monthCtx = {}
-  months.forEach(m => {
-    monthCtx[m] = _budgetMonthContext(periodTx.filter(t => getTxEffectiveMonth(t) === m))
-  })
+  const ctx = _budgetMonthContext()
 
   // Last-month budgets (for 70/30 blend), keyed by categoryId|type.
-  const prevMonthKey = _bgPrevMonthKey(target)
-  const prevBudgets = (typeof getBudgetsForMonth === 'function') ? getBudgetsForMonth(prevMonthKey) : []
+  const prevBudgets = getBudgetsForMonth(shiftMonth(target, -1))
   const prevByKey = {}
   prevBudgets.forEach(b => { prevByKey[b.categoryId + '|' + (b.type || 'expense')] = b })
 
@@ -140,7 +111,7 @@ function generateBudgetProposals(targetMonth) {
     const perMonth = months.map(m =>
       catTxs
         .filter(t => getTxEffectiveMonth(t) === m)
-        .reduce((s, t) => s + _bgCategoryAmount(t, type, monthCtx[m]), 0)
+        .reduce((s, t) => s + _bgCategoryAmount(t, type, ctx), 0)
     )
     const { trimmed, outliers, wasTrimmed } = _bgTrimmedMean25(perMonth)
     const median = _bgMedian(perMonth)
@@ -220,8 +191,7 @@ function generateBudgetProposals(targetMonth) {
 function openBudgetGenModal(targetMonth) {
   _budgetGenAdvice = ''
   _budgetGenAdvicePerCat = {}
-  const target = targetMonth || (typeof getBudgetScreenMonth === 'function' ? getBudgetScreenMonth() : _bgCurrentMonthKey())
-  generateBudgetProposals(target)
+  generateBudgetProposals(targetMonth || getBudgetScreenMonth())
   _renderBudgetGenModal()
   document.getElementById('budgetGenModal').classList.add('open')
 }
@@ -230,148 +200,97 @@ function closeBudgetGenModal() {
   document.getElementById('budgetGenModal').classList.remove('open')
 }
 
+// How the number came to be, in the order a person would explain it.
+function _bgWhy(p) {
+  const income = p.type === 'income', money = v => formatCurrency(v)
+  const why = [`${p.wasTrimmed ? 'ממוצע בלי החודש החריג' : 'ממוצע'} ${money(p.trimmedMean)}`]
+  if (p.prevBudget != null) why.push(`${income ? 'היעד' : 'התקציב'} הקודם ${money(p.prevBudget)}`)
+  if (p.recurringFixed > 0) why.push(`${income ? 'הכנסות קבועות' : 'תשלומים קבועים'} ${money(p.recurringFixed)} לחודש`)
+  if (p.flooredByRecurring) why.push(`הסכום הוגדל כדי לכסות ${money(p.recurringFloor)} של ${income ? 'הכנסות קבועות' : 'תשלומים קבועים'}`)
+  return why
+}
+
 function _renderBudgetGenModal() {
   const body = document.getElementById('budgetGenBody')
   if (!body) return
   const props = _budgetGenProposals || []
-  const targetLabel = (typeof _budgetFormatMonth === 'function' && _budgetGenTargetMonth)
-    ? _budgetFormatMonth(_budgetGenTargetMonth)
-    : (_budgetGenTargetMonth || '')
-  const header = document.getElementById('budgetGenTitle')
-  if (header) header.textContent = `הצעת תקציב ל-${targetLabel}`
+  const monthName = _budgetFormatMonth(_budgetGenTargetMonth)
+  document.getElementById('budgetGenTitle').textContent = `הצעת תקציב ל${monthName}`
+  document.getElementById('bgenAdviceBtn').hidden = props.length === 0
 
   if (props.length === 0) {
-    body.innerHTML = '<p style="color:var(--text-muted);padding:2rem;text-align:center">אין מספיק נתונים ב-3 החודשים שקדמו לחודש היעד להצעת תקציב.</p>'
+    body.innerHTML = `<p class="empty-line">אין עסקאות בשלושת החודשים שלפני ${monthName}, ולכן אין על מה לבסס הצעה.</p>`
     return
   }
-  const expProps = props.filter(p => p.type === 'expense')
-  const incProps = props.filter(p => p.type === 'income')
 
-  const renderRow = (p) => {
-    const idx = props.indexOf(p)
-    const monthsCols = p.perMonth.map((v, i) => {
-      const isOut = p.outliers.includes(i)
-      const title = p.months[i] + (isOut ? ' (חריג — הוחרג)' : '')
-      return `<span class="bgen-mo ${isOut?'bgen-mo-out':''}" title="${title}">${formatCurrency(v)}</span>`
-    }).join('')
-    const notesHTML = p.recurringNotes.length === 0 ? '' :
-      '<div class="bgen-notes">' +
-      p.recurringNotes.map(n => `
-        <span class="bgen-note ${n.expectedThisMonth?'bgen-note-hot':''}" title="ממוצע ${formatCurrencyPlain(n.avgAmount)}">
-          ${escHtml(n.vendor)} · ${n.cadence}${n.expectedThisMonth?' · צפוי בחודש היעד':''}
-        </span>`).join('') + '</div>'
-    const outBadge = p.wasTrimmed ? '<span class="bgen-badge">חריג הוחרג</span>' : ''
-    const prevLine = p.prevBudget != null
-      ? `<div>חודש קודם: ${formatCurrency(p.prevBudget)}</div><div>בלנד 70/30: ${formatCurrency(p.blended)}</div>`
-      : ''
-    const fixedLine = p.recurringFixed > 0
-      ? `<div class="bgen-fixed-tag" title="חלק זה של התקציב מקורו בהוצאות/הכנסות שזוהו כקבועות (חודשי שקול)">${uiIcon('pin', 11)} מתוך זה ${formatCurrency(p.recurringFixed)} קבוע</div>`
-      : ''
-    const floorLine = p.flooredByRecurring
-      ? `<div class="bgen-floor-tag" title="הרצפה ממחזורי גבוהה מהבסיס ההיסטורי — התקציב הועלה להתאמה">${uiIcon('pin', 11)} רצפה ממחזורי: ${formatCurrency(p.recurringFloor)}</div>`
-      : ''
-    const aiAdvice = _budgetGenAdvicePerCat[p.categoryId]
-    const aiLine = aiAdvice
-      ? `<div class="bgen-ai-advice" title="המלצת AI">${escHtml(aiAdvice)}</div>`
-      : ''
+  const row = p => {
+    const idx = props.indexOf(p), name = escHtml(p.category.name)
     return `
-      <tr>
-        <td><input type="checkbox" onchange="_toggleBudgetProposal(${idx})" ${p.include?'checked':''}></td>
-        <td><span class="budget-cat-name">${catIconHTML(p.category)} ${escHtml(p.category.name)}</span>${notesHTML}${aiLine}</td>
-        <td class="bgen-months">${monthsCols}</td>
-        <td class="bgen-stats">
-          <div>חציון: ${formatCurrency(p.median)}</div>
-          <div>ממוצע: ${formatCurrency(p.mean)}</div>
-          <div>מקוצץ: ${formatCurrency(p.trimmedMean)}</div>
-          ${prevLine}
-          ${fixedLine}
-          ${floorLine}
-          ${outBadge}
-        </td>
-        <td>
-          <div class="budget-input-wrap">
-            <span class="budget-currency">₪</span>
-            <input type="number" min="0" step="10" value="${p.suggested}" class="budget-input" onchange="_updateBudgetProposal(${idx}, this.value)">
-          </div>
-        </td>
-      </tr>`
+      <div class="bgen-row">
+        <label class="bgen-cat"><input type="checkbox" data-key="c${idx}" onchange="_toggleBudgetProposal(${idx})" ${p.include ? 'checked' : ''}>${catIconHTML(p.category)} <span>${name}</span></label>
+        <div class="budget-input-wrap">
+          <span class="budget-currency">₪</span>
+          <input type="text" inputmode="decimal" autocomplete="off" class="budget-input" data-key="a${idx}" aria-label="${p.type === 'income' ? 'יעד' : 'תקציב'}, ${escAttr(p.category.name)}" value="${p.suggested.toLocaleString('en-US')}" onfocus="this.select()" onchange="_updateBudgetProposal(${idx}, this)">
+        </div>
+        <div class="bgen-why">
+          <div class="bgen-months">${p.perMonth.map((v, i) => `<span class="bgen-mo ${p.outliers.includes(i) ? 'bgen-mo-out' : ''}" ${p.outliers.includes(i) ? 'title="חודש חריג, לא נכלל בממוצע"' : ''}><span class="bgen-mo-name">${monthShort(p.months[i])}</span> ${formatCurrency(v)}</span>`).join('')}</div>
+          <div class="bgen-stats">${_bgWhy(p).join(' · ')}</div>
+          ${p.recurringNotes.length ? `<div class="bgen-notes">${p.recurringNotes.map(n => `<span class="bgen-note ${n.expectedThisMonth ? 'bgen-note-hot' : ''}">${escHtml(n.vendor)}, ${n.cadence} ${formatCurrency(Math.abs(n.avgAmount))}${n.expectedThisMonth && n.cadenceKey !== 'monthly' ? ', צפוי בחודש הזה' : ''}</span>`).join('')}</div>` : ''}
+          ${_budgetGenAdvicePerCat[p.categoryId] ? `<div class="bgen-ai-advice">${escHtml(_budgetGenAdvicePerCat[p.categoryId])}</div>` : ''}
+        </div>
+      </div>`
+  }
+  const section = (type, title) => {
+    const rows = props.filter(p => p.type === type)
+    return !rows.length ? '' : `
+      <label class="bgen-section"><input type="checkbox" data-key="all-${type}" onchange="_toggleAllBudgetProposals('${type}', this.checked)" ${rows.every(r => r.include) ? 'checked' : ''}>${title}</label>
+      ${rows.map(row).join('')}`
   }
 
-  const table = (rows, title, sectionKey) => rows.length === 0 ? '' : `
-    <h4 style="margin:1.25rem 0 .5rem">${title}</h4>
-    <div style="overflow-x:auto">
-      <table class="data-table bgen-table">
-        <thead>
-          <tr>
-            <th style="width:2.2rem"><input type="checkbox" onchange="_toggleAllBudgetProposals('${sectionKey}', this.checked)" ${rows.every(r => r.include)?'checked':''}></th>
-            <th>קטגוריה</th>
-            <th>3 חודשים אחרונים</th>
-            <th>סטטיסטיקה</th>
-            <th>תקציב מוצע</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${rows.map(renderRow).join('')}
-        </tbody>
-      </table>
-    </div>`
-
-  const advice = _budgetGenAdvice ? `
-    <div class="bgen-advice">
-      <strong>סיכום AI כללי</strong>
-      <div style="white-space:pre-wrap;margin-top:.5rem">${escHtml(_budgetGenAdvice)}</div>
-    </div>` : ''
-
-  body.innerHTML = `
-    <div style="color:var(--text-muted);font-size:.85rem;margin-bottom:.75rem">
-      מבוסס על 3 חודשים מלאים לפני ${targetLabel} בשילוב שכבת ההכנסות/הוצאות הקבועות. ערכים חריגים (מעל 100% מעל ממוצע האחרים) הוחרגו מהבסיס.
-      כשקיים תקציב לחודש שקדם, הבלנד הוא 70% בסיס היסטורי + 30% תקציב קודם — תמיד מעל רצפת הקבועות (חודשי שקול), עם תוספת לחודשים שבהם נופלת הוצאה דו-חודשית/רבעונית/שנתית.
-    </div>
-    ${advice}
-    ${table(expProps, 'הוצאות', 'expense')}
-    ${table(incProps, 'הכנסות צפויות', 'income')}
-  `
+  keepFocus(body, () => {
+    body.innerHTML = `
+      <p class="form-hint">ההצעה מתבססת על שלושת החודשים המלאים שלפני ${monthName}. חודש שהיה גבוה ביותר מפי שניים מהאחרים לא נכלל בממוצע. אם היה תקציב בחודש הקודם הוא נכלל במשקל של 30%, וההצעה אף פעם לא נמוכה מהתשלומים הקבועים.</p>
+      ${_budgetGenAdvice ? `<div class="bgen-advice"><strong>הסיכום של Gemini</strong><div>${escHtml(_budgetGenAdvice)}</div></div>` : ''}
+      ${section('expense', 'הוצאות')}
+      ${section('income', 'הכנסות צפויות')}`
+  })
 }
 
 function _toggleBudgetProposal(idx) {
-  if (!_budgetGenProposals) return
-  const p = _budgetGenProposals[idx]
-  p.include = !p.include
-}
-
-function _toggleAllBudgetProposals(sectionKey, checked) {
-  if (!_budgetGenProposals) return
-  _budgetGenProposals.forEach(p => { if (p.type === sectionKey) p.include = checked })
+  _budgetGenProposals[idx].include = !_budgetGenProposals[idx].include
   _renderBudgetGenModal()
 }
 
-function _updateBudgetProposal(idx, value) {
-  if (!_budgetGenProposals) return
-  const v = parseFloat(value)
-  _budgetGenProposals[idx].suggested = (!isFinite(v) || v < 0) ? 0 : v
+function _toggleAllBudgetProposals(type, checked) {
+  _budgetGenProposals.forEach(p => { if (p.type === type) p.include = checked })
+  _renderBudgetGenModal()
+}
+
+function _updateBudgetProposal(idx, input) {
+  const p = _budgetGenProposals[idx], v = parseAmountValue(input.value)
+  if (!Number.isFinite(v) || v < 0) toast('יש להזין סכום במספרים', { type: 'error' })
+  else { p.suggested = v; p.include = v > 0 }
+  setTimeout(_renderBudgetGenModal)
 }
 
 function applyBudgetProposals() {
-  if (!_budgetGenProposals) return
-  const target = _budgetGenTargetMonth || _bgCurrentMonthKey()
-  let applied = 0
-  for (const p of _budgetGenProposals) {
-    if (!p.include) continue
-    if (!p.suggested || p.suggested <= 0) { deleteBudget(p.categoryId, target); continue }
-    setBudget(p.categoryId, target, p.suggested, p.type)
-    applied++
-  }
+  const target = _budgetGenTargetMonth, chosen = (_budgetGenProposals || []).filter(p => p.include && p.suggested > 0)
+  if (!chosen.length) { toast('לא נבחרו סכומים לשמירה', { type: 'error' }); return }
+  const undo = undoable(['finBudgets'], () => chosen.forEach(p => setBudget(p.categoryId, target, p.suggested, p.type)))
   closeBudgetGenModal()
-  if (typeof renderBudgetScreen === 'function') renderBudgetScreen()
-  toast(`${applied} תקציבים הוחלו על ${(typeof _budgetFormatMonth==='function')?_budgetFormatMonth(target):target}.`, { type: 'success' })
+  renderBudgetScreen()
+  toast(`${countOf(chosen.length, 'סכום אחד נשמר', 'סכומים נשמרו')} בתקציב של ${_budgetFormatMonth(target)}`, { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 async function adviseBudgetWithGemini() {
-  const apiKey = (typeof getApiKey === 'function') ? getApiKey() : localStorage.getItem('geminiApiKey')
-  if (!apiKey) { toast('חסר מפתח Gemini API – הזן בהגדרות', { type: 'error' }); return }
+  const apiKey = getApiKey()
+  if (!apiKey) {
+    toast('כדי לקבל ייעוץ צריך מפתח Gemini', { type: 'error', action: { label: 'להגדרות', onClick: () => { closeBudgetGenModal(); openSettingsTab('api') } } })
+    return
+  }
   if (!_budgetGenProposals || _budgetGenProposals.length === 0) return
   const btn = document.getElementById('bgenAdviceBtn')
-  if (btn) { btn.disabled = true; btn.textContent = 'טוען…' }
+  if (btn) { btn.disabled = true; btn.textContent = 'Gemini עובד על זה…' }
   try {
     // Household-level totals derived from current proposals — these give the
     // AI the big-picture context an economist needs (ratios, savings rate)
@@ -420,7 +339,7 @@ async function adviseBudgetWithGemini() {
     })
     const prompt = `אתה כלכלן ויועץ פיננסי מקצועי, מומחה בבניית תקציב למשק בית בישראל. אתה מנתח את הנתונים בכלים של כלכלן: יחסים מקובלים בין קטגוריות, שיעור חיסכון, יחס הוצאות קבועות מול משתנות, סיכון לגירעון, ואיתור הוצאות שמרגישות "טבעיות" אבל גודלות בשקט.
 
-ההצעות לפניך חושבו מקומית מ-3 חודשים מלאים לפני חודש היעד: בסיס היסטורי = ממוצע מקוצץ (חריגות מעל 100% מעל ממוצע האחרים מוחרגות), בלנד 70/30 עם תקציב החודש הקודם כשקיים, ורצפה של מחזוריים דו-חודשיים/רבעוניים/שנתיים שצפויים בחודש היעד.
+ההצעות לפניך חושבו מקומית מ-3 חודשים מלאים לפני חודש היעד: הבסיס הוא ממוצע שלושת החודשים בלי חודש חריג (גבוה ביותר מפי שניים מממוצע האחרים). אם היה תקציב בחודש הקודם, הוא נכלל במשקל 30%. ההצעה לא נמוכה מהתשלומים הקבועים, כולל דו-חודשיים, רבעוניים ושנתיים שצפויים בחודש היעד.
 
 תקציר משק הבית (לפי ההצעה והממוצע ההיסטורי):
 ${JSON.stringify(householdSummary)}
@@ -498,8 +417,8 @@ ${JSON.stringify(snapshot)}`
     })
     _budgetGenAdvice = parsed.summary ? String(parsed.summary).trim() : ''
   } catch (e) {
-    _budgetGenAdvice = 'שגיאה: ' + (e.message || e)
+    toast('הייעוץ לא התקבל: ' + (e.message || e), { type: 'error', duration: 6000 })
   }
-  if (btn) { btn.disabled = false; btn.textContent = 'ייעוץ AI' }
+  if (btn) { btn.disabled = false; btn.textContent = 'ייעוץ מ-Gemini' }
   _renderBudgetGenModal()
 }

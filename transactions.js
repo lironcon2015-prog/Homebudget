@@ -72,13 +72,13 @@ function _syncTxAdvPanelVisibility() {
   if (!panel || !btn) return
   panel.style.display = _txAdvOpen ? 'grid' : 'none'
   const activeCount = _countActiveAdvFilters()
-  const badge = activeCount > 0 ? ` (${activeCount})` : ''
-  btn.textContent = (_txAdvOpen ? '▲ הסתר אפשרויות סינון' : '▼ אפשרויות סינון נוספות') + badge
+  btn.textContent = `סינון נוסף${activeCount > 0 ? ` (${activeCount})` : ''} ${_txAdvOpen ? '▲' : '▼'}`
+  btn.setAttribute('aria-expanded', String(_txAdvOpen))
   btn.classList.toggle('has-active', activeCount > 0)
 }
 
 function _countActiveAdvFilters() {
-  const ids = ['txAmountMin', 'txAmountMax']
+  const ids = ['txAmountMin', 'txAmountMax', 'txFlowFilter']
   let n = 0
   for (const id of ids) {
     const v = document.getElementById(id)?.value
@@ -100,12 +100,63 @@ function _onTxAdvChange() {
   _drawTxTable()
 }
 
-function clearTxAdvFilters() {
-  const a = document.getElementById('txAmountMin'); if (a) a.value = ''
-  const b = document.getElementById('txAmountMax'); if (b) b.value = ''
-  const c = document.getElementById('txInstallmentFilter'); if (c) c.checked = false
-  const d = document.getElementById('txStandingOrderFilter'); if (d) d.checked = false
-  _onTxAdvChange()
+// The fields have the same ids on the phone, so both layouts clear them here.
+function _resetTxFields(ids) {
+  ids.forEach(id => {
+    const el = document.getElementById(id)
+    if (!el) return
+    if (el.type === 'checkbox') el.checked = false
+    else el.value = id === 'txTypeFilter' ? 'all' : ''
+  })
+}
+const TX_ADV_FIELDS = ['txFlowFilter', 'txAmountMin', 'txAmountMax', 'txInstallmentFilter', 'txStandingOrderFilter']
+const TX_MAIN_FIELDS = ['txSearch', 'txTypeFilter', 'txAccountFilter', 'txCategoryFilter']
+
+function clearTxAdvFilters() { _resetTxFields(TX_ADV_FIELDS); _onTxAdvChange() }
+
+function clearTxFilters() {
+  _resetTxFields([...TX_MAIN_FIELDS, ...TX_ADV_FIELDS])
+  if (typeof IS_MOBILE_UI !== 'undefined' && IS_MOBILE_UI) M_txReset()
+  else _onTxAdvChange()
+}
+
+// Every jump from another screen into a filtered list. The fields are cleared
+// first, or a filter left from last time hides rows the caller counted.
+function openTransactions({ category = '', search = '', type = 'all', account = '', period = null, back = null } = {}) {
+  if (period) setActivePeriod(period)
+  if (_currentScreen && _currentScreen !== 'transactions') {
+    txSetReturnContext({ screen: _currentScreen, fromLabel: 'חזרה', label: category ? getCategoryById(category)?.name : '', ...back })
+  }
+  navigate('transactions')
+  _resetTxFields([...TX_MAIN_FIELDS, ...TX_ADV_FIELDS])
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v }
+  set('txCategoryFilter', category); set('txSearch', search); set('txTypeFilter', type); set('txAccountFilter', account)
+  if (typeof IS_MOBILE_UI !== 'undefined' && IS_MOBILE_UI) M_txReset()
+  else _onTxAdvChange()
+}
+
+function _txHasFilters() {
+  return [...TX_MAIN_FIELDS, ...TX_ADV_FIELDS].some(id => {
+    const el = document.getElementById(id)
+    return el && (el.type === 'checkbox' ? el.checked : el.value && el.value !== 'all')
+  })
+}
+
+function _txEmptyHTML() {
+  return emptyStateHTML(_txHasFilters() ? {
+    icon: uiIcon('search', 30, 'var(--text-muted)'),
+    title: 'אין עסקאות שמתאימות לסינון',
+    text: 'בתקופה שנבחרה.',
+    actions: [{ label: 'ניקוי הסינון', onclick: 'clearTxFilters()', primary: true }],
+  } : {
+    icon: uiIcon('receipt', 30, 'var(--text-muted)'),
+    title: 'אין עסקאות בתקופה הזו',
+    text: 'אפשר לייבא דוח, להוסיף עסקה ידנית או לבחור תקופה אחרת.',
+    actions: [
+      { label: 'ייבוא דוחות', onclick: "navigate('import')", primary: true },
+      { label: 'עסקה חדשה', onclick: 'addManualTransaction()' },
+    ],
+  })
 }
 
 function _buildTxCategoryFilter() {
@@ -137,13 +188,14 @@ function _buildTxFlowFilter() {
   if (!sel) return
   const nonLiquid = getAccounts().filter(a => !isLiquidAccount(a))
   const cur = sel.value
-  sel.innerHTML = '<option value="">תזרים חיסכון/השקעות: הכל</option>' +
-    nonLiquid.map(a => `<option value="${a.id}" ${a.id===cur?'selected':''}>תזרים ל/מ ${escHtml(a.name)}</option>`).join('')
-  sel.style.display = nonLiquid.length === 0 ? 'none' : ''
+  sel.innerHTML = '<option value="">הכל</option>' +
+    nonLiquid.map(a => `<option value="${a.id}" ${a.id===cur?'selected':''}>${escHtml(a.name)}</option>`).join('')
+  const group = document.getElementById('txFlowGroup')
+  if (group) group.style.display = nonLiquid.length === 0 ? 'none' : ''
 }
 
 function _getFiltered() {
-  const search = document.getElementById('txSearch')?.value.toLowerCase() || ''
+  const search = (document.getElementById('txSearch')?.value || '').trim().toLowerCase()
   const type   = document.getElementById('txTypeFilter')?.value || 'all'
   const account = document.getElementById('txAccountFilter')?.value || ''
   const category = document.getElementById('txCategoryFilter')?.value || ''
@@ -174,7 +226,7 @@ function _getFiltered() {
       // appear merged on the recurring screen. The row gets a link chip so it's
       // visually obvious which entries are linked.
       if (type !== 'all') {
-        if (type === 'uncategorized') { if (!isUncat(t)) return false }
+        if (type === 'uncategorized') { if (!needsCategory(t, _ccDetail)) return false }
         else if (t.type !== type) return false
       }
       if (account) {
@@ -197,8 +249,9 @@ function _getFiltered() {
         if (!touches) return false
       }
       if (search) {
-        const hay = ((t.vendor||'') + (t.description||'') + (resolveVendor(t.vendor, t.amount, getTxAliasDay(t))||'')).toLowerCase()
-        if (!hay.includes(search)) return false
+        const abs = Math.abs(t.amount || 0)
+        const hay = [t.vendor, t.description, t.notes, resolveVendor(t.vendor, t.amount, getTxAliasDay(t)), abs, abs.toFixed(2)].join('\n').toLowerCase()
+        if (!hay.includes(search.replace(/(\d),(?=\d{3})/g, '$1'))) return false
       }
       // Amount range compares against the absolute value so the user types
       // "100..200" once and gets both a 150₪ expense and a 150₪ refund.
@@ -212,6 +265,8 @@ function _getFiltered() {
       if (onlyStandingOrder && !t.standingOrder) return false
       return true
     })
+    // Newest first within a day too, or the running balance jumps up and down.
+    .reverse()
     .sort((a,b) => (b.date||'').localeCompare(a.date||''))
 }
 
@@ -242,15 +297,6 @@ function _drawTxTable() {
     runningBalanceInfo = `<span style="color:${bal>=0?'var(--income)':'var(--expense)'};font-weight:600">יתרה: ${formatCurrency(bal)}</span>`
   }
 
-  const categoryId = document.getElementById('txCategoryFilter')?.value || ''
-  let categoryBalanceInfo = ''
-  if (categoryId && categoryId !== '__none__') {
-    const cat = getCategoryById(categoryId)
-    const catBal = net
-    const label = cat ? `${catIconHTML(cat)} ${escHtml(cat.name)}` : 'קטגוריה'
-    categoryBalanceInfo = `<span style="color:${catBal>=0?'var(--income)':'var(--expense)'};font-weight:600">יתרת ${label}: ${formatCurrency(catBal)}</span>`
-  }
-
   // Recurring summary — monthly-equivalent of all non-hidden recurring entries.
   // Surfaced here so the user sees the "fixed slice" of their flow alongside
   // the period totals.
@@ -258,29 +304,27 @@ function _drawTxTable() {
   if (typeof recurringMonthlyTotals === 'function') {
     const rt = recurringMonthlyTotals()
     if (rt.count > 0) {
-      const netCls = rt.net >= 0 ? 'net-pos' : 'net-neg'
-      recurringInfo = `<span title="חודשי שקול של כל הקבועות הלא־מוסתרות"
-        style="color:var(--text-muted)">קבועות חודשי:
+      recurringInfo = `<span title="ממוצע לחודש של כל התנועות הקבועות">קבועות בחודש:
         <span class="income">${formatCurrency(rt.income, { sign: true })}</span>
-        <span class="expense">${formatCurrency(-rt.expense)}</span>
-        <span class="${netCls}">${rt.net>=0?'+':''}${formatCurrency(rt.net)}</span></span>`
+        <span class="expense">${formatCurrency(-rt.expense)}</span></span>`
     }
   }
 
   document.getElementById('txSummary').innerHTML = `
-    <span>${filtered.length} עסקאות</span>
+    <span>${countOf(filtered.length, 'עסקה אחת', 'עסקאות')}</span>
     <span class="income">${formatCurrency(totalInc, { sign: true })}</span>
     <span class="expense">${formatCurrency(-totalExp)}</span>
     <span class="${net>=0?'net-pos':'net-neg'}">נטו: ${formatCurrency(net)}</span>
-    ${categoryBalanceInfo}
     ${runningBalanceInfo}
     ${recurringInfo}`
 
   // Select-mode toolbar — toggling enables checkbox column + merge action.
   _renderTxSelectToolbar(filtered.length)
 
-  const page = filtered.slice(_txPage * TX_PAGE_SIZE, (_txPage+1) * TX_PAGE_SIZE)
   const totalPages = Math.ceil(filtered.length / TX_PAGE_SIZE)
+  _txPage = Math.max(0, Math.min(_txPage, totalPages - 1))     // deleting can empty the last page
+  const page = filtered.slice(_txPage * TX_PAGE_SIZE, (_txPage+1) * TX_PAGE_SIZE)
+  const hasNotes = filtered.some(t => t.notes)
 
   const TYPE_CLS = { income:'type-income', expense:'type-expense', transfer:'type-transfer', refund:'type-refund' }
 
@@ -311,7 +355,6 @@ function _drawTxTable() {
   }
 
   const selectColHead = _txSelectMode ? '<th style="width:32px"><input type="checkbox" id="txSelectAll" onclick="toggleTxSelectAll(this.checked)"></th>' : ''
-  const colspan = (showRunningBalance ? 8 : 7) + (_txSelectMode ? 1 : 0)
 
   document.getElementById('txTable').innerHTML = `
     <table class="data-table tx-table">
@@ -319,20 +362,12 @@ function _drawTxTable() {
         ${selectColHead}
         <th>ספק / קטגוריה</th>
         <th>תאריך</th><th>חודש חיוב</th>
-        <th>סכום</th><th>סוג</th>
+        <th>סכום</th>
         ${showRunningBalance ? '<th>יתרה</th>' : ''}
-        <th>הערות</th><th></th>
+        ${hasNotes ? '<th>הערות</th>' : ''}<th></th>
       </tr></thead>
       <tbody>
-      ${page.length === 0 ? `<tr><td colspan="${colspan}">${emptyStateHTML({
-          icon: uiIcon('receipt', 30, 'var(--text-muted)'),
-          title: 'אין עסקאות להצגה',
-          text: 'ייבא דוח או הוסף עסקה ידנית. אם הגדרת סינון — נסה לנקות אותו.',
-          actions: [
-            { label: 'הוסף עסקה', onclick: 'addManualTransaction()', primary: true },
-            { label: 'ייבוא קובץ', onclick: "navigate('import')" },
-          ],
-        })}</td></tr>` :
+      ${page.length === 0 ? `<tr><td colspan="8">${_txEmptyHTML()}</td></tr>` :
         page.map(tx => {
           const cat = getCategoryById(tx.categoryId)
           const isMirror = _txIsMirrorFor(tx, accountId)
@@ -346,9 +381,11 @@ function _drawTxTable() {
           const mirrorLabel = isMirror
             ? (tx.ccPaymentForAccountId === accountId ? 'תשלום לכרטיס' : 'הפקדה')
             : null
+          // The sign and the colour already say expense or income.
+          const isPlain = !mirrorLabel && (tx.type === 'expense' ? tx.amount <= 0 : tx.type === 'income' && tx.amount >= 0)
           const typeBadge = mirrorLabel
             ? `<span class="type-badge type-transfer" title="עסקה מחשבון אחר שמשפיעה על היתרה">${mirrorLabel}</span>`
-            : `<span class="type-badge ${TYPE_CLS[tx.type]||'type-expense'}">${txTypeLabel(tx)}</span>`
+            : isPlain ? '' : `<span class="type-badge ${TYPE_CLS[tx.type]||'type-expense'}">${txTypeLabel(tx)}</span>`
           const effMonth = getTxEffectiveMonth(tx)
           const effMonthDisplay = effMonth ? effMonth.slice(5) + '/' + effMonth.slice(0,4) : '—'
           const effMonthMismatch = effMonth && tx.date && effMonth !== tx.date.slice(0,7)
@@ -360,37 +397,38 @@ function _drawTxTable() {
             ? `<div style="font-size:.72rem;color:var(--text-muted)" title="תאריך החיוב בפועל">חיוב: ${formatDate(tx.chargeDate)}</div>`
             : ''
           const recurringFlagBadge = tx.recurringFlag
-            ? `<span class="type-badge type-refund" title="מסומן כקבוע (${recurringCadenceLabel(tx.recurringFlag)})" style="margin-inline-start:.3rem">${uiIcon('refresh', 12)} ${recurringCadenceLabel(tx.recurringFlag)}</span>`
+            ? `<span class="type-badge type-refund" title="מסומן כקבוע (${recurringCadenceLabel(tx.recurringFlag)})">${uiIcon('refresh', 12)} ${recurringCadenceLabel(tx.recurringFlag)}</span>`
             : ''
           const installmentBadge = (tx.installmentCurrent && tx.installmentTotal)
             ? (() => {
                 const fm = tx.installmentFinalMonth || ''
                 const fmDisp = fm ? (fm.slice(5) + '/' + fm.slice(0,4)) : ''
                 const title = `תשלום ${tx.installmentCurrent} מתוך ${tx.installmentTotal}${fmDisp?` · חודש חיוב אחרון ${fmDisp}`:''}`
-                return `<span class="type-badge type-transfer" title="${title}" style="margin-inline-start:.3rem">${uiIcon('card', 12)} ${tx.installmentCurrent}/${tx.installmentTotal}</span>`
+                return `<span class="type-badge type-transfer" title="${title}">${uiIcon('card', 12)} ${tx.installmentCurrent}/${tx.installmentTotal}</span>`
               })()
             : ''
           const ccLinkBadge = (typeof ccLumpNeedsLink === 'function' && ccLumpNeedsLink(tx, _ccDetailAccs))
-            ? `<span class="type-badge type-expense" title="נראית כתשלום מרוכז לכרטיס אשראי, אבל לא זוהה לאיזה כרטיס — ולכן היא מוצגת. לחץ כדי לקשר אותה לכרטיס." style="margin-inline-start:.3rem;cursor:pointer" onclick="event.stopPropagation();openEditModal('${tx.id}')">${uiIcon('link', 11)} לא מקושר לכרטיס</span>`
+            ? `<button type="button" class="type-badge type-expense" title="נראית כתשלום מרוכז לכרטיס אשראי, אבל לא זוהה לאיזה כרטיס, ולכן היא מוצגת. לחיצה פותחת את הקישור לכרטיס." onclick="openEditModal('${tx.id}')">${uiIcon('link', 11)} לא מקושר לכרטיס</button>`
             : ''
           const standingOrderBadge = tx.standingOrder
-            ? `<span class="type-badge type-income" title="הוראת קבע" style="margin-inline-start:.3rem">${uiIcon('pin', 12)} ה.ק.</span>`
+            ? `<span class="type-badge type-transfer">${uiIcon('pin', 12)} הוראת קבע</span>`
             : ''
           const groupBadge = tx.recurringGroupId && typeof getManualRecurringGroups === 'function'
             ? (() => {
                 const grp = getManualRecurringGroups().find(g => g.id === tx.recurringGroupId)
                 if (!grp) return ''
-                return `<span class="type-badge type-transfer" title="חלק מקבוצת קבועה: ${escAttr(grp.label)}" style="margin-inline-start:.3rem;cursor:pointer" onclick="event.stopPropagation();openRecurringDrill('mgroup:${grp.id}')">${uiIcon('link', 11)} ${escHtml(grp.label)}</span>`
+                return `<button type="button" class="type-badge type-transfer" title="חלק מקבוצה קבועה: ${escAttr(grp.label)}" onclick="openRecurringDrill('mgroup:${grp.id}')">${uiIcon('link', 11)} ${escHtml(grp.label)}</button>`
               })()
             : ''
           const selectCell = _txSelectMode
-            ? `<td onclick="event.stopPropagation()"><input type="checkbox" ${_txSelected.has(tx.id)?'checked':''} onclick="toggleTxSelected('${tx.id}')"></td>`
+            ? `<td><input type="checkbox" aria-label="בחירה" ${_txSelected.has(tx.id)?'checked':''} onclick="toggleTxSelected('${tx.id}')"></td>`
             : ''
           const avatarBg = cat ? cat.color + '22' : 'rgba(100,116,139,.15)'
           const avatarIcon = catIconHTML(cat, 18) || uiIcon('file', 18)
+          const srcLabel = tx.categorySource && typeof categorySourceLabel === 'function' ? categorySourceLabel(tx.categorySource) : ''
           const catLabel = cat
-            ? `<span class="tx-vendor-cat cat-badge-clickable" onclick="event.stopPropagation();openTxCategoryPicker('${tx.id}')" title="שנה קטגוריה${tx.categorySource && typeof categorySourceLabel === 'function' && categorySourceLabel(tx.categorySource) ? ' · מקור: ' + categorySourceLabel(tx.categorySource) : ''}" style="color:${cat.color}">${catIconHTML(cat)} ${escHtml(cat.name)} ▾</span>`
-            : `<span class="tx-vendor-cat cat-badge-clickable cat-badge-add" onclick="event.stopPropagation();openTxCategoryPicker('${tx.id}')" title="הוסף קטגוריה" style="color:var(--text-muted)">+ סווג</span>`
+            ? `<button type="button" class="tx-vendor-cat" onclick="openTxCategoryPicker('${tx.id}')" title="שינוי קטגוריה${srcLabel ? ' · מקור: ' + srcLabel : ''}">${escHtml(cat.name)} ▾</button>`
+            : `<button type="button" class="tx-vendor-cat cat-badge-add" onclick="openTxCategoryPicker('${tx.id}')">+ בחירת קטגוריה</button>`
           const vendorName = escHtml(resolveVendor(tx.vendor, tx.amount, getTxAliasDay(tx)) || '—')
           const descLine = tx.description && tx.description !== tx.vendor
             ? `<div style="font-size:.72rem;color:var(--text-muted);margin-top:.1rem">${escHtml(tx.description)}</div>` : ''
@@ -409,19 +447,18 @@ function _drawTxTable() {
               <div class="tx-vendor-cell" data-id="${tx.id}">
                 <div class="tx-avatar" style="background:${avatarBg}">${avatarIcon}</div>
                 <div>
-                  <div class="tx-vendor-name">${vendorName}${recurringFlagBadge}${installmentBadge}${standingOrderBadge}${groupBadge}${ccLinkBadge}</div>
+                  <div class="tx-vendor-name">${vendorName} ${typeBadge}${recurringFlagBadge}${installmentBadge}${standingOrderBadge}${groupBadge}${ccLinkBadge}</div>
                   ${catLabel}${descLine}${refundLine}
-                  <div class="tx-meta-mobile">${formatDate(tx.date)} · ${typeBadge}</div>
+                  <div class="tx-meta-mobile">${formatDate(tx.date)}</div>
                 </div>
               </div>
             </td>
             <td class="tx-cell-sec" style="font-size:.85rem;color:var(--text-secondary)">${formatDate(tx.date)}${chargeDateLine}</td>
             ${effCell}
             <td class="${amountCls} tx-cell-amount">${_richAmount(dispAmt)}</td>
-            <td class="tx-cell-sec">${typeBadge}</td>
             ${balCell}
-            <td class="tx-cell-sec" style="color:var(--text-muted);font-size:.8rem">${escHtml(tx.notes||'')}</td>
-            <td class="tx-cell-edit"><button class="edit-btn" onclick="openEditModal('${tx.id}')" title="ערוך" aria-label="ערוך">${uiIcon('pencil', 15)}</button></td>
+            ${hasNotes ? `<td class="tx-cell-sec" style="color:var(--text-muted);font-size:.8rem">${escHtml(tx.notes||'')}</td>` : ''}
+            <td class="tx-cell-edit"><button class="edit-btn" onclick="openEditModal('${tx.id}')" title="עריכה" aria-label="עריכת ${escAttr(tx.vendor || 'עסקה')}">${uiIcon('pencil', 15)}</button></td>
           </tr>`
         }).join('')}
       </tbody>
@@ -516,17 +553,17 @@ function _renderTxSelectToolbar(_filteredCount) {
   if (!el) return
   if (!_txSelectMode) {
     el.innerHTML = `
-      <button class="btn-ghost" onclick="toggleTxSelectMode()" style="font-size:.85rem">בחר לקיבוץ</button>`
+      <button class="btn-ghost" onclick="toggleTxSelectMode()" title="סיווג, ייצוא או מחיקה של כמה עסקאות יחד, או איחוד שלהן להוצאה קבועה">בחירת עסקאות</button>`
     return
   }
   const n = _txSelected.size
   el.innerHTML = `
-    <button class="btn-ghost" onclick="toggleTxSelectMode()" style="font-size:.85rem">בטל בחירה</button>
-    <span style="color:var(--text-muted);font-size:.85rem">${n} נבחרו</span>
-    <button class="btn-ghost" ${n<1?'disabled':''} onclick="bulkRecategorize()" style="font-size:.85rem">סווג</button>
-    <button class="btn-ghost" ${n<1?'disabled':''} onclick="bulkExportCsv()" style="font-size:.85rem">CSV</button>
-    <button class="btn-danger" ${n<1?'disabled':''} onclick="bulkDelete()" style="font-size:.85rem">מחק</button>
-    <button class="btn-primary" ${n<2?'disabled':''} onclick="openMergeRecurringModal()" style="font-size:.85rem">אחד לקבועה</button>`
+    <span style="color:var(--text-muted)">${n === 0 ? 'לא נבחרו עסקאות' : countOf(n, 'נבחרה עסקה אחת', 'נבחרו')}</span>
+    <button class="btn-ghost" ${n<1?'disabled':''} onclick="bulkRecategorize()">סיווג</button>
+    <button class="btn-ghost" ${n<1?'disabled':''} onclick="bulkExportCsv()">ייצוא לקובץ</button>
+    <button class="btn-ghost" ${n<2?'disabled':''} onclick="openMergeRecurringModal()" title="העסקאות יופיעו כשורה אחת במסך הקבועות">איחוד לקבועה</button>
+    <button class="btn-danger" ${n<1?'disabled':''} onclick="bulkDelete()">מחיקה</button>
+    <button class="btn-ghost" onclick="toggleTxSelectMode()">סיום</button>`
 }
 
 // ===== INLINE CATEGORIZE =====

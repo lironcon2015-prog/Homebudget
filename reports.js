@@ -18,76 +18,19 @@ function _reportData() {
   const period = getActivePeriod()
   const all = getTransactions()
   const tx = filterByEffectivePeriod(all, period)
-  const income = sumIncome(tx)
-  const expenses = sumExpenses(tx)
-  const refunds = sumRefunds(tx)
-  const hiddenSavings = sumHiddenSavings(tx)
-  const capitalIncome = sumCapitalIncome(tx)
-
-  // Category breakdown uses the canonical analysis scope (analysisExpenseAmount):
-  // CC detail rows count under their categories, and a card's lump payment is
-  // dropped only when that card has itemized detail in the period. The old
-  // countedExpenseAmount + drop-every-linked-lump combination silently lost
-  // lump amounts for cards without detail from the breakdown.
-  const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const ccDetail = ccDetailByBill()
-  let expBreakdownTotal = 0
-  const expByCat = {}
-  const incByCat = {}
-  for (const t of tx) {
-    const ce = analysisExpenseAmount(t, savingsInvestIds, ccDetail)
-    if (ce > 0) {
-      const c = getCategoryById(t.categoryId)
-      const k = c ? c.id : '__none__'
-      if (!expByCat[k]) expByCat[k] = { id: k, name: c ? c.name : 'לא מסווג', total: 0, count: 0 }
-      expByCat[k].total += ce
-      expByCat[k].count++
-      expBreakdownTotal += ce
-    }
-    if (isCountedIncome(t)) {
-      const c = getCategoryById(t.categoryId)
-      const k = c ? c.id : '__none__'
-      if (!incByCat[k]) incByCat[k] = { id: k, name: c ? c.name : 'לא מסווג', total: 0, count: 0 }
-      incByCat[k].total += t.amount
-      incByCat[k].count++
-    }
-  }
-  // Refunds are their own bucket, never a negative slice of a category (see
-  // core.js): the report has to show the same three flows the screens show.
-  const refundBucket = refundBreakdownByCategory(tx)
-
-  const months = monthsInPeriod(period)
-  const monthly = months.map(mo => {
-    const mtx = tx.filter(t => getTxEffectiveMonth(t) === mo)
-    const mi = sumIncome(mtx)
-    const me = sumExpenses(mtx)
-    const mr = sumRefunds(mtx)
-    return { month: mo, income: mi, expense: me, refund: mr, net: mi - me + mr }
-  })
+  const figures = periodFigures(tx)
+  // Categories are split by what was bought (the analysis scope): a card's
+  // purchases, or its lump payment when they were not imported. Refunds are a
+  // flow of their own, never a negative slice of a category.
+  const spent = expensesByCategory(tx), earned = incomeByCategory(tx), refunded = refundBreakdownByCategory(tx)
 
   return {
-    period, tx,
-    income, expenses, refunds, net: income - expenses + refunds, hiddenSavings, capitalIncome,
-    expBreakdownTotal,
-    expRows: Object.values(expByCat).sort((a, b) => b.total - a.total),
-    incRows: Object.values(incByCat).sort((a, b) => b.total - a.total),
-    refundRows: refundBucket.rows,
-    refundBreakdownTotal: refundBucket.total,
-    monthly,
+    period, tx, ...figures,
+    expRows: spent.rows, expBreakdownTotal: spent.total,
+    incRows: earned.rows,
+    refundRows: refunded.rows, refundBreakdownTotal: refunded.total,
+    monthly: txByMonth(all, period).map(({ month, txs }) => ({ month, ...periodFigures(txs) })),
   }
-}
-
-// True savings rate — must stay identical to the analysis screen (analysis.js
-// _drawAnalysis / mobile M_anStats):
-//   realIncome  = income - capitalIncome
-//   realSavings = net + hiddenSavings - capitalIncome
-// Capital income (dividends, asset sales, savings withdrawals) leaves BOTH sides:
-// dropping it only from the denominator credited money the user never earned this
-// period as if it had been saved, so the report read higher than the screen.
-function _reportSavingsRate(d) {
-  const realIncome = d.income - d.capitalIncome
-  const realSavings = d.net + d.hiddenSavings - d.capitalIncome
-  return realIncome > 0 ? realSavings / realIncome : 0
 }
 
 // ===== EXCEL =====
@@ -222,7 +165,6 @@ function _xlFinishSheet(ws, { cols, headerRow = 0, lastCol = 0, lastRow = 0, aut
 
 function _xlSummarySheet(d) {
   const label = d.period.label || `${d.period.start} – ${d.period.end}`
-  const rate = _reportSavingsRate(d)
   const aoa = [
     ['דוח פיננסי – כספים'],
     [`תקופה: ${label}`],
@@ -235,7 +177,7 @@ function _xlSummarySheet(d) {
     ['נטו (הכנסות − הוצאות + החזרים)', d.net],
     ['מתוך ההוצאות: חסכונות חבויים', d.hiddenSavings],
     ['מתוך ההכנסות: הכנסה הונית', d.capitalIncome],
-    ['שיעור חיסכון אמיתי', rate],
+    ['אחוז חיסכון', d.savingsRate],
     [],
     ['הערה', 'החזרים אינם מנוכים מההוצאות ואינם נספרים כהכנסה. ההוצאות מוצגות ברוטו — כפי שיצאו בפועל בחודש שלהן — וההחזר נספר בשורה נפרדת ובנטו. בגיליון העסקאות, סכום העמודה "נספר בסיכום" שווה לנטו.'],
   ]
@@ -290,7 +232,7 @@ function _xlTransactionsSheet(d) {
         eff ? _xlDate(eff + '-01') : '',
         accName(t.accountId),
         _reportVendor(t),
-        cat ? cat.name : 'לא מסווג',
+        cat ? cat.name : NO_CATEGORY,
         txTypeLabel(t),
         t.amount,
         isPLTransaction(t) && t.type !== 'transfer' ? t.amount : '',
@@ -345,7 +287,7 @@ function _xlCategoriesSheet(d) {
 
 function _xlMonthlySheet(d) {
   const header = ['חודש', 'הכנסות', 'הוצאות (ברוטו)', 'החזרים', 'נטו']
-  const rows = d.monthly.map(m => [_xlDate(m.month + '-01'), m.income, m.expense, m.refund, m.net])
+  const rows = d.monthly.map(m => [_xlDate(m.month + '-01'), m.income, m.expenses, m.refunds, m.net])
   const totals = ['סה"כ', d.income, d.expenses, d.refunds, d.net]
   const ws = _xl().utils.aoa_to_sheet([header, ...rows, totals], { cellDates: true })
   const totalRow = rows.length + 1
@@ -412,9 +354,9 @@ function printReport() {
   const d = _reportData()
   const f = v => formatCurrency(v)
   const pct = (v, tot) => (tot > 0 ? Math.round((v / tot) * 100) + '%' : '—')
-  const savingsRate = Math.round(_reportSavingsRate(d) * 100)
-  const taxRefund = (d.incRows.find(r => r.id === 'cat_taxback') || {}).total || 0
-  const generated = new Date().toLocaleDateString('he-IL')
+  const savingsRate = Math.round(d.savingsRate * 100)
+  const taxRefund = (d.incRows.find(r => r.catId === 'cat_taxback') || {}).total || 0
+  const generated = formatDate(_iso(new Date()))
 
   const expRowsHTML = d.expRows.map(r =>
     `<tr><td>${escHtml(r.name)}</td><td class="num">${f(r.total)}</td><td class="num">${pct(r.total, d.expBreakdownTotal)}</td><td class="num">${r.count}</td></tr>`).join('')
@@ -423,14 +365,14 @@ function printReport() {
   const refRowsHTML = d.refundRows.map(r =>
     `<tr><td>${escHtml(r.name)}</td><td class="num">${f(r.total)}</td><td class="num">${r.count}</td></tr>`).join('')
   const plRowsHTML = d.monthly.map(m =>
-    `<tr><td>${m.month}</td><td class="num">${f(m.income)}</td><td class="num">${f(m.expense)}</td><td class="num">${f(m.refund)}</td><td class="num">${f(m.net)}</td></tr>`).join('')
+    `<tr><td>${formatMonth(m.month)}</td><td class="num">${f(m.income)}</td><td class="num">${f(m.expenses)}</td><td class="num">${f(m.refunds)}</td><td class="num">${f(m.net)}</td></tr>`).join('')
 
   const kpis = [
     ['הכנסות', f(d.income)],
     ['הוצאות (ברוטו)', f(d.expenses)],
   ]
   if (d.refunds > 0) kpis.push(['החזרים', f(d.refunds)])
-  kpis.push(['נטו', f(d.net)], ['שיעור חיסכון', savingsRate + '%'])
+  kpis.push(['נטו', f(d.net)], ['אחוז חיסכון', savingsRate + '%'])
 
   const refundsBlock = d.refundBreakdownTotal > 0
     ? _reportBlock('החזרים לפי קטגוריה', `

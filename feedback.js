@@ -14,33 +14,38 @@ function saveFeedback(list) { DB.set('finFeedback', list) }
 function getGithubToken() { return DB.get('finGithubToken', '') }
 function getGithubRepo() { return DB.get('finGithubRepo', 'lironcon2015-prog/homebudget') }
 
-function saveGithubConfig() {
-  const token = (document.getElementById('ghToken')?.value || '').trim()
-  const repo = (document.getElementById('ghRepo')?.value || '').trim()
-  DB.set('finGithubToken', token)
-  DB.set('finGithubRepo', repo)
-  toast('החיבור ל-GitHub נשמר', { type: 'success' })
-  loadGithubConfig()
+async function saveGithubConfig() {
+  DB.set('finGithubToken', document.getElementById('ghToken').value.trim())
+  DB.set('finGithubRepo', document.getElementById('ghRepo').value.trim())
+  await loadGithubConfig()
 }
 
-function loadGithubConfig() {
-  const t = document.getElementById('ghToken')
-  const r = document.getElementById('ghRepo')
-  const s = document.getElementById('ghStatus')
-  if (r) r.value = getGithubRepo()
-  if (t) t.value = getGithubToken()
-  if (s) {
-    const on = !!getGithubToken() && !!getGithubRepo()
-    s.textContent = on ? '✓ מחובר — באגים/רעיונות ייפתחו כ-issues' : 'לא מחובר — שמירה מקומית בלבד'
-    s.style.color = on ? 'var(--income)' : 'var(--text-muted)'
-  }
+// Reports in a public repository are public too, so whether it is one is worth
+// asking GitHub. The answer is kept with the name it was given for.
+const _PRIVATE_REPO_KEY = 'githubPrivateRepo'
+function _reportsArePrivate() { return localStorage.getItem(_PRIVATE_REPO_KEY) === getGithubRepo() }
+
+async function loadGithubConfig() {
+  document.getElementById('ghRepo').value = getGithubRepo()
+  document.getElementById('ghToken').value = getGithubToken()
+  const repo = getGithubRepo()
+  if (!getGithubToken() || !repo) { _settingsMsg('ghStatus', 'אין חיבור. מה שנרשם נשמר רק באפליקציה'); return }
+  _settingsMsg('ghStatus', 'בודק…')
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}`, { headers: { 'Authorization': 'Bearer ' + getGithubToken(), 'Accept': 'application/vnd.github+json' } })
+    if (!res.ok) { _settingsMsg('ghStatus', res.status === 401 ? 'GitHub לא מקבל את המפתח' : 'המאגר לא נמצא, או שלמפתח אין גישה אליו', false); return }
+    const isPrivate = (await res.json()).private === true
+    if (isPrivate) localStorage.setItem(_PRIVATE_REPO_KEY, repo)
+    else localStorage.removeItem(_PRIVATE_REPO_KEY)
+    _settingsMsg('ghStatus', isPrivate ? '✓ מחובר למאגר פרטי' : 'מחובר למאגר ציבורי: כל אחד יכול לקרוא את הדיווחים', isPrivate)
+  } catch { _settingsMsg('ghStatus', 'אין חיבור ל-GitHub כרגע', false) }
 }
 
 async function createGithubIssue(item) {
   const token = getGithubToken(), repo = getGithubRepo()
   if (!token || !repo) return null
   const labels = ['user-feedback', item.type === 'bug' ? 'bug' : 'enhancement']
-  const body = `${item.text || ''}\n\n---\n- סוג: ${item.type === 'bug' ? 'באג' : 'רעיון'}\n- מסך: ${item.screen}\n- גרסה: ${item.appVersion}\n- נוצר: ${new Date(item.createdAt).toLocaleString('he-IL')}`
+  const body = `${item.text || ''}\n\n---\n- סוג: ${item.type === 'bug' ? 'באג' : 'רעיון'}\n- מסך: ${item.screen}\n- גרסה: ${item.appVersion}\n- נוצר: ${formatDateTime(item.createdAt)}`
   const res = await fetch(`https://api.github.com/repos/${repo}/issues`, {
     method: 'POST',
     headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
@@ -61,12 +66,11 @@ function _markFeedbackSynced(id, issue) {
 async function syncFeedbackItem(id) {
   const it = getFeedback().find(x => x.id === id)
   if (!it) return
-  if (!getGithubToken()) { toast('לא הוגדר חיבור ל-GitHub', { type: 'error' }); return }
   try {
     const issue = await createGithubIssue(it)
-    if (issue) { _markFeedbackSynced(id, issue); toast(`נפתח issue #${issue.number}`, { type: 'success' }); renderFeedbackList() }
+    if (issue) { _markFeedbackSynced(id, issue); toast('נשלח ל-GitHub', { type: 'success' }); renderFeedbackList() }
   } catch (e) {
-    toast('שליחה ל-GitHub נכשלה: ' + e.message, { type: 'error' })
+    toast(`השליחה ל-GitHub נכשלה (${e.message})`, { type: 'error' })
   }
 }
 
@@ -85,58 +89,25 @@ function mountFeedbackButtons() {
 }
 document.addEventListener('DOMContentLoaded', mountFeedbackButtons)
 
-// Best-effort label of the screen the user is currently on (for context).
-function _currentScreenLabel() {
-  const map = { dashboard: 'לוח בקרה', transactions: 'עסקאות', import: 'ייבוא', analysis: 'ניתוח', recurring: 'קבועות', budget: 'תקציב', property: 'משכנתא ונכס', settings: 'הגדרות' }
-  const s = (typeof _currentScreen !== 'undefined' && _currentScreen) || (location.hash || '').slice(1) || 'dashboard'
-  return map[s] || s
-}
-
-function openFeedbackModal(type) {
-  const isBug = type === 'bug'
-  const overlay = document.createElement('div')
-  overlay.className = 'modal-overlay open'
-  overlay.style.zIndex = '1200'
-  overlay.innerHTML = `
-    <div class="modal-box" style="width:min(460px,95vw)" role="dialog" aria-modal="true">
-      <div class="modal-header"><h3>${isBug ? 'דיווח על באג' : 'הצעת רעיון לפיתוח'}</h3><button class="modal-close" type="button" data-x>✕</button></div>
-      <div class="modal-row"><label class="form-label">כותרת קצרה</label><input id="fbTitle" placeholder="${isBug ? 'מה לא עבד?' : 'מה תרצה להוסיף?'}"></div>
-      <div class="modal-row"><label class="form-label">פירוט</label><textarea id="fbText" rows="4" style="resize:vertical" placeholder="${isBug ? 'תיאור הבאג: מה עשית, מה ציפית שיקרה, ומה קרה בפועל.' : 'תיאור הרעיון והערך שהוא מוסיף.'}"></textarea></div>
-      <div style="font-size:.75rem;color:var(--text-muted);margin-bottom:1rem">נשמר אוטומטית עם המסך הנוכחי (${_currentScreenLabel()}), הגרסה והתאריך.</div>
-      <div style="display:flex;gap:.6rem;justify-content:flex-end">
-        <button class="btn-ghost" type="button" data-x>ביטול</button>
-        <button class="btn-primary" type="button" data-save>שמירה</button>
-      </div>
-    </div>`
-  const close = () => overlay.remove()
-  overlay.addEventListener('click', e => {
-    if (e.target === overlay || e.target.closest('[data-x]')) return close()
-    if (e.target.closest('[data-save]')) {
-      const title = (overlay.querySelector('#fbTitle').value || '').trim()
-      const text = (overlay.querySelector('#fbText').value || '').trim()
-      if (!title && !text) { toast('כתוב כותרת או פירוט', { type: 'error' }); return }
-      const item = {
-        id: genId(), type, title, text,
-        screen: _currentScreenLabel(),
-        appVersion: typeof APP_VERSION !== 'undefined' ? APP_VERSION : '',
-        createdAt: Date.now(), status: 'open',
-      }
-      const list = getFeedback()
-      list.push(item)
-      saveFeedback(list)
-      close()
-      toast(isBug ? 'הבאג נשמר' : 'הרעיון נשמר', { type: 'success' })
-      if (document.getElementById('feedbackList')) renderFeedbackList()
-      // Best-effort GitHub sync (non-blocking; local copy already saved).
-      if (getGithubToken()) {
-        createGithubIssue(item)
-          .then(issue => { if (issue) { _markFeedbackSynced(item.id, issue); toast(`נפתח issue #${issue.number} ב-GitHub`, { type: 'success' }); if (document.getElementById('feedbackList')) renderFeedbackList() } })
-          .catch(err => toast('שמור מקומית; שליחה ל-GitHub נכשלה (' + err.message + ')', { type: 'error', duration: 5000 }))
-      }
-    }
+async function openFeedbackModal(type) {
+  const isBug = type === 'bug', screen = SCREEN_NAMES[_currentScreen]
+  const sent = !getGithubToken() ? '' : _reportsArePrivate() ? ' הדיווח נשלח גם ל-GitHub.'
+    : ' <b>הדיווח נפתח גם במאגר ציבורי ב-GitHub, וכל אחד יכול לקרוא אותו. בלי שמות, סכומים או פרטי חשבון.</b>'
+  const v = await formDialog({
+    title: isBug ? 'דיווח על באג' : 'רעיון לשיפור',
+    fields: [
+      { key: 'title', label: 'בקצרה', placeholder: isBug ? 'מה לא עבד?' : 'מה כדאי להוסיף או לשנות?' },
+      { key: 'text', label: 'פירוט', type: 'area', placeholder: isBug ? 'מה נעשה, מה היה אמור לקרות ומה קרה' : 'במה זה יעזור',
+        hint: `נשמרים גם שם המסך (${screen}) ומספר הגרסה.${sent}` },
+    ],
+    check: x => x.title || x.text ? '' : 'צריך לכתוב לפחות באחד השדות',
   })
-  document.body.appendChild(overlay)
-  overlay.querySelector('#fbTitle').focus()
+  if (!v) return
+  const item = { id: genId(), type, title: v.title, text: v.text, screen, appVersion: APP_VERSION, createdAt: Date.now(), status: 'open' }
+  saveFeedback([...getFeedback(), item])
+  renderFeedbackList()
+  toast(isBug ? 'הבאג נשמר' : 'הרעיון נשמר', { type: 'success' })
+  if (getGithubToken()) syncFeedbackItem(item.id)   // the copy here is already saved
 }
 
 // ===== SETTINGS TAB: review list =====
@@ -149,70 +120,51 @@ function toggleFeedbackStatus(id) {
   renderFeedbackList()
 }
 function deleteFeedbackItem(id) {
-  saveFeedback(getFeedback().filter(x => x.id !== id))
+  const undo = undoable(['finFeedback'], () => saveFeedback(getFeedback().filter(x => x.id !== id)))
   renderFeedbackList()
+  toast('נמחק', { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
+const _fbDate = ts => formatDate(_iso(new Date(ts)))
 
 function _feedbackDigest() {
   const list = getFeedback()
   if (list.length === 0) return ''
-  const fmt = ts => new Date(ts).toLocaleDateString('he-IL')
   const block = (label, type) => {
     const items = list.filter(x => x.type === type)
     if (items.length === 0) return ''
-    const lines = items.map(x => `- [${x.status === 'done' ? 'x' : ' '}] ${x.title || '(ללא כותרת)'}${x.text ? ' — ' + x.text : ''}  _(מסך: ${x.screen}, גרסה: ${x.appVersion}, ${fmt(x.createdAt)})_`).join('\n')
+    const lines = items.map(x => `- [${x.status === 'done' ? 'x' : ' '}] ${x.title || '(ללא כותרת)'}${x.text ? ' — ' + x.text : ''}  _(מסך: ${x.screen}, גרסה: ${x.appVersion}, ${_fbDate(x.createdAt)})_`).join('\n')
     return `## ${label} (${items.length})\n${lines}`
   }
   return [block('באגים', 'bug'), block('רעיונות', 'idea')].filter(Boolean).join('\n\n')
 }
 
 function copyAllFeedback() {
-  const digest = _feedbackDigest()
-  if (!digest) { toast('אין משוב לייצוא', { type: 'info' }); return }
-  navigator.clipboard.writeText(digest)
-    .then(() => toast('הועתק ללוח — אפשר להדביק לקלוד', { type: 'success' }))
+  navigator.clipboard.writeText(_feedbackDigest())
+    .then(() => toast('הועתק', { type: 'success' }))
     .catch(() => toast('ההעתקה נכשלה', { type: 'error' }))
 }
 
 function renderFeedbackList() {
-  const el = document.getElementById('feedbackList')
-  if (!el) return
   const list = getFeedback().slice().sort((a, b) => b.createdAt - a.createdAt)
   const open = list.filter(x => x.status !== 'done').length
-  const fmt = ts => new Date(ts).toLocaleDateString('he-IL')
-
-  const ghOn = !!getGithubToken()
-  const card = x => {
-    const isBug = x.type === 'bug'
-    const syncBadge = x.issueNumber
-      ? `<a href="${x.issueUrl}" target="_blank" class="fb-sync fb-sync-ok" title="נפתח ב-GitHub">#${x.issueNumber} ↗</a>`
-      : (ghOn ? `<button class="fb-sync fb-sync-retry" onclick="syncFeedbackItem('${x.id}')" title="שלח ל-GitHub">טרם נשלח · שלח</button>` : '')
-    return `
+  const sent = x => x.issueNumber
+    ? `<a class="card-link" href="${escAttr(x.issueUrl)}" target="_blank" rel="noopener">ב-GitHub ↗</a>`
+    : getGithubToken() ? `<button type="button" class="card-link" data-key="s${x.id}" onclick="syncFeedbackItem('${x.id}')">לא נשלח ל-GitHub. שליחה</button>` : ''
+  _fillList('feedbackList', !list.length ? '' : `
+    <div class="fb-toolbar">
+      <span>${open ? countOf(open, 'אחד פתוח', 'פתוחים') : 'הכול טופל'}${open < list.length ? `, מתוך ${list.length}` : ''}</span>
+      <button class="btn-ghost btn-sm" onclick="copyAllFeedback()">העתקת הכול ל-Claude</button>
+    </div>
+    ${list.map(x => `
       <div class="fb-item ${x.status === 'done' ? 'fb-item-done' : ''}">
         <div class="fb-item-main">
-          <div class="fb-item-title">${uiIcon(isBug ? 'bug' : 'lightbulb', 14)} ${escHtml(x.title || '(ללא כותרת)')} ${syncBadge}</div>
-          ${x.text ? `<div class="fb-item-text">${escHtml(x.text)}</div>` : ''}
-          <div class="fb-item-meta">${escHtml(x.screen)} · גרסה ${escHtml(x.appVersion || '—')} · ${fmt(x.createdAt)}</div>
+          <div class="fb-item-title">${uiIcon(x.type === 'bug' ? 'bug' : 'lightbulb', 14, undefined, x.type === 'bug' ? 'באג' : 'רעיון')} ${escHtml(x.title || x.text.split('\n')[0])}</div>
+          ${x.title && x.text ? `<div class="fb-item-text">${escHtml(x.text)}</div>` : ''}
+          <div class="fb-item-meta">${[escHtml(x.screen), x.appVersion ? `גרסה ${escHtml(x.appVersion)}` : '', _fbDate(x.createdAt), sent(x)].filter(Boolean).join(' · ')}</div>
         </div>
         <div class="fb-item-actions">
-          <button class="btn-ghost" style="font-size:.75rem;padding:.3rem .6rem" onclick="toggleFeedbackStatus('${x.id}')">${x.status === 'done' ? 'פתח מחדש' : 'סמן כטופל'}</button>
-          <button class="btn-ghost" style="font-size:.75rem;padding:.3rem .55rem;color:var(--expense)" onclick="deleteFeedbackItem('${x.id}')" title="מחק" aria-label="מחק">${uiIcon('trash', 14)}</button>
+          <button class="btn-ghost btn-sm" data-key="d${x.id}" onclick="toggleFeedbackStatus('${x.id}')">${x.status === 'done' ? 'פתיחה מחדש' : 'טופל'}</button>
+          <button class="btn-ghost btn-sm" onclick="deleteFeedbackItem('${x.id}')" aria-label="מחיקה" title="מחיקה">${uiIcon('trash', 14)}</button>
         </div>
-      </div>`
-  }
-
-  if (list.length === 0) {
-    el.innerHTML = emptyStateHTML({
-      icon: uiIcon('message', 30, 'var(--text-muted)'),
-      title: 'אין משוב עדיין',
-      text: 'השתמש בכפתורי הבאג והרעיון שבראש כל מסך כדי לתעד באגים ורעיונות תוך כדי שימוש.',
-    })
-    return
-  }
-  el.innerHTML = `
-    <div class="fb-toolbar">
-      <span style="color:var(--text-muted);font-size:.85rem">${list.length} פריטים · ${open} פתוחים</span>
-      <button class="btn-primary" style="font-size:.8rem;padding:.4rem .8rem" onclick="copyAllFeedback()">העתק הכל ל-Claude</button>
-    </div>
-    <div class="fb-list">${list.map(card).join('')}</div>`
+      </div>`).join('')}`, 'עוד לא נרשם כלום.')
 }

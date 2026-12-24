@@ -17,26 +17,29 @@ function M_renderTransactions() {
 
   host.innerHTML = `
     ${(typeof _txBackBarHTML === 'function') ? _txBackBarHTML() : ''}
-    ${M_topbar('עסקאות', `
-      <button class="m-iconbtn" onclick="runAutoCategorize()" title="סווג אוטומטית" aria-label="סווג אוטומטית">${uiIcon('refresh', 17)}</button>
-      <button class="m-iconbtn m-iconbtn-ai" onclick="runGeminiCategorize()" title="סווג עם AI" aria-label="סווג עם AI">${uiIcon('sparkles', 17)}</button>
+    ${M_topbar(SCREEN_NAMES.transactions, `
+      <button class="m-iconbtn" onclick="runAutoCategorize()" title="סיווג אוטומטי" aria-label="סיווג אוטומטי">${uiIcon('refresh', 17)}</button>
+      <button class="m-iconbtn m-iconbtn-ai" onclick="runGeminiCategorize()" title="סיווג עם AI" aria-label="סיווג עם AI">${uiIcon('sparkles', 17)}</button>
     `)}
     <div id="mtxPeriod" class="m-period"></div>
 
     <div class="m-search-row">
       <div class="m-search"><span>${uiIcon('search', 15)}</span>
-        <input id="txSearch" placeholder="חיפוש ספק או תיאור…" oninput="M_txReset()">
+        <input id="txSearch" type="search" placeholder="חיפוש ספק, הערה או סכום" aria-label="חיפוש עסקאות" oninput="M_txReset()">
       </div>
-      <button class="m-filter-btn" id="mTxFilterBtn" onclick="M_openTxFilters()" aria-label="מסננים">${uiIcon('gear', 16)}</button>
+      <button class="m-filter-btn" id="mTxFilterBtn" onclick="M_openTxFilters()" aria-label="סינון">${uiIcon('filter', 17)}</button>
     </div>
 
     <div class="m-typechips" id="mTxTypeChips">
-      ${[['all', 'הכל'], ['expense', 'הוצאות'], ['income', 'הכנסות'], ['uncategorized', 'לא מסווג']]
+      ${[['all', 'הכל'], ['expense', 'הוצאות'], ['income', 'הכנסות'], ['refund', 'החזרים'], ['uncategorized', 'ללא קטגוריה']]
         .map(([v, l]) => `<button class="m-chip-btn" data-type="${v}" onclick="M_setTxType('${v}')">${l}</button>`).join('')}
     </div>
 
-    <div id="txSelectToolbar" class="m-select-toolbar"></div>
-    <div id="txSummary" class="m-tx-summary"></div>
+    <div id="txSummary" class="m-tx-sums"></div>
+    <div class="m-tx-head">
+      <span id="mTxCount" class="m-muted"></span>
+      <div id="txSelectToolbar" class="tx-select-toolbar"></div>
+    </div>
     <div id="txTable" class="m-tx-card m-card"></div>
     <div id="txPagination" class="m-pagination"></div>
 
@@ -46,7 +49,7 @@ function M_renderTransactions() {
       <select id="txTypeFilter" class="m-hidden-input">
         <option value="all">הכל</option><option value="income">הכנסות</option>
         <option value="expense">הוצאות</option><option value="transfer">העברות</option>
-        <option value="refund">החזרים</option><option value="uncategorized">לא מסווג</option>
+        <option value="refund">החזרים</option><option value="uncategorized">ללא קטגוריה</option>
       </select>
       <label class="form-label">חשבון</label>
       <select id="txAccountFilter" onchange="M_txReset()"></select>
@@ -69,7 +72,6 @@ function M_renderTransactions() {
   _buildTxFlowFilter()
   M_syncTypeChips()
   _drawTxTable()
-  if (typeof M_syncTabs === 'function') M_syncTabs('transactions')
   if (typeof M_repaintSync === 'function') M_repaintSync()
 }
 
@@ -98,7 +100,7 @@ function M_syncTypeChips() {
     + (document.getElementById('txInstallmentFilter')?.checked ? 1 : 0)
     + (document.getElementById('txStandingOrderFilter')?.checked ? 1 : 0)
   const btn = document.getElementById('mTxFilterBtn')
-  if (btn) { btn.classList.toggle('has-active', n > 0); btn.innerHTML = uiIcon('gear', 16) + (n > 0 ? ` ${n}` : '') }
+  if (btn) { btn.classList.toggle('has-active', n > 0); btn.innerHTML = uiIcon('filter', 17) + (n > 0 ? ` ${n}` : '') }
 }
 
 // Mobile redraw — replaces desktop _drawTxTable via the mobile guard.
@@ -120,57 +122,57 @@ function M_drawTxList() {
 
   const sum = document.getElementById('txSummary')
   if (sum) sum.innerHTML = `
-    <div class="m-sum-chip"><span class="m-muted">${filtered.length} עסקאות</span></div>
-    <div class="m-sum-chip"><span class="pos">${formatCurrency(totalInc, { sign: true })}</span></div>
-    <div class="m-sum-chip"><span class="neg">${formatCurrency(-totalExp)}</span></div>
-    <div class="m-sum-chip"><span class="${net >= 0 ? 'pos' : 'neg'}">נטו ${formatCurrency(net)}</span></div>`
+    <div><span>הכנסות</span><b class="pos">${formatCurrency(totalInc, { sign: true })}</b></div>
+    <div><span>הוצאות</span><b class="neg">${formatCurrency(-totalExp)}</b></div>
+    <div><span>נטו</span><b class="${net >= 0 ? 'pos' : 'neg'}">${formatCurrency(net)}</b></div>`
+  const count = document.getElementById('mTxCount')
+  if (count) count.textContent = countOf(filtered.length, 'עסקה אחת', 'עסקאות')
 
   _renderTxSelectToolbar(filtered.length)
 
   const list = document.getElementById('txTable')
   if (!list) return
   if (filtered.length === 0) {
-    list.innerHTML = emptyStateHTML({
-      icon: uiIcon('receipt', 30, 'var(--text-muted)'), title: 'אין עסקאות להצגה',
-      text: 'ייבא דוח או הוסף עסקה ידנית. אם הגדרת סינון — נסה לנקות אותו.',
-      actions: [{ label: 'הוסף עסקה', onclick: 'addManualTransaction()', primary: true }, { label: 'ייבוא קובץ', onclick: "navigate('import')" }],
-    })
+    list.innerHTML = _txEmptyHTML()
     document.getElementById('txPagination').innerHTML = ''
     return
   }
   const shown = filtered.slice(0, M_txLimit)
-  list.innerHTML = shown.map(tx => M_txListRow(tx)).join('')
+  list.innerHTML = shown.map(tx => M_txListRow(tx, accountId)).join('')
   M_wireTxCardSwipe()
 
   const pag = document.getElementById('txPagination')
   if (pag) pag.innerHTML = filtered.length > M_txLimit
-    ? `<button class="m-loadmore" onclick="M_txLimit+=30;_drawTxTable()">טען עוד (${filtered.length - M_txLimit})</button>`
+    ? `<button class="m-loadmore" onclick="M_txLimit+=30;_drawTxTable()">עוד עסקאות (${filtered.length - M_txLimit})</button>`
     : ''
 }
 
-function M_txListRow(tx) {
+function M_txListRow(tx, accountId = '') {
   const checkbox = _txSelectMode
-    ? `<input type="checkbox" class="m-tx-check" ${_txSelected.has(tx.id) ? 'checked' : ''} onclick="event.stopPropagation();toggleTxSelected('${tx.id}')">`
+    ? `<input type="checkbox" class="m-tx-check" aria-label="בחירה" ${_txSelected.has(tx.id) ? 'checked' : ''} onclick="event.stopPropagation();toggleTxSelected('${tx.id}')">`
     : ''
   // badges (installment / standing order / recurring group) — compact
   let badges = ''
   if (tx.installmentCurrent && tx.installmentTotal) badges += `<span class="m-badge">${uiIcon('card', 11)} ${tx.installmentCurrent}/${tx.installmentTotal}</span>`
   if (tx.standingOrder) badges += `<span class="m-badge" title="הוראת קבע">${uiIcon('pin', 11)}</span>`
   if (typeof ccLumpNeedsLink === 'function' && ccLumpNeedsLink(tx, _mCcDetail)) {
-    badges += `<span class="m-badge" title="נראית כתשלום מרוכז לכרטיס אשראי, אבל לא זוהה לאיזה כרטיס — ולכן היא מוצגת. פתח את העסקה כדי לקשר אותה.">${uiIcon('link', 11)} לא מקושר</span>`
+    badges += `<span class="m-badge" title="נראית כתשלום מרוכז לכרטיס אשראי, אבל לא זוהה לאיזה כרטיס, ולכן היא מוצגת. אפשר לקשר אותה בחלון העסקה.">${uiIcon('link', 11)} לא מקושר</span>`
   }
   const cat = getCategoryById(tx.categoryId)
   const isNonCounted = tx.type === 'transfer'
-  const cls = isNonCounted ? 'm-muted' : (tx.type === 'refund' && tx.amount > 0) ? 'ref' : (tx.amount > 0 ? 'pos' : 'neg')
+  // Seen from the other account, a card payment or a deposit is money coming in.
+  const amount = _txViewAmount(tx, accountId)
+  const cls = isNonCounted ? 'm-muted' : (tx.type === 'refund' && tx.amount > 0) ? 'ref' : (amount > 0 ? 'pos' : 'neg')
+  if (tx.type === 'transfer') badges += `<span class="m-badge">${txTypeLabel(tx)}</span>`
   const name = escHtml(resolveVendor(tx.vendor, tx.amount, getTxAliasDay(tx)) || tx.description || '—')
   const avatar = (typeof UK_vendorAvatar === 'function') ? UK_vendorAvatar(tx, { size: 42 }) : `<div class="tx-avatar">${uiIcon('file', 18)}</div>`
   return `<div class="m-tx-row" data-id="${tx.id}" onclick="openEditModal('${tx.id}')">
     ${checkbox}${avatar}
     <div class="m-tx-mid">
       <div class="m-tx-name">${name} ${badges}</div>
-      <div class="m-tx-sub" onclick="event.stopPropagation();openTxCategoryPicker('${tx.id}')">${formatDate(tx.date)} · ${cat ? escHtml(cat.name) + ' ▾' : '+ סווג'}</div>
+      <div class="m-tx-sub" onclick="event.stopPropagation();openTxCategoryPicker('${tx.id}')">${formatDate(tx.date)} · ${cat ? escHtml(cat.name) + ' ▾' : '+ בחירת קטגוריה'}</div>
     </div>
-    <div class="m-tx-amt ${cls}">${formatCurrency(tx.amount, { sign: true })}</div>
+    <div class="m-tx-amt ${cls}">${formatCurrency(amount, { sign: true })}</div>
   </div>`
 }
 
@@ -201,7 +203,7 @@ function M_openTxFilters() {
       <select class="m-filter-select" onchange="M_filterSet('txAccountFilter',this.value)">${accSel ? accSel.innerHTML : ''}</select>
       <label class="m-filter-label">קטגוריה</label>
       <select class="m-filter-select" onchange="M_filterSet('txCategoryFilter',this.value)">${catSel ? catSel.innerHTML : ''}</select>
-      ${hasFlow ? `<label class="m-filter-label">תזרים חיסכון/השקעות</label>
+      ${hasFlow ? `<label class="m-filter-label">העברות לחיסכון ולהשקעות</label>
       <select class="m-filter-select" onchange="M_filterSet('txFlowFilter',this.value)">${flowSel.innerHTML}</select>` : ''}
       <label class="m-filter-label">טווח סכום (₪)</label>
       <div class="m-amt-range">
@@ -215,7 +217,7 @@ function M_openTxFilters() {
     title: 'סינון',
     content: html,
     actions: [
-      { label: 'נקה הכל', onClick: () => { M_clearTxFilters() } },
+      { label: 'ניקוי הסינון', onClick: () => { clearTxFilters() } },
       { label: 'הצג תוצאות', primary: true },
     ],
   })
@@ -224,13 +226,3 @@ function M_openTxFilters() {
 function M_filterSet(id, v) { const el = document.getElementById(id); if (el) el.value = v; M_txReset() }
 function M_filterChk(id, c) { const el = document.getElementById(id); if (el) el.checked = c; M_txReset() }
 
-function M_clearTxFilters() {
-  ;['txAccountFilter', 'txCategoryFilter', 'txFlowFilter', 'txAmountMin', 'txAmountMax'].forEach(id => {
-    const el = document.getElementById(id); if (el) el.value = ''
-  })
-  ;['txInstallmentFilter', 'txStandingOrderFilter'].forEach(id => {
-    const el = document.getElementById(id); if (el) el.checked = false
-  })
-  const t = document.getElementById('txTypeFilter'); if (t) t.value = 'all'
-  M_txReset()
-}

@@ -1258,7 +1258,7 @@ function _renderDrillModal() {
   const heroCat = curEntry.categoryId && typeof getCategoryById === 'function' ? getCategoryById(curEntry.categoryId) : null
   const drillHero = (typeof v2ModalHero === 'function' && curEntry.key) ? v2ModalHero({
     icon: heroCat ? (catIconHTML(heroCat, 20) || '↻') : '↻',
-    tileBg: heroCat ? heroCat.color + '22' : 'rgba(79,139,255,.13)',
+    tileBg: heroCat ? heroCat.color + '22' : 'var(--accent-dim)',
     name: escHtml(vendor),
     meta: `${curEntry.cadenceLabel || ''}${curEntry.nextExpected ? ' · הבא ' + formatDate(curEntry.nextExpected) : ''}${curEntry.occurrences ? ' · ' + curEntry.occurrences + ' מופעים' : ''}`,
     amountHtml: `${formatCurrency(curEntry.smoothedMonthly || 0, { sign: true })}<small style="font-size:.7rem;color:var(--text-muted);font-weight:500">/ח׳</small>`,

@@ -33,7 +33,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
   <link rel="shortcut icon" href="icons/favicon.ico">
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
-  <meta name="theme-color" content="#0a0e1a">
+  <meta name="theme-color" content="#060608">
   <!-- Libraries and font are kept in the app (vendor/README.md). The spreadsheet
        ones are large and rarely needed: ui.js loads them on first use. -->
   <link rel="preload" href="vendor/heebo-hebrew.woff2" as="font" type="font/woff2" crossorigin>
@@ -57,23 +57,23 @@
 
 <!-- Mobile Bottom Tab Bar (mobile only — primary navigation) -->
 <nav class="bottom-nav" aria-label="תפריט תחתון">
-  <a class="bnav-item" data-screen="dashboard" onclick="navigate('dashboard')">
+  <a class="bnav-item" href="#dashboard" data-screen="dashboard" onclick="navigate('dashboard')">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-    <span>בית</span>
+    <span>לוח בקרה</span>
   </a>
-  <a class="bnav-item" data-screen="transactions" onclick="navigate('transactions')">
+  <a class="bnav-item" href="#transactions" data-screen="transactions" onclick="navigate('transactions')">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="2"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg>
     <span>עסקאות</span>
   </a>
   <span class="bnav-spacer" aria-hidden="true"></span>
-  <a class="bnav-item" data-screen="analysis" onclick="navigate('analysis')">
+  <a class="bnav-item" href="#analysis" data-screen="analysis" onclick="navigate('analysis')">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
     <span>ניתוח</span>
   </a>
-  <a class="bnav-item m-more-tab" onclick="(typeof M_openMore==='function')?M_openMore():toggleMobileMenu()">
+  <button type="button" class="bnav-item m-more-tab" aria-haspopup="dialog" onclick="(typeof M_openMore==='function')?M_openMore():toggleMobileMenu()">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
     <span>עוד</span>
-  </a>
+  </button>
 </nav>
 
 <button class="fab" id="fab" aria-label="פעולה מהירה" onclick="UK_openFab()">＋</button>
@@ -93,42 +93,42 @@
     <kbd>⌘K</kbd>
   </button>
   <nav class="sidebar-nav">
-    <a class="nav-link" data-screen="dashboard" onclick="navigate('dashboard')">
+    <a class="nav-link" href="#dashboard" data-screen="dashboard" onclick="navigate('dashboard')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
       לוח בקרה
     </a>
-    <a class="nav-link" data-screen="transactions" onclick="navigate('transactions')">
+    <a class="nav-link" href="#transactions" data-screen="transactions" onclick="navigate('transactions')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="2"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg>
       עסקאות
     </a>
-    <a class="nav-link" data-screen="analysis" onclick="navigate('analysis')">
+    <a class="nav-link" href="#analysis" data-screen="analysis" onclick="navigate('analysis')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
       ניתוח
     </a>
-    <a class="nav-link" data-screen="recurring" onclick="navigate('recurring')">
+    <a class="nav-link" href="#recurring" data-screen="recurring" onclick="navigate('recurring')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10"/><path d="M20.49 15A9 9 0 015.64 18.36L1 14"/></svg>
       קבועות
     </a>
-    <a class="nav-link" data-screen="budget" onclick="navigate('budget')">
+    <a class="nav-link" href="#budget" data-screen="budget" onclick="navigate('budget')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
       תקציב
     </a>
-    <a class="nav-link" data-screen="property" onclick="navigate('property')">
+    <a class="nav-link" href="#property" data-screen="property" onclick="navigate('property')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12l9-9 9 9"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></svg>
-      משכנתא
+      משכנתא ונכס
     </a>
     <!-- Desktop only: on mobile the portfolio is its own installed app, so
          mobile.css hides this entry rather than leading into a second shell
          nested inside this one. -->
-    <a class="nav-link nav-link-desktop" data-screen="invest" onclick="navigate('invest')">
+    <a class="nav-link nav-link-desktop" href="#invest" data-screen="invest" onclick="navigate('invest')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-5 4 4 5-7"/><polyline points="14 9 17 9 17 12"/><line x1="3" y1="21" x2="21" y2="21"/></svg>
       השקעות ילדים
     </a>
-    <a class="nav-link" data-screen="import" onclick="navigate('import')">
+    <a class="nav-link" href="#import" data-screen="import" onclick="navigate('import')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-      ייבוא
+      ייבוא דוחות
     </a>
-    <a class="nav-link" data-screen="settings" onclick="navigate('settings')">
+    <a class="nav-link" href="#settings" data-screen="settings" onclick="navigate('settings')">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       הגדרות
     </a>
@@ -138,7 +138,7 @@
 <main class="main-content">
 
   <!-- DASHBOARD -->
-  <section class="screen" id="screen-dashboard">
+  <section class="screen stack" id="screen-dashboard">
     <div class="page-header">
       <h1 class="page-title">לוח בקרה</h1>
       <span class="page-subtitle" id="dashPeriodLabel"></span>
@@ -146,36 +146,33 @@
     </div>
     <div id="dashPeriodSelector"></div>
     <div id="dashStats"></div>
-    <div id="dashInsights"></div>
+    <div id="dashInsights" class="stack-inner"></div>
+    <div id="dashAnomalies"></div>
     <div class="two-col">
       <div class="card">
-        <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;gap:.5rem">
-          <span id="monthlyChartTitle">הכנסות מול הוצאות</span>
-          <button class="card-link" onclick="navigate('budget')">תקציב ›</button>
-        </div>
-        <div style="height:260px"><canvas id="monthlyChart"></canvas></div>
+        <div class="card-title" id="monthlyChartTitle">הכנסות מול הוצאות</div>
+        <div class="chart-box"><canvas id="monthlyChart"></canvas></div>
       </div>
       <div class="card">
         <div class="card-title">יתרות חשבונות</div>
         <div id="dashAccounts"></div>
       </div>
     </div>
-    <div id="dashAnomalies"></div>
-    <div class="two-col" style="margin-top:1.25rem">
+    <div class="two-col two-col-even">
       <div class="card">
-        <div class="card-title">תקציב מול בפועל – החודש</div>
-        <div id="dashBudget"></div>
-      </div>
-      <div class="card">
-        <div class="card-title">פירוט לפי קטגוריה</div>
+        <div class="card-title card-title-row">הוצאות לפי קטגוריה <button type="button" class="card-link" onclick="navigate('analysis')">ניתוח ›</button></div>
         <div id="catBreakdown"></div>
       </div>
+      <div class="card">
+        <div class="card-title card-title-row">תקציב החודש <button type="button" class="card-link" onclick="navigate('budget')">תקציב ›</button></div>
+        <div id="dashBudget"></div>
+      </div>
     </div>
-    <div class="card" style="margin-top:1.25rem" id="dashNonLiquidFlowsCard">
+    <div class="card" id="dashNonLiquidFlowsCard">
       <div id="dashNonLiquidFlows"></div>
     </div>
-    <div class="card" style="margin-top:1.25rem">
-      <div class="card-title">עסקאות אחרונות</div>
+    <div class="card">
+      <div class="card-title card-title-row">עסקאות אחרונות <button type="button" class="card-link" onclick="navigate('transactions')">כל העסקאות ›</button></div>
       <div id="recentTx"></div>
     </div>
   </section>
@@ -186,8 +183,8 @@
     <div class="page-header" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:.75rem">
       <h1 class="page-title">עסקאות</h1>
       <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-        <button class="btn-ghost" onclick="runAutoCategorize()">סווג אוטומטית</button>
-        <button class="btn-ghost" onclick="runGeminiCategorize()">סווג לא־מסווגים עם AI</button>
+        <button class="btn-ghost" onclick="runAutoCategorize()">סיווג אוטומטי</button>
+        <button class="btn-ghost" onclick="runGeminiCategorize()">סיווג עם AI</button>
         <button class="btn-primary" onclick="addManualTransaction()">+ עסקה חדשה</button>
       </div>
     </div>
@@ -198,9 +195,9 @@
           <span class="search-icon">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           </span>
-          <input id="txSearch" placeholder="חיפוש ספק..." oninput="_drawTxTable()">
+          <input id="txSearch" type="search" placeholder="חיפוש ספק, הערה או סכום" aria-label="חיפוש עסקאות" oninput="_txPage=0;_drawTxTable()">
         </div>
-        <select id="txTypeFilter" onchange="_txPage=0;_drawTxTable()">
+        <select id="txTypeFilter" aria-label="סוג" onchange="_txPage=0;_drawTxTable()">
           <option value="all">כל הסוגים</option>
           <option value="income">הכנסות</option>
           <option value="expense">הוצאות</option>
@@ -208,12 +205,15 @@
           <option value="refund">החזרים</option>
           <option value="uncategorized">ללא קטגוריה</option>
         </select>
-        <select id="txAccountFilter" onchange="_txPage=0;_drawTxTable()"></select>
-        <select id="txCategoryFilter" onchange="_txPage=0;_drawTxTable()"></select>
-        <select id="txFlowFilter" onchange="_txPage=0;_drawTxTable()"></select>
-        <button id="txAdvToggleBtn" class="btn-ghost tx-adv-toggle" type="button" onclick="toggleTxAdvFilters()">▼ אפשרויות סינון נוספות</button>
+        <select id="txAccountFilter" aria-label="חשבון" onchange="_txPage=0;_drawTxTable()"></select>
+        <select id="txCategoryFilter" aria-label="קטגוריה" onchange="_txPage=0;_drawTxTable()"></select>
+        <button id="txAdvToggleBtn" class="btn-ghost tx-adv-toggle" type="button" aria-controls="txAdvPanel" onclick="toggleTxAdvFilters()">סינון נוסף ▼</button>
       </div>
       <div id="txAdvPanel" class="tx-adv-panel" style="display:none">
+        <div class="tx-adv-group" id="txFlowGroup">
+          <label class="form-label" for="txFlowFilter">העברות לחיסכון ולהשקעות</label>
+          <select id="txFlowFilter" onchange="_onTxAdvChange()"></select>
+        </div>
         <div class="tx-adv-group">
           <label class="form-label" for="txAmountMin">סכום מ־ (₪)</label>
           <input id="txAmountMin" type="number" step="0.01" min="0" placeholder="ללא" oninput="_onTxAdvChange()">
@@ -227,12 +227,14 @@
           <label class="tx-adv-check"><input type="checkbox" id="txStandingOrderFilter" onchange="_onTxAdvChange()"> רק הוראות קבע</label>
         </div>
         <div class="tx-adv-actions">
-          <button type="button" class="btn-ghost" onclick="clearTxAdvFilters()">נקה סינונים נוספים</button>
+          <button type="button" class="btn-ghost" onclick="clearTxAdvFilters()">ניקוי</button>
         </div>
       </div>
-      <div class="tx-summary" id="txSummary"></div>
-      <div id="txSelectToolbar" class="tx-select-toolbar" style="display:flex;gap:.5rem;align-items:center;margin-bottom:.5rem;flex-wrap:wrap"></div>
-      <div id="txTable" style="overflow-x:auto;-webkit-overflow-scrolling:touch"></div>
+      <div class="tx-bar">
+        <div class="tx-summary" id="txSummary"></div>
+        <div id="txSelectToolbar" class="tx-select-toolbar"></div>
+      </div>
+      <div id="txTable" style="overflow-x:auto"></div>
       <div class="pagination" id="txPagination"></div>
     </div>
   </section>
@@ -325,76 +327,68 @@
   </section>
 
   <!-- ANALYSIS -->
-  <section class="screen" id="screen-analysis">
+  <section class="screen stack" id="screen-analysis">
     <div class="page-header">
-      <h1 class="page-title">ניתוח ותזרים</h1>
+      <h1 class="page-title">ניתוח</h1>
       <span class="page-subtitle" id="analysisPeriodLabel"></span>
     </div>
-    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1rem">
-      <button class="btn-ghost" onclick="exportExcel()" title="ייצוא נתוני התקופה ל-Excel">Excel</button>
-      <button class="btn-ghost" onclick="printReport()" title="דוח להדפסה / שמירה כ-PDF">דוח</button>
-      <button class="btn-ghost" onclick="openAnalysisExcludeModal()" title="בחן את התקופה בנטרול קטגוריות הוצאה (למשל חסכונות והשקעות)">נטרול קטגוריות</button>
-    </div>
     <div id="analysisPeriodSelector"></div>
-    <div id="analysisExcludeBanner"></div>
-    <div class="stat-grid" id="pnlStats"></div>
-
-    <div class="card" style="margin-bottom:1.25rem">
-      <div class="card-title">מגמת הכנסות והוצאות</div>
-      <div style="height:280px"><canvas id="trendChart"></canvas></div>
+    <div class="btn-row">
+      <button class="btn-ghost" onclick="openAnalysisExcludeModal()" title="להסתכל על התקופה בלי קטגוריות מסוימות, למשל חיסכון והשקעות">נטרול קטגוריות</button>
+      <button class="btn-ghost" onclick="exportExcel()">ייצוא לאקסל</button>
+      <button class="btn-ghost" onclick="printReport()">הדפסה או PDF</button>
     </div>
+    <div id="analysisExcludeBanner"></div>
+    <div class="bento-rail" id="pnlStats"></div>
 
-    <div class="two-col">
-      <div class="card">
-        <div class="card-title">הוצאות לפי קטגוריה</div>
-        <div style="height:280px"><canvas id="expensePieChart"></canvas></div>
-      </div>
-      <div class="card">
-        <div class="card-title">פירוט הוצאות</div>
+    <div class="card">
+      <div class="card-title">הוצאות לפי קטגוריה</div>
+      <div class="cat-split">
+        <div class="donut" id="expenseRing"><canvas id="expensePieChart"></canvas><div class="donut-mid"><span>סך הכול</span><strong id="expenseRingTotal"></strong></div></div>
         <div id="expenseBreakdown"></div>
       </div>
     </div>
-    <div class="card" style="margin-top:1.25rem">
-      <div class="card-title">פירוט הכנסות</div>
-      <div id="incomeBreakdown"></div>
+    <div class="card">
+      <div class="card-title">הכנסות מול הוצאות לפי חודש</div>
+      <div class="chart-box"><canvas id="trendChart"></canvas></div>
     </div>
-
-    <div class="card" style="margin-top:1.25rem">
-      <div class="card-title">דוח תזרים מזומנים</div>
-      <div id="cashFlowStatement"></div>
-    </div>
-
-    <div class="card" style="margin-top:1.25rem">
-      <div class="card-title">השוואה לשנה שעברה (YoY)</div>
-      <div id="yoyTable"></div>
-      <div style="height:200px;margin-top:1rem"><canvas id="yoyChart"></canvas></div>
-    </div>
-
-    <div class="card" style="margin-top:1.25rem">
-      <div class="card-title">Top 10 ספקים בתקופה</div>
-      <div id="topVendors"></div>
-    </div>
-
-    <div class="card" style="margin-top:1.25rem">
-      <div class="card-title">יועץ AI</div>
-      <div class="chat-messages" id="chatMessages">
-        <div class="chat-empty">שאל שאלה על הנתונים הפיננסיים שלך<br><small>לדוגמה: "מה הקטגוריה היקרה ביותר?"</small></div>
+    <div class="two-col two-col-even">
+      <div class="stack-inner">
+        <div class="card">
+          <div class="card-title">הכנסות לפי קטגוריה</div>
+          <div id="incomeBreakdown"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">תזרים מזומנים</div>
+          <div id="cashFlowStatement"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">השוואה לשנה הקודמת</div>
+          <div id="yoyTable"></div>
+          <div class="chart-box chart-box-low" id="yoyChartBox"><canvas id="yoyChart"></canvas></div>
+        </div>
       </div>
-      <div class="chat-input-row">
-        <input id="chatInput" placeholder="שאל שאלה..." onkeydown="if(event.key==='Enter')sendChat()">
-        <button class="btn-primary" onclick="sendChat()">שלח</button>
+      <div class="card">
+        <div class="card-title">הספקים הגדולים</div>
+        <div id="topVendors"></div>
       </div>
-      <label class="chat-deep-toggle" style="display:flex;align-items:center;gap:.4rem;margin-top:.5rem;font-size:.8rem;color:var(--text-muted);cursor:pointer">
-        <input type="checkbox" id="chatDeepMode" onchange="toggleChatDeep(this)" style="cursor:pointer">
-        ניתוח מעמיק (טווח ארוך יותר — צורך יותר טוקנים)
-      </label>
+    </div>
+
+    <div class="card">
+      <div class="card-title">שאלות על הנתונים</div>
+      <div class="chat-messages" id="chatMessages"><p class="empty-line">למשל: על מה הוצאתי יותר מהרגיל החודש?</p></div>
+      <form class="chat-input-row" onsubmit="event.preventDefault();sendChat()">
+        <input id="chatInput" placeholder="מה לבדוק?" aria-label="שאלה על הנתונים" autocomplete="off">
+        <button class="btn-primary">שליחה</button>
+      </form>
+      <label class="chat-deep"><input type="checkbox" onchange="toggleChatDeep(this)"> ניתוח מעמיק, על שנתיים אחורה (שולח יותר נתונים ל-Gemini)</label>
     </div>
   </section>
 
   <!-- RECURRING -->
   <section class="screen" id="screen-recurring">
     <div class="page-header">
-      <h1 class="page-title">הוצאות / הכנסות קבועות</h1>
+      <h1 class="page-title">קבועות</h1>
       <span class="page-subtitle">זוהה אוטומטית לפי דפוסי עסקאות חוזרות</span>
     </div>
     <div class="card">
@@ -406,11 +400,9 @@
   <section class="screen" id="screen-budget">
     <div class="page-header">
       <h1 class="page-title">תקציב</h1>
-      <span class="page-subtitle">תקציב חודשי לפי קטגוריה, כולל היסטוריה ותכנון קדימה</span>
+      <span class="page-subtitle">תקציב חודשי לפי קטגוריה</span>
     </div>
-    <div class="card">
-      <div id="budgetScreenBody"></div>
-    </div>
+    <div class="stack-inner" id="budgetScreenBody"></div>
   </section>
 
   <!-- PROPERTY / MORTGAGE -->
@@ -435,365 +427,253 @@
   <section class="screen" id="screen-settings">
     <div class="page-header">
       <h1 class="page-title">הגדרות</h1>
-      <div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">
-        <span id="appVersion" style="font-size:.75rem;color:var(--text-muted)"></span>
-        <button class="btn-ghost" id="updateCheckBtn" onclick="checkForUpdate()" style="padding:.35rem .75rem;font-size:.8rem">בדוק עדכון</button>
-        <button class="btn-ghost" onclick="forceResetAppCache()" style="padding:.35rem .75rem;font-size:.8rem" title="נקה את מטמון השירות (Service Worker + caches) וטען מחדש. שימושי כשהעדכון תקוע במובייל.">אפס מטמון</button>
-        <span id="updateCheckMsg" style="font-size:.8rem"></span>
-      </div>
     </div>
 
-    <div class="tabs-bar">
-      <button class="tab-btn active" onclick="switchTab('accounts',this)">חשבונות <span id="accCount"></span></button>
-      <button class="tab-btn" onclick="switchTab('categories',this)">קטגוריות</button>
-      <button class="tab-btn" onclick="switchTab('api',this)">מפתח API</button>
-      <button class="tab-btn" onclick="switchTab('prompt',this)">הנחיות AI</button>
-      <button class="tab-btn" onclick="switchTab('templates',this)">תבניות ייבוא</button>
-      <button class="tab-btn" onclick="switchTab('rules',this)">כללי סיווג</button>
-      <button class="tab-btn" onclick="switchTab('aliases',this)">איחוד ספקים</button>
-      <button class="tab-btn" onclick="switchTab('reconcile',this)">התאמת יתרות</button>
-      <button class="tab-btn" onclick="switchTab('data',this)">ניהול נתונים</button>
-      <button class="tab-btn" onclick="switchTab('backup',this)">גיבוי</button>
-      <button class="tab-btn" onclick="switchTab('appearance',this)">מראה</button>
-      <button class="tab-btn" onclick="switchTab('feedback',this)">משוב ורעיונות</button>
-    </div>
+    <div class="settings" id="settingsBody">
+      <nav class="settings-nav" id="settingsNav" aria-label="נושאים בהגדרות"></nav>
 
-    <div class="tab-panel" id="tab-appearance">
-      <div class="card" style="max-width:560px">
-        <div class="card-title">מראה</div>
-        <label class="form-label">ערכת נושא</label>
-        <div class="seg-control" id="themeSeg">
-          <button type="button" data-theme-mode="light" onclick="UK_setTheme('light')">בהיר</button>
-          <button type="button" data-theme-mode="dark" onclick="UK_setTheme('dark')">כהה</button>
-          <button type="button" data-theme-mode="system" onclick="UK_setTheme('system')">מערכת</button>
-        </div>
-        <label class="form-label" style="margin-top:1.1rem">צבע מערכת</label>
-        <div class="accent-swatches" id="accentSwatches">
-          <button type="button" data-accent="#3b82f6" style="--sw:#3b82f6" onclick="UK_setAccent('#3b82f6')" aria-label="כחול"></button>
-          <button type="button" data-accent="#8b5cf6" style="--sw:#8b5cf6" onclick="UK_setAccent('#8b5cf6')" aria-label="סגול"></button>
-          <button type="button" data-accent="#10b981" style="--sw:#10b981" onclick="UK_setAccent('#10b981')" aria-label="ירוק"></button>
-          <button type="button" data-accent="#f59e0b" style="--sw:#f59e0b" onclick="UK_setAccent('#f59e0b')" aria-label="כתום"></button>
-          <button type="button" data-accent="#ec4899" style="--sw:#ec4899" onclick="UK_setAccent('#ec4899')" aria-label="ורוד"></button>
-          <button type="button" data-accent="#06b6d4" style="--sw:#06b6d4" onclick="UK_setAccent('#06b6d4')" aria-label="טורקיז"></button>
-          <button type="button" data-accent="" class="accent-reset" onclick="UK_setAccent('')" aria-label="ברירת מחדל" title="ברירת מחדל">↺</button>
-        </div>
-        <label class="form-label" style="margin-top:1.1rem;display:flex;align-items:center;gap:.5rem;cursor:pointer">
-          <input type="checkbox" id="privacyToggle" onchange="UK_setPrivacy(this.checked)" style="width:auto">
-          הסתר סכומים (מצב פרטיות)
-        </label>
-        <div style="font-size:.78rem;color:var(--text-muted);margin-top:.3rem">מטשטש את כל הסכומים במסכים. ריחוף/נגיעה בכרטיס סטטיסטיקה חושף זמנית.</div>
-      </div>
-    </div>
+      <div class="settings-panels">
+        <a class="settings-back" href="#settings" onclick="navigate('settings')">→ כל ההגדרות</a>
 
-    <div class="tab-panel" id="tab-accounts">
-      <div style="display:flex;justify-content:flex-end;margin-bottom:1rem">
-        <button class="btn-primary" onclick="toggleAccForm()">+ חשבון חדש</button>
-      </div>
-      <div class="card" id="accForm" style="display:none;margin-bottom:1rem">
-        <div class="form-grid">
-          <div><label class="form-label">שם החשבון *</label><input id="accName" placeholder='לדוגמה: עו"ש הפועלים'></div>
-          <div><label class="form-label">סוג</label>
-            <select id="accType" onchange="_onAccTypeChange()">
-              <option value="checking">עו"ש</option>
-              <option value="savings">חיסכון</option>
-              <option value="investment">ני"ע / השקעות</option>
-              <option value="credit_card">כרטיס אשראי</option>
-              <option value="cash">מזומן</option>
-            </select>
+        <!-- ===== כסף ===== -->
+        <div class="settings-panel" id="tab-accounts" hidden>
+          <div class="card">
+            <div class="card-title-row">
+              <h2 class="card-title">חשבונות</h2>
+              <button class="btn-primary btn-sm" onclick="openAccountForm()">חשבון חדש</button>
+            </div>
+            <div id="accList"></div>
           </div>
-          <div><label class="form-label">בנק / מוסד</label><input id="accInstitution" placeholder="לדוגמה: בנק הפועלים"></div>
-          <div><label class="form-label">יתרה פתיחה (₪)</label><input id="accBalance" type="number" value="0"></div>
-        </div>
-        <div id="accPatternsRow" style="display:none;margin-top:1rem">
-          <label class="form-label">דפוסי זיהוי בבנק (שורה לכל ביטוי)</label>
-          <textarea id="accPatterns" rows="3" placeholder='לדוגמה:&#10;ויזה כאל&#10;הפקדה לחיסכון&#10;העברה לבית השקעות'></textarea>
-          <div style="font-size:.75rem;color:var(--text-muted);margin-top:.3rem">ביטויים אלה ישמשו לזיהוי העברות אל החשבון (אשראי / חיסכון / ני"ע) בדפי הבנק וסימון אוטומטי כ"העברה"</div>
-        </div>
-        <div id="accBillingDayRow" style="display:none;margin-top:1rem">
-          <label class="form-label">יום חיוב בחודש (1–31)</label>
-          <input id="accBillingDay" type="number" min="1" max="31" value="10" style="max-width:100px">
-          <div style="font-size:.75rem;color:var(--text-muted);margin-top:.3rem">עסקאות ביום זה ואילך יסווגו לחודש החיוב הבא בתקציב ובניתוח</div>
-        </div>
-        <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1rem">
-          <button class="btn-ghost" onclick="toggleAccForm()">ביטול</button>
-          <button class="btn-primary" onclick="saveAccount()">שמור</button>
-        </div>
-      </div>
-      <div id="accList"></div>
-      <div style="margin-top:1rem">
-        <button class="btn-ghost" onclick="runAutoLinkTransfers()">סרוק עסקאות ובצע קישור אוטומטי לחשבונות (אשראי, חיסכון, ני"ע)</button>
-      </div>
-    </div>
-
-    <div class="tab-panel" id="tab-categories" style="display:none">
-      <div style="display:flex;justify-content:flex-end;margin-bottom:1rem">
-        <button class="btn-primary" onclick="toggleCatForm()">+ קטגוריה חדשה</button>
-      </div>
-      <div class="card" id="catForm" style="display:none;margin-bottom:1rem">
-        <div class="form-grid">
-          <div><label class="form-label">שם הקטגוריה *</label><input id="catName" placeholder="לדוגמה: חופשות"></div>
-          <div><label class="form-label">סוג</label>
-            <select id="catType">
-              <option value="expense">הוצאה</option>
-              <option value="income">הכנסה</option>
-            </select>
+          <div class="card">
+            <h2 class="card-title">תשלומים לכרטיסים ולחיסכון</h2>
+            <p class="card-note">תשלום מהבנק לכרטיס אשראי או לחיסכון מקושר לחשבון שאליו הוא עבר, וכך פירוט הכרטיס לא נספר פעמיים. הקישור נעשה לבד בכל ייבוא ואחרי כל שינוי בחשבון.</p>
+            <button class="btn-ghost" onclick="runAutoLinkTransfers()">לקשר עכשיו תשלומים קיימים</button>
           </div>
-          <div><label class="form-label">צבע</label><input type="color" id="catColor" value="#3b82f6" style="width:100%;height:40px;padding:2px;cursor:pointer"></div>
-        </div>
-        <div style="margin-top:1rem"><label class="form-label">אייקון</label><div id="catIconPickerWrap"></div></div>
-        <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1rem">
-          <button class="btn-ghost" onclick="toggleCatForm()">ביטול</button>
-          <button class="btn-primary" onclick="saveCategory()">שמור</button>
-        </div>
-      </div>
-      <div id="catList"></div>
-    </div>
-
-    <div class="tab-panel" id="tab-api" style="display:none">
-      <div class="card" style="max-width:640px">
-        <div class="card-title">מפתח Gemini API</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1rem">
-          נדרש לייבוא קבצים ול-AI Chat. קבל מפתח חינמי ב-<a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--accent)">Google AI Studio</a>.
-          מומלץ להגדיר שם הגבלת דומיין (Website restriction) למפתח — כך גם אם ידלוף, לא ניתן להשתמש בו מאתר אחר.
-        </p>
-        <label class="form-label">מפתח API</label>
-        <input id="apiKeyInput" type="password" placeholder="AIza...">
-        <div style="display:flex;align-items:center;gap:1rem;margin-top:.75rem">
-          <button class="btn-primary" onclick="saveApiKey()">שמור מפתח</button>
-          <span id="apiKeyMsg" style="font-size:.85rem"></span>
-        </div>
-      </div>
-
-      <div class="card" style="max-width:640px;margin-top:1rem">
-        <div class="card-title">מפל מודלים</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:.5rem">
-          מודל אחד בכל שורה. בקריאה אמיתית — אם המודל הראשון מחזיר 429/503 (עומס) המערכת עוברת אוטומטית למודל הבא ברשימה.
-        </p>
-        <textarea id="modelsInput" rows="4" style="width:100%;font-family:monospace;font-size:.9rem;line-height:1.5;resize:vertical" placeholder="gemini-3.8-flash&#10;gemini-3.6-flash&#10;gemini-3.5-flash-lite"></textarea>
-        <div style="display:flex;align-items:center;gap:.75rem;margin-top:.75rem;flex-wrap:wrap">
-          <button class="btn-primary" onclick="saveGeminiModelsFromUI()">שמור</button>
-          <button class="btn-ghost" onclick="resetGeminiModelsFromUI()">איפוס לברירת מחדל</button>
-          <span id="modelsMsg" style="font-size:.85rem"></span>
         </div>
 
-        <hr style="border:none;border-top:1px solid var(--border);margin:1rem 0">
-
-        <label class="form-label">בדיקת מודלים</label>
-        <p style="font-size:.8rem;color:var(--text-muted);margin-bottom:.5rem">
-          שולח את הטקסט שלמטה לכל מודל ברשימה למעלה (גם אם עדיין לא שמרת) ומציג אילו הצליחו ומה הם החזירו.
-        </p>
-        <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-          <input id="modelsTestPrompt" type="text" value="בדיקה" style="flex:1;min-width:180px">
-          <button id="modelsTestBtn" class="btn-primary" onclick="runGeminiModelsTest()">הרץ בדיקה</button>
-        </div>
-        <div id="modelsTestResult" style="margin-top:.75rem"></div>
-      </div>
-    </div>
-
-    <div class="tab-panel" id="tab-prompt" style="display:none">
-      <div class="card">
-        <div class="card-title">הנחיות AI לניתוח קבצים</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1rem">
-          ההנחיות האלה נשלחות ל-Gemini בכל פעם שאתה מעלה קובץ. אפשר להתאים אותן לפורמט הבנק שלך.
-        </p>
-        <textarea id="promptInput" rows="14" style="width:100%;font-family:inherit;font-size:.85rem;line-height:1.6;resize:vertical"></textarea>
-        <div style="display:flex;align-items:center;gap:.75rem;margin-top:.75rem;flex-wrap:wrap">
-          <button class="btn-primary" onclick="savePrompt()">שמור הנחיות</button>
-          <button class="btn-ghost" onclick="resetPrompt()">איפוס לברירת מחדל</button>
-          <span id="promptMsg" style="font-size:.85rem"></span>
-        </div>
-      </div>
-    </div>
-
-    <div class="tab-panel" id="tab-templates" style="display:none">
-      <div class="card">
-        <div class="card-title">מבני קבצים מוכרים</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1rem">
-          בקובץ הראשון מכל מקור (הבנק, חברת האשראי) בוחרים מה יש בכל עמודה, והבחירה נשמרת כאן.
-          קבצים נוספים מאותו מקור נקראים לפיה, בלי AI.
-        </p>
-        <div id="templatesList"></div>
-      </div>
-    </div>
-
-    <div class="tab-panel" id="tab-rules" style="display:none">
-      <div class="card">
-        <div class="card-title">כללי סיווג אוטומטי</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1rem">
-          כל ייבוא עובר דרך הכללים: מילת מפתח בשם הספק מסווגת אוטומטית לקטגוריה.
-          הכללים שלך גוברים על ברירות המחדל. חשבונות חיסכון/ני"ע יוצרים כללים אוטומטית
-          (הפקדה לחיסכון = הוצאה מסוג "חסכונות והשקעות").
-        </p>
-        <div class="form-row" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end">
-          <div style="flex:1;min-width:200px">
-            <label class="form-label">מילת מפתח / שם ספק</label>
-            <input type="text" id="ruleInputPattern" placeholder="למשל: שופרסל">
+        <div class="settings-panel" id="tab-reconcile" hidden>
+          <div class="card">
+            <h2 class="card-title">התאמה ליתרה בבנק</h2>
+            <p class="card-note">רושמים את היתרה שמופיעה בבנק בסוף החודש. בחודש הראשון שבו היא שונה מהיתרה באפליקציה כדאי לחפש עסקה כפולה, עסקה חסרה או סימן הפוך.</p>
+            <label class="form-label" for="reconcileAccount">חשבון</label>
+            <select id="reconcileAccount" onchange="renderReconcileTable()"></select>
+            <div id="reconcileTable"></div>
           </div>
-          <div style="flex:1;min-width:180px">
-            <label class="form-label">קטגוריה</label>
-            <select id="ruleInputCategory"></select>
-          </div>
-          <button class="btn-primary" onclick="addRuleFromForm()">הוסף כלל</button>
         </div>
-        <div id="rulesList" style="margin-top:1rem"></div>
-        <details style="margin-top:1.5rem">
-          <summary style="cursor:pointer;font-size:.85rem;color:var(--text-muted)">הצג כללי ברירת מחדל</summary>
-          <div id="defaultRulesList" style="margin-top:.5rem"></div>
-        </details>
+
+        <!-- ===== סיווג ===== -->
+        <div class="settings-panel" id="tab-categories" hidden>
+          <div class="card">
+            <div class="card-title-row">
+              <h2 class="card-title">קטגוריות</h2>
+              <button class="btn-primary btn-sm" onclick="openCatEditModal()">קטגוריה חדשה</button>
+            </div>
+            <div id="catList"></div>
+          </div>
+        </div>
+
+        <div class="settings-panel" id="tab-rules" hidden>
+          <div class="card">
+            <div class="card-title-row">
+              <h2 class="card-title">כללי סיווג</h2>
+              <button class="btn-primary btn-sm" onclick="openRuleForm()">כלל חדש</button>
+            </div>
+            <p class="card-note">עסקה חדשה שמופיע בה הטקסט של הכלל מקבלת לבד את הקטגוריה שלו. הכללים שלך קודמים לכללים המובנים.</p>
+            <div id="rulesList"></div>
+          </div>
+          <details class="card settings-more">
+            <summary>הכללים המובנים</summary>
+            <div id="defaultRulesList"></div>
+          </details>
+        </div>
+
+        <div class="settings-panel" id="tab-aliases" hidden>
+          <div class="card" id="namesToCheckCard" hidden>
+            <h2 class="card-title">שמות שכדאי לבדוק</h2>
+            <p class="card-note">שמות מביט ומפייבוקס שגרסה קודמת קיצרה בטעות, והשם המלא שלהם לא נשמר בעסקה. התיקון חל על כל העסקאות של אותו אדם.</p>
+            <div id="namesToCheckList"></div>
+          </div>
+          <div class="card">
+            <div class="card-title-row">
+              <h2 class="card-title">איחוד ספקים</h2>
+              <button class="btn-primary btn-sm" onclick="openAliasForm()">איחוד חדש</button>
+            </div>
+            <p class="card-note">כמה שמות שמופיעים בדוחות יכולים להיות אותו ספק: "שיק 2500" ו"שיק 4123" הם "דמי שכירות". באיחוד הם מוצגים ומסוכמים בשם אחד, והשם המקורי נשמר בעסקה.</p>
+            <div id="aliasList"></div>
+          </div>
+        </div>
+
+        <!-- ===== ייבוא ===== -->
+        <div class="settings-panel" id="tab-data" hidden>
+          <div class="card">
+            <h2 class="card-title">קבצים שיובאו</h2>
+            <p class="card-note">קובץ שיובא בטעות אפשר למחוק עם כל העסקאות שלו, ואז לייבא אותו שוב.</p>
+            <div id="importBatchList"></div>
+          </div>
+          <div class="card">
+            <h2 class="card-title">מחיקת כל העסקאות</h2>
+            <p class="card-note">החשבונות, הקטגוריות והתקציב נשארים. אפשר לבטל מיד אחרי המחיקה.</p>
+            <button class="btn-danger" onclick="deleteAllTransactions()">מחיקת כל העסקאות</button>
+          </div>
+        </div>
+
+        <div class="settings-panel" id="tab-templates" hidden>
+          <div class="card">
+            <h2 class="card-title">מבני קבצים</h2>
+            <p class="card-note">בקובץ הראשון מכל בנק או חברת אשראי בוחרים מה יש בכל עמודה. הבחירה נשמרת כאן, והקבצים הבאים מאותו מקור נקראים לפיה.</p>
+            <div id="templatesList"></div>
+          </div>
+        </div>
+
+        <div class="settings-panel" id="tab-api" hidden>
+          <div class="card">
+            <h2 class="card-title">מפתח Gemini</h2>
+            <p class="card-note">נדרש לקריאת PDF ותמונות, לסיווג אוטומטי, לתובנות ולשאלות על הנתונים. מפתח חינמי מקבלים ב-<a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Google AI Studio</a>. כדאי להגביל אותו שם לאתר הזה, כדי שלא יעבוד במקום אחר.</p>
+            <label class="form-label" for="apiKeyInput">מפתח</label>
+            <input id="apiKeyInput" type="password" dir="ltr" autocomplete="off" placeholder="AIza…">
+            <div class="settings-save">
+              <button class="btn-primary" onclick="saveApiKey()">שמירה</button>
+              <span class="settings-msg" id="apiKeyMsg" role="status"></span>
+            </div>
+          </div>
+          <div class="card">
+            <h2 class="card-title">מודלים</h2>
+            <p class="card-note">מודל אחד בכל שורה. כשהראשון עמוס, הבקשה עוברת לבא אחריו.</p>
+            <textarea id="modelsInput" rows="4" dir="ltr" class="settings-code" aria-label="מודלים"></textarea>
+            <div class="settings-save">
+              <button class="btn-primary" onclick="saveGeminiModelsFromUI()">שמירה</button>
+              <button class="btn-ghost" onclick="resetGeminiModelsFromUI()">חזרה לברירת המחדל</button>
+              <button class="btn-ghost" id="modelsTestBtn" onclick="runGeminiModelsTest()">בדיקה שהמודלים עונים</button>
+              <span class="settings-msg" id="modelsMsg" role="status"></span>
+            </div>
+            <div id="modelsTestResult"></div>
+          </div>
+          <div class="card">
+            <h2 class="card-title">הנחיות לקריאת קבצים</h2>
+            <p class="card-note">נשלחות ל-Gemini עם כל קובץ PDF או תמונה. אפשר להוסיף מה שמיוחד בדוחות של הבנק שלך.</p>
+            <textarea id="promptInput" rows="12" aria-label="הנחיות לקריאת קבצים"></textarea>
+            <div class="settings-save">
+              <button class="btn-primary" onclick="savePrompt()">שמירה</button>
+              <button class="btn-ghost" onclick="resetPrompt()">חזרה לברירת המחדל</button>
+              <span class="settings-msg" id="promptMsg" role="status"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ===== האפליקציה ===== -->
+        <div class="settings-panel" id="tab-backup" hidden>
+          <div class="card">
+            <h2 class="card-title">Google Drive</h2>
+            <p class="card-note">כל שינוי נשמר לבד בקובץ ב-Drive שלך, וכל מכשיר שמחובר לאותו חשבון Google מתעדכן ממנו.</p>
+            <div id="driveNotSignedIn">
+              <button class="btn-primary" onclick="driveSignIn()">התחברות ל-Google</button>
+            </div>
+            <div id="driveSignedIn" hidden>
+              <p class="card-note" id="driveLastBackupInfo"></p>
+              <div class="btn-row">
+                <button class="btn-primary" onclick="driveBackup()">גיבוי עכשיו</button>
+                <button class="btn-ghost" onclick="driveRestore()">שחזור מ-Drive</button>
+                <button class="btn-ghost" onclick="driveSignOut()">התנתקות</button>
+              </div>
+            </div>
+            <p class="settings-msg" id="driveStatus" role="status"></p>
+          </div>
+          <div class="card">
+            <h2 class="card-title">עותקים במכשיר הזה</h2>
+            <p class="card-note">נשמרים לבד אחרי כל שינוי ולפני כל החלפה של הנתונים, ונמחקים אחרי שבוע. הם נמצאים רק בדפדפן הזה.</p>
+            <button class="btn-ghost" onclick="createLocalSnapshotNow()">שמירת עותק עכשיו</button>
+            <details class="settings-more" id="localSnapshotsDetails">
+              <summary id="localSnapshotsSummary">העותקים השמורים</summary>
+              <div id="localSnapshotsList"></div>
+            </details>
+          </div>
+          <div class="card">
+            <h2 class="card-title">קובץ גיבוי</h2>
+            <p class="card-note">קובץ אחד עם כל הנתונים, לשמירה במקום אחר או להעברה למכשיר שלא מחובר ל-Drive.</p>
+            <div class="btn-row">
+              <button class="btn-ghost" onclick="exportData()">הורדת קובץ גיבוי</button>
+              <button class="btn-ghost" onclick="document.getElementById('backupFileInput').click()">שחזור מקובץ</button>
+              <input type="file" id="backupFileInput" accept=".json" hidden onchange="importData(this)">
+            </div>
+          </div>
+          <div class="card">
+            <h2 class="card-title">דוח על התקופה</h2>
+            <p class="card-note" id="reportPeriodNote"></p>
+            <div class="btn-row">
+              <button class="btn-ghost" onclick="exportExcel()">הורדה לאקסל</button>
+              <button class="btn-ghost" onclick="printReport()">הדפסה או PDF</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-panel" id="tab-appearance" hidden>
+          <div class="card">
+            <h2 class="card-title">מראה</h2>
+            <div class="settings-field" role="group" aria-labelledby="themeLabel">
+              <div class="form-label" id="themeLabel">רקע</div>
+              <div class="seg-control" id="themeSeg">
+                <button type="button" data-theme-mode="light" onclick="UK_setTheme('light')">בהיר</button>
+                <button type="button" data-theme-mode="dark" onclick="UK_setTheme('dark')">כהה</button>
+                <button type="button" data-theme-mode="system" onclick="UK_setTheme('system')">כמו במכשיר</button>
+              </div>
+            </div>
+            <div class="settings-field" role="group" aria-labelledby="accentLabel">
+              <div class="form-label" id="accentLabel">צבע הדגשה</div>
+              <div class="accent-swatches" id="accentSwatches">
+                <button type="button" data-accent="#3b82f6" style="--sw:#3b82f6" onclick="UK_setAccent('#3b82f6')" aria-label="כחול"></button>
+                <button type="button" data-accent="#8b5cf6" style="--sw:#8b5cf6" onclick="UK_setAccent('#8b5cf6')" aria-label="סגול"></button>
+                <button type="button" data-accent="#10b981" style="--sw:#10b981" onclick="UK_setAccent('#10b981')" aria-label="ירוק"></button>
+                <button type="button" data-accent="#f59e0b" style="--sw:#f59e0b" onclick="UK_setAccent('#f59e0b')" aria-label="כתום"></button>
+                <button type="button" data-accent="#ec4899" style="--sw:#ec4899" onclick="UK_setAccent('#ec4899')" aria-label="ורוד"></button>
+                <button type="button" data-accent="#06b6d4" style="--sw:#06b6d4" onclick="UK_setAccent('#06b6d4')" aria-label="טורקיז"></button>
+                <button type="button" data-accent="" class="accent-reset" onclick="UK_setAccent('')" aria-label="ברירת מחדל" title="ברירת מחדל">↺</button>
+              </div>
+            </div>
+            <label class="settings-check">
+              <input type="checkbox" id="privacyToggle" onchange="UK_setPrivacy(this.checked)">
+              <span>הסתרת סכומים<small>כל הסכומים מטושטשים. מעבר עם העכבר או נגיעה בכרטיס מציגים אותם לרגע.</small></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-panel" id="tab-feedback" hidden>
+          <div class="card">
+            <h2 class="card-title">באגים ורעיונות</h2>
+            <p class="card-note">מה שנרשם בכפתורי הבאג והרעיון שבראש כל מסך.</p>
+            <div id="feedbackList"></div>
+          </div>
+          <details class="card settings-more">
+            <summary>שליחה ל-GitHub</summary>
+            <p class="card-note">כשיש חיבור, כל באג ורעיון נפתחים גם כ-issue במאגר שלמטה, ו-Claude קורא אותם בתחילת כל שיחת עבודה. במאגר ציבורי כל אחד יכול לקרוא אותם.</p>
+            <label class="form-label" for="ghRepo">מאגר</label>
+            <input id="ghRepo" dir="ltr" autocomplete="off" placeholder="owner/repository">
+            <label class="form-label" for="ghToken">מפתח גישה</label>
+            <input id="ghToken" type="password" dir="ltr" autocomplete="off" placeholder="github_pat_…">
+            <p class="form-hint">מספיקה הרשאת <bdi dir="ltr">Issues: Read and write</bdi> למאגר הזה בלבד. המפתח נשמר רק במכשיר הזה ולא נכנס לגיבוי.</p>
+            <div class="settings-save">
+              <button class="btn-primary" onclick="saveGithubConfig()">שמירה</button>
+              <span class="settings-msg" id="ghStatus" role="status"></span>
+            </div>
+          </details>
+        </div>
+
+        <div class="settings-panel" id="tab-about" hidden>
+          <div class="card">
+            <h2 class="card-title">גרסה ועדכון</h2>
+            <p class="card-note" id="appVersion"></p>
+            <div class="settings-save">
+              <button class="btn-primary" id="updateCheckBtn" onclick="checkForUpdate()">בדיקת עדכון</button>
+              <span class="settings-msg" id="updateCheckMsg" role="status"></span>
+            </div>
+          </div>
+          <div class="card">
+            <h2 class="card-title">משהו נראה תקוע?</h2>
+            <p class="card-note">טעינה מחדש מוחקת את קובצי האפליקציה השמורים בדפדפן ומורידה אותם שוב. הנתונים נשארים.</p>
+            <button class="btn-ghost" onclick="forceResetAppCache()">טעינה מחדש של האפליקציה</button>
+          </div>
+        </div>
       </div>
     </div>
-
-    <div class="tab-panel" id="tab-aliases" style="display:none">
-      <div class="card" id="namesToCheckCard" style="display:none">
-        <div class="card-title">שמות שכדאי לבדוק</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1rem">
-          שמות מביט ומפייבוקס שגרסה קודמת קיצרה בטעות, ושהשם המלא שלהם לא נשמר בעסקה. התיקון חל על כל העסקאות של אותו אדם.
-        </p>
-        <div id="namesToCheckList"></div>
-      </div>
-      <div class="card">
-        <div class="card-title">איחוד ספקים</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1rem">
-          לאחד כמה שמות גולמיים שונים תחת שם תצוגה אחד (למשל "משיכת שיק 2500" ו-"שיק #4123" → "דמי שכירות").
-          ההאחדה חלה מיידית על כל העסקאות הקיימות ועל כל ייבוא עתידי — הנתונים הגולמיים נשמרים, רק התצוגה משתנה.
-          אפשר גם ליצור איחוד ישירות מטופ הספקים בניתוח התזרים.
-        </p>
-        <div class="form-row" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-bottom:.5rem">
-          <div style="flex:1;min-width:180px">
-            <label class="form-label">שם תצוגה</label>
-            <input type="text" id="aliasInputDisplay" placeholder="למשל: דמי שכירות">
-          </div>
-          <div style="flex:2;min-width:220px">
-            <label class="form-label">ביטויים לזיהוי (מופרדים בפסיקים)</label>
-            <input type="text" id="aliasInputPatterns" placeholder="שיק 2500, שיק 4123">
-          </div>
-          <div style="flex:0 0 110px">
-            <label class="form-label">סכום מ־</label>
-            <input type="number" step="0.01" id="aliasInputAmountMin" placeholder="ללא">
-          </div>
-          <div style="flex:0 0 110px">
-            <label class="form-label">סכום עד</label>
-            <input type="number" step="0.01" id="aliasInputAmountMax" placeholder="ללא">
-          </div>
-          <div style="flex:0 0 95px">
-            <label class="form-label">יום חיוב מ־</label>
-            <input type="number" min="1" max="31" id="aliasInputDayMin" placeholder="ללא">
-          </div>
-          <div style="flex:0 0 95px">
-            <label class="form-label">יום חיוב עד</label>
-            <input type="number" min="1" max="31" id="aliasInputDayMax" placeholder="ללא">
-          </div>
-          <button class="btn-primary" onclick="addAliasFromForm()">הוסף איחוד</button>
-        </div>
-        <p style="font-size:.78rem;color:var(--text-muted);margin:0 0 1rem">
-          טווח סכום ויום חיוב הם אופציונליים — כששדה מאוכלס, האיחוד חל רק על עסקאות שעומדות בכל המגבלות. לערך מדויק (סכום או יום), מלאו את שני השדות באותו הערך. יום החיוב הוא של העסקה (אם קיים תאריך חיוב מפורש — שלו; אחרת תאריך העסקה).
-        </p>
-        <div id="aliasList"></div>
-      </div>
-    </div>
-
-    <div class="tab-panel" id="tab-reconcile" style="display:none">
-      <div class="card">
-        <div class="card-title">התאמת יתרת בנק חודשית</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1rem">
-          בחר חשבון, הזן את היתרה שמופיעה בדוח הבנק בסוף כל חודש, והמערכת תאתר את החודש הראשון בו היתרה המחושבת מתפצלת מהבנק — שם נמצא הבאג (כפילות, שורה חסרה, סימן הפוך וכו'). הזנה אחת לחודש מספיקה. אפשר לרענן בכל עת.
-        </p>
-        <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;margin-bottom:1rem">
-          <label class="form-label" style="margin:0">חשבון:</label>
-          <select id="reconcileAccount" onchange="renderReconcileTable()" style="max-width:240px"></select>
-          <button class="btn-ghost" onclick="renderReconcileTable()" style="font-size:.85rem;padding:.4rem .8rem">רענן</button>
-        </div>
-        <div id="reconcileTable"></div>
-      </div>
-    </div>
-
-    <div class="tab-panel" id="tab-data" style="display:none">
-      <div class="card">
-        <div class="card-title">ייבואים קודמים</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1rem">
-          כאן אפשר לראות את כל הקבצים שיובאו ולמחוק עסקאות לפי קובץ מקור.
-        </p>
-        <div id="importBatchList"></div>
-      </div>
-      <div class="card" style="margin-top:1rem">
-        <div class="card-title" style="color:var(--expense)">מחיקת כל הנתונים</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1rem">
-          פעולה זו תמחק את כל העסקאות במערכת. לא ניתן לשחזר לאחר מחיקה.
-        </p>
-        <button class="btn-danger" onclick="deleteAllTransactions()">מחק את כל העסקאות</button>
-      </div>
-    </div>
-
-    <div class="tab-panel" id="tab-backup" style="display:none">
-      <div class="card" style="max-width:480px;margin-bottom:1rem">
-        <div class="card-title">דוחות וייצוא</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1.25rem">ייצוא נתוני התקופה הפעילה לאקסל, או הפקת דוח מודפס (ניתן לשמור כ-PDF).</p>
-        <div style="display:flex;gap:.75rem;flex-wrap:wrap">
-          <button class="btn-primary" onclick="exportExcel()">ייצוא ל-Excel</button>
-          <button class="btn-ghost" onclick="printReport()">דוח להדפסה / PDF</button>
-        </div>
-      </div>
-      <div class="card" style="max-width:480px">
-        <div class="card-title">גיבוי ושחזור</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1.25rem">יצא את כל הנתונים לקובץ JSON, או ייבא גיבוי קיים.</p>
-        <div style="display:flex;flex-direction:column;gap:.75rem">
-          <button class="btn-primary" onclick="exportData()">יצא גיבוי</button>
-          <label class="btn-ghost" style="cursor:pointer;text-align:center">
-            ייבא גיבוי
-            <input type="file" accept=".json" style="display:none" onchange="importData(this)">
-          </label>
-        </div>
-      </div>
-      <div class="card" style="max-width:480px;margin-top:1rem">
-        <div class="card-title">גיבויים מקומיים (אוטומטי)</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1rem">
-          המערכת שומרת snapshots של כל הנתונים בזיכרון הדפדפן (IndexedDB) אחרי כל שינוי, כולל snapshot אוטומטי לפני כל שחזור — כך ששחזור שגוי תמיד הפיך.
-        </p>
-        <div style="margin-bottom:.75rem"><button class="btn-ghost" onclick="createLocalSnapshotNow()" style="font-size:.85rem">צור גיבוי עכשיו</button></div>
-        <details id="localSnapshotsDetails">
-          <summary id="localSnapshotsSummary" style="cursor:pointer;font-size:.85rem;color:var(--text-secondary);user-select:none">הצג רשימת גיבויים</summary>
-          <div id="localSnapshotsList" style="margin-top:.75rem"></div>
-        </details>
-      </div>
-      <div class="card" style="max-width:480px;margin-top:1rem">
-        <div class="card-title">גיבוי לגוגל דרייב</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1.25rem">גיבוי מאובטח של כל הנתונים לקובץ בגוגל דרייב שלך.</p>
-        <div id="driveNotSignedIn">
-          <button class="btn-primary" onclick="driveSignIn()">התחבר עם Google</button>
-        </div>
-        <div id="driveSignedIn" style="display:none;flex-direction:column;gap:.75rem">
-          <div id="driveLastBackupInfo" style="font-size:.85rem;color:var(--text-muted)"></div>
-          <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-            <button class="btn-primary" onclick="driveBackup()">גבה עכשיו</button>
-            <button class="btn-ghost" onclick="driveRestore()">שחזר מהענן</button>
-            <button class="btn-ghost" onclick="driveSignOut()" style="margin-right:auto">התנתק</button>
-          </div>
-          <div id="driveStatus" style="font-size:.85rem"></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="tab-panel" id="tab-feedback" style="display:none">
-      <details class="card" style="margin-bottom:1rem">
-        <summary style="cursor:pointer;font-weight:600">חיבור ל-GitHub (אוטומציה)</summary>
-        <p style="font-size:.83rem;color:var(--text-muted);margin:.75rem 0 1rem;line-height:1.6">
-          חיבור אופציונלי: כל באג/רעיון ייפתח אוטומטית כ-issue ברפו (תווית <code>user-feedback</code>), וקלוד יקרא אותם בכל סשן וישאל אם לטפל.
-          מומלץ <b>fine-grained token</b> עם הרשאת <b>Issues: Read &amp; write</b> לרפו זה בלבד. הטוקן נשמר מקומית ואינו נכלל בגיבוי.
-        </p>
-        <div class="modal-row"><label class="form-label">Repository (owner/repo)</label><input id="ghRepo" placeholder="lironcon2015-prog/homebudget"></div>
-        <div class="modal-row"><label class="form-label">GitHub token</label><input id="ghToken" type="password" placeholder="github_pat_..." autocomplete="off"></div>
-        <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
-          <button class="btn-primary" onclick="saveGithubConfig()">שמור חיבור</button>
-          <span id="ghStatus" style="font-size:.85rem"></span>
-        </div>
-      </details>
-      <div class="card">
-        <div class="card-title">משוב ורעיונות</div>
-        <p style="font-size:.85rem;color:var(--text-muted);margin-bottom:1.25rem">באגים ורעיונות שתיעדת דרך כפתורי הבאג והרעיון שבראש כל מסך. אפשר לסמן כטופל, למחוק, ולהעתיק הכל כדי להעביר לקלוד.</p>
-        <div id="feedbackList"></div>
-      </div>
-    </div>
-
   </section>
 
 </main>
@@ -858,18 +738,16 @@
 </div>
 
 <div class="modal-overlay" id="catEditModal">
-  <div class="modal-box" style="max-width:520px">
+  <div class="modal-box" style="width:min(520px,95vw)">
     <div class="modal-header">
       <h3 id="catEditTitle">עריכת קטגוריה</h3>
       <button class="modal-close" aria-label="סגור" onclick="closeCatEditModal()">✕</button>
     </div>
     <div id="catEditBody"></div>
-    <div style="display:flex;gap:.75rem;justify-content:space-between;margin-top:1.25rem">
-      <button class="btn-danger" id="catEditDeleteBtn" onclick="deleteFromCatModal()">מחק</button>
-      <div style="display:flex;gap:.75rem">
-        <button class="btn-ghost" onclick="closeCatEditModal()">ביטול</button>
-        <button class="btn-primary" onclick="saveCatEdit()">שמור</button>
-      </div>
+    <div class="form-sheet-foot">
+      <button class="btn-ghost form-sheet-remove" id="catEditDeleteBtn" onclick="deleteFromCatModal()">מחיקת הקטגוריה</button>
+      <button class="btn-ghost form-sheet-cancel" onclick="closeCatEditModal()">ביטול</button>
+      <button class="btn-primary" onclick="saveCatEdit()">שמירה</button>
     </div>
   </div>
 </div>
@@ -885,20 +763,6 @@
     <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1.25rem">
       <button class="btn-ghost" onclick="closeAnalysisExcludeModal()">ביטול</button>
       <button class="btn-primary" onclick="applyAnalysisExcludeModal()">החל</button>
-    </div>
-  </div>
-</div>
-
-<!-- Expense breakdown (all categories) -->
-<div class="modal-overlay" id="expenseBreakdownModal">
-  <div class="modal-box" style="max-width:640px">
-    <div class="modal-header">
-      <h3>פירוט הוצאות – כל הקטגוריות</h3>
-      <button class="modal-close" aria-label="סגור" onclick="closeExpenseBreakdownModal()">✕</button>
-    </div>
-    <div id="expenseBreakdownModalBody"></div>
-    <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1.25rem">
-      <button class="btn-ghost" onclick="closeExpenseBreakdownModal()">סגור</button>
     </div>
   </div>
 </div>
@@ -948,13 +812,13 @@
 <div class="modal-overlay" id="autocatModal">
   <div class="modal-box" style="max-width:640px">
     <div class="modal-header">
-      <h3>סיווג אוטומטי — דרושה החלטה</h3>
+      <h3>לאיזו קטגוריה?</h3>
       <button class="modal-close" aria-label="סגור" onclick="closeAutocatModal()">✕</button>
     </div>
     <div id="autocatModalBody"></div>
     <div style="display:flex;gap:.75rem;justify-content:flex-end;margin-top:1.25rem">
       <button class="btn-ghost" onclick="closeAutocatModal()">ביטול</button>
-      <button class="btn-primary" onclick="applyAutocatChoices()">החל</button>
+      <button class="btn-primary" onclick="applyAutocatChoices()">שמירה</button>
     </div>
   </div>
 </div>
@@ -979,17 +843,17 @@
 
 <!-- Budget Generator -->
 <div class="modal-overlay" id="budgetGenModal">
-  <div class="modal-box modal-box-wide">
+  <div class="modal-box modal-box-mid">
     <div class="modal-header">
       <h3 id="budgetGenTitle">הצעת תקציב</h3>
       <button class="modal-close" aria-label="סגור" onclick="closeBudgetGenModal()">✕</button>
     </div>
     <div id="budgetGenBody"></div>
     <div style="display:flex;gap:.75rem;justify-content:space-between;margin-top:1.25rem;flex-wrap:wrap">
-      <button class="btn-ghost" id="bgenAdviceBtn" onclick="adviseBudgetWithGemini()">ייעוץ AI</button>
+      <button class="btn-ghost" id="bgenAdviceBtn" onclick="adviseBudgetWithGemini()">ייעוץ מ-Gemini</button>
       <div style="display:flex;gap:.75rem">
         <button class="btn-ghost" onclick="closeBudgetGenModal()">ביטול</button>
-        <button class="btn-primary" onclick="applyBudgetProposals()">החל</button>
+        <button class="btn-primary" onclick="applyBudgetProposals()">שמירת התקציב</button>
       </div>
     </div>
   </div>
@@ -997,9 +861,9 @@
 
 <!-- Budget row editor (per-row include/exclude) -->
 <div class="modal-overlay" id="budgetRowModal">
-  <div class="modal-box modal-box-wide">
+  <div class="modal-box modal-box-mid">
     <div class="modal-header">
-      <h3 id="budgetRowTitle">עסקאות בשורת תקציב</h3>
+      <h3>העסקאות שנספרו בתקציב</h3>
       <button class="modal-close" aria-label="סגור" onclick="closeBudgetRowModal()">✕</button>
     </div>
     <div id="budgetRowBody"></div>
@@ -1143,7 +1007,7 @@
   }
 
   async function forceResetAppCache() {
-    if (!await confirmDialog('קובצי האפליקציה יורדו מחדש והדף ייטען שוב. הנתונים שלך לא ייפגעו.', { title: 'טעינה מחדש של האפליקציה', confirmText: 'טען מחדש' })) return
+    if (!await confirmDialog('קובצי האפליקציה יורדו מחדש והדף ייטען שוב. הנתונים שלך לא ייפגעו.', { title: 'טעינה מחדש של האפליקציה', confirmText: 'טעינה מחדש' })) return
     await _hardResetCachesAndReload()
   }
   function _watchWorker(worker) {
@@ -1188,9 +1052,8 @@
 
   // Manual update check from settings
   async function checkForUpdate() {
-    const msgEl = document.getElementById('updateCheckMsg');
     const btn = document.getElementById('updateCheckBtn');
-    if (msgEl) { msgEl.textContent = 'בודק...'; msgEl.style.color = 'var(--text-muted)'; }
+    _settingsMsg('updateCheckMsg', 'בודק…');
     if (btn) btn.disabled = true;
     try {
       const res = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -1198,8 +1061,8 @@
       const info = await res.json();
       const remote = info.version;
       if (remote && remote !== APP_VERSION) {
-        if (msgEl) { msgEl.textContent = `יש עדכון! גרסה ${remote} זמינה (מותקנת: ${APP_VERSION})`; msgEl.style.color = 'var(--expense)'; }
-        if (await confirmDialog(`גרסה ${remote} מוכנה. הדף ייטען מחדש.`, { title: 'יש גרסה חדשה', confirmText: 'עדכן' })) {
+        _settingsMsg('updateCheckMsg', `יש גרסה חדשה: ${remote}`);
+        if (await confirmDialog(`גרסה ${remote} מוכנה. הדף ייטען מחדש.`, { title: 'יש גרסה חדשה', confirmText: 'עדכון' })) {
           // Skip the soft SW skipWaiting/postMessage path entirely — iOS
           // wedges on it. Drop every cache + unregister every SW + reload
           // with a cache-busting query so the next fetch can't return stale
@@ -1207,10 +1070,10 @@
           await _hardResetCachesAndReload();
         }
       } else {
-        if (msgEl) { msgEl.textContent = `האפליקציה מעודכנת (גרסה ${APP_VERSION})`; msgEl.style.color = 'var(--income)'; }
+        _settingsMsg('updateCheckMsg', '✓ זו הגרסה האחרונה');
       }
     } catch (e) {
-      if (msgEl) { msgEl.textContent = 'שגיאה בבדיקת עדכון: ' + e.message; msgEl.style.color = 'var(--expense)'; }
+      _settingsMsg('updateCheckMsg', navigator.onLine ? 'הבדיקה נכשלה. כדאי לנסות שוב בעוד כמה דקות' : 'אין חיבור לאינטרנט', false);
     } finally {
       if (btn) btn.disabled = false;
     }

@@ -141,20 +141,20 @@ function _onLocalSnapshotKeyWrite(key) {
 async function restoreLocalSnapshot(id) {
   const metas = await listLocalSnapshots()
   const meta = metas.find(m => m.id === id)
-  if (!meta) { toast('הגיבוי לא נמצא', { type: 'error' }); return }
+  if (!meta) { toast('העותק כבר לא קיים', { type: 'error' }); return }
   const when = formatDateTime(meta.createdAt)
   const ok = await confirmDialog(
-    `לשחזר את הנתונים מגיבוי מקומי מ-${when} (${meta.txCount} עסקאות)?\nהמצב הנוכחי יישמר כגיבוי נוסף לפני השחזור.`,
-    { danger: true, confirmText: 'שחזר', title: 'שחזור מגיבוי מקומי' })
+    `לחזור למצב של ${when} (${countOf(meta.txCount, 'עסקה אחת', 'עסקאות')})? לפני כן יישמר עותק של המצב הנוכחי.`,
+    { danger: true, confirmText: 'שחזור', title: 'שחזור עותק' })
   if (!ok) return
   const data = await _snapGetPayload(id)
   if (typeof validateBackupData === 'function' && !validateBackupData(data)) {
-    toast('הגיבוי הזה פגום — לא בוצע שחזור', { type: 'error' }); return
+    toast('העותק הזה פגום. לא שוחזר דבר', { type: 'error' }); return
   }
   // Safety net: the current state becomes a snapshot BEFORE it's replaced.
   await writeLocalSnapshot('pre-restore-local')
   if (!applyBackupData(data)) return
-  toast('שוחזר מגיבוי מקומי — מרענן…', { type: 'success' })
+  toast('הנתונים שוחזרו. הדף נטען מחדש…', { type: 'success' })
   setTimeout(() => location.reload(), 1200)
 }
 
@@ -167,33 +167,24 @@ const _SNAP_REASON_LABEL = {
 }
 
 async function renderLocalSnapshots() {
-  const el = document.getElementById('localSnapshotsList')
-  if (!el) return
   const summary = document.getElementById('localSnapshotsSummary')
+  if (!summary) return
   let metas = []
   try { metas = await listLocalSnapshots() } catch (e) {
-    el.innerHTML = '<p style="color:var(--text-muted);font-size:.85rem">גיבוי מקומי לא זמין בדפדפן זה.</p>'
+    summary.textContent = 'הדפדפן הזה לא מאפשר לשמור עותקים'
     return
   }
-  if (summary) summary.textContent = `הצג רשימת גיבויים (${metas.length})`
-  if (metas.length === 0) {
-    el.innerHTML = '<p style="color:var(--text-muted);font-size:.85rem">אין עדיין גיבויים מקומיים — נוצרים אוטומטית אחרי כל שינוי.</p>'
-    return
-  }
-  const fmtKb = b => (b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB')
-  el.innerHTML = metas.map(m => `
-    <div class="list-item" style="gap:.5rem;flex-wrap:wrap">
-      <div style="flex:1;min-width:180px">
-        <div class="list-item-name">${formatDateTime(m.createdAt)}</div>
-        <div class="list-item-sub">${_SNAP_REASON_LABEL[m.reason] || escHtml(m.reason || '')} · ${m.txCount} עסקאות · ${fmtKb(m.bytes || 0)}</div>
-      </div>
-      <button class="btn-ghost" style="font-size:.8rem;padding:.35rem .75rem" onclick="restoreLocalSnapshot('${m.id}')">↩ שחזר</button>
-    </div>`).join('')
+  summary.textContent = metas.length ? `${countOf(metas.length, 'עותק אחד', 'עותקים')}, האחרון מ-${formatDateTime(metas[0].createdAt)}` : 'עוד אין עותקים'
+  _fillList('localSnapshotsList', metas.map(m => _setRow({
+    name: formatDateTime(m.createdAt),
+    sub: `${_SNAP_REASON_LABEL[m.reason] || ''} · ${countOf(m.txCount, 'עסקה אחת', 'עסקאות')}`,
+    action: `<button class="btn-ghost btn-sm" onclick="restoreLocalSnapshot('${m.id}')">שחזור</button>`,
+  })).join(''), 'העותק הראשון נשמר אחרי השינוי הבא.')
 }
 
 async function createLocalSnapshotNow() {
   const meta = await writeLocalSnapshot('manual')
-  toast(meta ? 'נוצר גיבוי מקומי' : 'אין נתונים לגבות', { type: meta ? 'success' : 'info' })
+  toast(meta ? 'העותק נשמר' : 'אין עדיין נתונים לשמור', { type: meta ? 'success' : 'info' })
   renderLocalSnapshots()
 }
 

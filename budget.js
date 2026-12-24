@@ -120,9 +120,9 @@ function migrateExcludeFromUnforeseen_v1() {
 // rows; a lump targeting a CC with no statements stays counted (it's the only
 // record of the spend).
 
-// Per-month context for budget computations. Pre-compute once per call so
-// budgetExpenseAmount doesn't re-derive these for every tx.
-function _budgetMonthContext(monthTxs) {
+// Pre-computed once per call so budgetExpenseAmount doesn't re-derive these for
+// every tx.
+function _budgetMonthContext() {
   return {
     savingsInvestIds: analysisExpenseSavingsInvestIds(),
     ccDetail: ccDetailByBill(),
@@ -157,7 +157,7 @@ function budgetRefundAmount(t, ctx) {
 // and a refund has neither a target nor a place inside gross spending.
 function computeBudgetRefunds(monthKey) {
   const txs = getTransactions().filter(t => getTxEffectiveMonth(t) === monthKey)
-  const ctx = _budgetMonthContext(txs)
+  const ctx = _budgetMonthContext()
   let total = 0, count = 0
   for (const t of txs) {
     const r = budgetRefundAmount(t, ctx)
@@ -210,7 +210,7 @@ function _budgetCategoryProxy(catId) {
 function computeBudgetStatus(monthKey) {
   const budgets = getBudgetsForMonth(monthKey)
   const txs = getTransactions().filter(t => getTxEffectiveMonth(t) === monthKey)
-  const ctx = _budgetMonthContext(txs)
+  const ctx = _budgetMonthContext()
   const sets = _coveredCatSets(budgets)
 
   // Synthesize residual budget stubs if the user hasn't set one explicitly.
@@ -258,12 +258,6 @@ function computeBudgetStatus(monthKey) {
   }).sort((a,b) => b.pct - a.pct)
 }
 
-// Previous calendar month's key, e.g. '2026-01' for '2026-02'.
-function _prevMonthKey(monthKey) {
-  const [y, m] = monthKey.split('-').map(Number)
-  return _ym(new Date(y, m - 2, 1))
-}
-
 function _coveredCatSets(budgets) {
   const expense = new Set()
   const income = new Set()
@@ -284,7 +278,7 @@ function _coveredCatSets(budgets) {
 function computeBudgetRowTxs(catId, monthKey, type, { includeExcluded = false } = {}) {
   const budgets = getBudgetsForMonth(monthKey)
   const txs = getTransactions().filter(t => getTxEffectiveMonth(t) === monthKey)
-  const ctx = _budgetMonthContext(txs)
+  const ctx = _budgetMonthContext()
   const sets = _coveredCatSets(budgets)
   const effType = type || (_isRefundRow(catId) ? 'refund' : _isOtherIncome(catId) ? 'income' : 'expense')
 
@@ -350,59 +344,64 @@ function computeBudgetTotals(monthKey) {
   }
 }
 
+// ===== ONE WAY TO SAY HOW A MONTH STANDS =====
+// The class that colours a row. Exactly on the plan is not a breach: a fixed
+// bill lands on its budget to the agora every month.
+function budgetLevel(actual, budget, isIncome) {
+  if (!(budget > 0) || !(actual > 0)) return ''
+  const left = Math.round((budget - actual) * 100)
+  if (isIncome) return left <= 0 ? 'budget-ok' : actual >= budget * .7 ? 'budget-warn' : 'budget-danger'
+  if (left < 0) return 'budget-over'
+  return left === 0 || actual < budget * .7 ? 'budget-ok' : actual < budget * .9 ? 'budget-warn' : 'budget-danger'
+}
+
+// 100% only when it is exactly that: 99.8% of a target is not the target.
+function budgetPct(actual, budget) {
+  const pct = budget > 0 ? Math.round(actual / budget * 10000) / 100 : 0
+  return pct < 100 ? Math.floor(pct) : Math.ceil(pct)
+}
+
+function budgetStatusText(actual, budget, isIncome) {
+  if (!(budget > 0)) return isIncome ? 'לא הוגדר יעד' : 'לא הוגדר תקציב'
+  const left = Math.round((budget - actual) * 100) / 100
+  if (left === 0) return isIncome ? 'היעד הושג' : 'נוצל במלואו'
+  if (isIncome) return left > 0 ? `חסרים ${formatCurrency(left)}` : `${formatCurrency(-left)} מעל היעד`
+  return left > 0 ? `נותרו ${formatCurrency(left)}` : `חריגה של ${formatCurrency(-left)}`
+}
+
 // ===== DASHBOARD CARD (aggregated totals only) =====
-// Deliberately does NOT list per-category rows — the top-level budget screen
-// owns that. Clicking "הרחב" navigates there.
+// Deliberately does NOT list per-category rows — the budget screen owns that,
+// and the card's title links to it.
 function renderBudgetCard(containerId, monthKey) {
   const el = document.getElementById(containerId)
   if (!el) return
-  const { rows, expBudget, expActual, incBudget, incActual } = computeBudgetTotals(monthKey)
-  const openBtn = `<button class="btn-ghost" onclick="openBudgetScreenAtMonth('${monthKey}')">הרחב למסך תקציב ↗</button>`
-  // Synthetic residual rows always exist; treat the card as empty unless
-  // the user set something OR there are uncovered actuals worth showing.
-  const hasContent = rows.some(r => !r._synthetic || r.actual > 0)
-  if (!hasContent) {
-    el.innerHTML = `
-      <p style="color:var(--text-muted);font-size:.85rem;text-align:center;padding:1rem 0">לא הוגדרו תקציבים לחודש זה.</p>
-      <div style="text-align:center">${openBtn}</div>`
+  const { expBudget, expActual, incBudget, incActual } = computeBudgetTotals(monthKey)
+  if (!(expBudget > 0) && !(incBudget > 0)) {
+    el.innerHTML = emptyStateHTML({
+      title: `עוד לא הוגדר תקציב ל${_budgetFormatMonth(monthKey)}`,
+      text: `${expActual > 0 ? `הוצאות עד עכשיו: ${formatCurrency(expActual)}. ` : ''}אפשר להתחיל מהצעה לפי שלושת החודשים האחרונים.`,
+      actions: [{ label: 'הצעת תקציב', onclick: `openBudgetScreenAtMonth('${monthKey}');openBudgetGenModal('${monthKey}')` }],
+    })
     return
   }
-  const expRem = expBudget - expActual
-  const expPct = expBudget > 0 ? (expActual / expBudget) * 100 : 0
-  const expW = Math.min(100, expPct)
-  const expCls = expPct >= 100 ? 'budget-over' : expPct >= 90 ? 'budget-danger' : expPct >= 70 ? 'budget-warn' : 'budget-ok'
-  const hasInc = incBudget > 0 || incActual > 0
-  const incPct = incBudget > 0 ? (incActual / incBudget) * 100 : 0
-  const incW = Math.min(100, incPct)
-  const incCls = incPct >= 100 ? 'budget-ok' : incPct >= 70 ? 'budget-warn' : 'budget-danger'
-  const incRow = !hasInc ? '' : `
-    <div class="budget-agg-row ${incCls}">
-      <div class="budget-agg-head"><span>הכנסות צפויות</span>
-        <span class="budget-agg-nums">${formatCurrency(incActual)} / ${formatCurrency(incBudget)}</span></div>
-      <div class="budget-agg-bar-track"><div class="budget-agg-bar-fill" style="width:${incW}%"></div></div>
-      <div class="budget-agg-foot"><span>${incPct.toFixed(0)}%</span>
-        <span>${incActual>=incBudget?'מעל היעד ':'חסר '}${formatCurrency(Math.abs(incBudget - incActual))}</span></div>
+  const row = (title, actual, budget, isIncome) => {
+    const pct = budgetPct(actual, budget)
+    return `<div class="budget-agg-row ${budgetLevel(actual, budget, isIncome)}">
+      <div class="budget-agg-head"><span>${title}</span><span class="budget-agg-nums">${formatCurrency(actual)}${budget > 0 ? ` מתוך ${formatCurrency(budget)}` : ''}</span></div>
+      ${budget > 0 ? `<div class="budget-agg-bar-track"><div class="budget-agg-bar-fill" style="width:${Math.min(100, pct)}%"></div></div>` : ''}
+      <div class="budget-agg-foot"><span>${budgetStatusText(actual, budget, isIncome)}</span><span>${budget > 0 ? pct + '%' : ''}</span></div>
     </div>`
+  }
   // Refunds are stated, never subtracted from the bar: the bar tracks gross
   // spending against the plan, so folding a credit into it would understate
   // what the month actually cost.
   const refunds = computeBudgetRefunds(monthKey)
-  const refundNote = refunds.total > 0
-    ? `<div class="budget-agg-refund">החזרים בחודש זה: <span class="refund-color">${formatCurrency(refunds.total)}</span> · אינם מקוזזים מההוצאות</div>`
-    : ''
   el.innerHTML = `
     <div class="budget-agg-grid">
-      <div class="budget-agg-row ${expCls}">
-        <div class="budget-agg-head"><span>הוצאות</span>
-          <span class="budget-agg-nums">${formatCurrency(expActual)} / ${formatCurrency(expBudget)}</span></div>
-        <div class="budget-agg-bar-track"><div class="budget-agg-bar-fill" style="width:${expW}%"></div></div>
-        <div class="budget-agg-foot"><span>${expPct.toFixed(0)}%</span>
-          <span>${expRem>=0?'נותר ':'חריגה '}${formatCurrency(Math.abs(expRem))}</span></div>
-      </div>
-      ${incRow}
+      ${row('הוצאות', expActual, expBudget, false)}
+      ${incBudget > 0 || incActual > 0 ? row('הכנסות', incActual, incBudget, true) : ''}
     </div>
-    ${refundNote}
-    <div style="text-align:center;margin-top:.9rem">${openBtn}</div>`
+    ${refunds.total > 0 ? `<p class="gap-note">החזרים בחודש הזה: <span class="refund-color">${formatCurrency(refunds.total)}</span>. הם לא מנוכים מההוצאות.</p>` : ''}`
 }
 
 // ===== BUDGET SCREEN (top-level) =====
@@ -413,12 +412,8 @@ function getBudgetScreenMonth() {
   return _budgetScreenMonth
 }
 
-function setBudgetScreenMonth(m) { _budgetScreenMonth = m; renderBudgetScreen() }
-
 function shiftBudgetScreenMonth(delta) {
-  const [y, m] = getBudgetScreenMonth().split('-').map(Number)
-  const d = new Date(y, m - 1 + delta, 1)
-  _budgetScreenMonth = _ym(d)
+  _budgetScreenMonth = shiftMonth(getBudgetScreenMonth(), delta)
   renderBudgetScreen()
 }
 
@@ -438,208 +433,179 @@ function renderBudgetScreen() {
   if (!container) return
   const monthKey = getBudgetScreenMonth()
   const currentKey = _ym(new Date())
-  const isCurrent = monthKey === currentKey
-  const isFuture  = monthKey > currentKey
-  const isPast    = monthKey < currentKey
+  const isPast = monthKey < currentKey
+  const monthName = _budgetFormatMonth(monthKey)
   const { expBudget, expActual, incBudget, incActual } = computeBudgetTotals(monthKey)
-  const expRem = expBudget - expActual
-  const incRem = incBudget - incActual
+  const hasBudget = getBudgetsForMonth(monthKey).some(b => b.amount > 0)
   const netBudget = incBudget - expBudget
   const netActual = incActual - expActual
   // Signed carry-in from the carryover rows. It is already inside netActual —
   // stated here only so the reader can see how much of the net was inherited.
   const carryIn = budgetCarryIn(monthKey)
+  const sign = v => v >= 0 ? 'income-color' : 'expense-color'
 
-  const tag = isCurrent ? ' <span class="budget-month-tag">החודש</span>'
-            : isFuture  ? ' <span class="budget-month-tag budget-month-tag-future">עתיד</span>'
-            : ' <span class="budget-month-tag budget-month-tag-past">היסטוריה</span>'
-
+  const [tag, tagCls] = monthKey === currentKey ? ['החודש', ''] : isPast ? ['היסטוריה', 'budget-month-tag-past'] : ['עתיד', 'budget-month-tag-future']
+  const step = (delta, id, arrow) => {
+    const name = _budgetFormatMonth(shiftMonth(monthKey, delta))
+    return `<button type="button" class="btn-ghost" id="${id}" aria-label="${name}" onclick="shiftBudgetScreenMonth(${delta})">${delta < 0 ? arrow : ''}<span class="budget-step-name">${name}</span>${delta > 0 ? arrow : ''}</button>`
+  }
   const monthNav = `
     <div class="budget-month-nav">
-      <button class="btn-ghost" onclick="shiftBudgetScreenMonth(-1)">← חודש קודם</button>
-      <div class="budget-month-label">${_budgetFormatMonth(monthKey)}${tag}</div>
-      <button class="btn-ghost" onclick="shiftBudgetScreenMonth(1)">חודש הבא →</button>
+      ${step(-1, 'budgetPrevMonth', '→')}
+      <div class="budget-month-label">${monthName} <span class="budget-month-tag ${tagCls}">${tag}</span></div>
+      ${step(1, 'budgetNextMonth', '←')}
     </div>`
 
+  const card = (label, actual, budget, isIncome) => `
+      <div class="budget-summary-card">
+        <div class="budget-label">${label}</div>
+        <div class="budget-val"><span class="${isIncome ? 'income' : 'expense'}-color">${formatCurrency(actual)}</span>${budget > 0 ? ` מתוך ${formatCurrency(budget)}` : ''}</div>
+        <div class="budget-sub">${budgetStatusText(actual, budget, isIncome)}</div>
+      </div>`
   const summary = `
     <div class="budget-summary-grid">
-      <div class="budget-summary-card">
-        <div class="budget-label">הוצאות (בפועל / תקציב)</div>
-        <div class="budget-val"><span class="expense-color">${formatCurrency(expActual)}</span> / ${formatCurrency(expBudget)}</div>
-        <div class="budget-sub">${expRem>=0?'נותר ':'חריגה '}${formatCurrency(Math.abs(expRem))}</div>
-      </div>
-      <div class="budget-summary-card">
-        <div class="budget-label">הכנסות (בפועל / יעד)</div>
-        <div class="budget-val"><span class="income-color">${formatCurrency(incActual)}</span> / ${formatCurrency(incBudget)}</div>
-        <div class="budget-sub">${incRem<=0?'מעל היעד ':'חסר '}${formatCurrency(Math.abs(incRem))}</div>
-      </div>
+      ${card('הוצאות', expActual, expBudget, false)}
+      ${card('הכנסות', incActual, incBudget, true)}
       <div class="budget-summary-card">
         <div class="budget-label">נטו</div>
-        <div class="budget-val ${netActual>=0?'income-color':'expense-color'}">${formatCurrency(netActual)}</div>
-        <div class="budget-sub">מתוכנן: <span class="${netBudget>=0?'income-color':'expense-color'}">${formatCurrency(netBudget)}</span></div>
-        ${carryIn ? `<div class="budget-sub" title="הנטו כולל כבר את היתרה שנגררה מסוף החודש הקודם">מזה יתרה מועברת: <span class="${carryIn>=0?'income-color':'expense-color'}">${formatCurrency(carryIn)}</span></div>` : ''}
+        <div class="budget-val ${sign(netActual)}">${formatCurrency(netActual)}</div>
+        ${hasBudget ? `<div class="budget-sub">לפי התקציב: <span class="${sign(netBudget)}">${formatCurrency(netBudget)}</span></div>` : ''}
+        ${carryIn ? `<div class="budget-sub" title="הנטו כבר כולל את היתרה שהועברה מסוף החודש הקודם">מזה יתרה מחודש קודם: <span class="${sign(carryIn)}">${formatCurrency(carryIn)}</span></div>` : ''}
       </div>
     </div>`
 
-  const actions = isPast ? '' : `
-    <div class="budget-actions">
-      <button class="btn-primary" onclick="openBudgetGenModalForMonth('${monthKey}')">הצע תקציב ל${_budgetFormatMonth(monthKey)}</button>
-      <button class="btn-ghost" onclick="copyBudgetFromPrevMonth()">העתק מחודש קודם</button>
-      <button class="btn-ghost" onclick="importCarryoverFromPrevMonth()" title="קורא את היתרה שהייתה בפועל בחשבונות העו״ש והמזומן בסוף החודש הקודם, ומכניס אותה כשורת יתרה מועברת">ייבא יתרת חודש קודם</button>
-      <button class="btn-ghost" onclick="clearBudgetForMonth()">נקה חודש זה</button>
-    </div>`
+  const btn = (label, onclick, cls = 'btn-ghost', tip = '') => `<button type="button" class="${cls}" onclick="${onclick}" title="${tip}">${label}</button>`
+  const filters = hasBudget ? btn(`חריגות (${_budgetFilterRows(monthKey, 'over').length})`, "openBudgetFilter('over')") + btn(`נוצלו מתחת לחצי (${_budgetFilterRows(monthKey, 'under').length})`, "openBudgetFilter('under')") : ''
+  const edits = isPast ? '' : btn('הצעת תקציב', `openBudgetGenModal('${monthKey}')`, hasBudget ? 'btn-ghost' : 'btn-primary')
+    + btn('העתקה מחודש קודם', 'copyBudgetFromPrevMonth()')
+    + btn('הוספת יתרה מחודש קודם', 'importCarryoverFromPrevMonth()', 'btn-ghost', 'קריאת היתרה שהייתה בחשבונות העו״ש והמזומן בסוף החודש הקודם, והוספתה כשורה בתקציב')
+    + (hasBudget ? btn('מחיקת תקציב החודש', 'clearBudgetForMonth()') : '')
+  const actions = hasBudget ? `<div class="btn-row budget-actions">${filters}${edits}</div>`
+    : isPast ? `<p class="gap-note">לא הוגדר תקציב ל${monthName}.</p>`
+    : `<div class="card">
+        <p class="budget-invite"><strong>עוד לא הוגדר תקציב ל${monthName}.</strong> אפשר להתחיל מהצעה לפי שלושת החודשים האחרונים, להעתיק את החודש הקודם או למלא סכומים בטבלה.</p>
+        <div class="btn-row budget-actions">${edits}</div>
+      </div>`
 
-  const filterBar = `
-    <div class="budget-filterbar">
-      <button class="btn-ghost" onclick="openBudgetUnder('${monthKey}')">טרם מומשו</button>
-      <button class="btn-ghost" onclick="openBudgetOver('${monthKey}')">חריגות תקציב</button>
-    </div>`
-
-  container.innerHTML = monthNav + summary + filterBar + actions + _renderBudgetScreenTable(monthKey, isPast)
+  keepFocus(container, () => {
+    container.innerHTML = monthNav + summary + _budgetGapNote(monthKey, expActual) + actions + _renderBudgetScreenTable(monthKey, isPast, hasBudget)
+  })
 }
 
-// Budget sub-views: under-utilized (actual < 50% of budget) and overruns
-// (actual > budget +30% AND the overage is material, ≥ ₪300). Both open a sheet
-// listing the matching expense rows; tapping a row drills into its transactions.
+// Why this month's spending is not the dashboard's figure: purchases instead of
+// the card's bill, and rows the user took out of the budget.
+function _budgetGapNote(monthKey, expActual) {
+  const txs = getTransactions().filter(t => getTxEffectiveMonth(t) === monthKey)
+  const ctx = _budgetMonthContext()
+  const removed = txs.reduce((s, t) => s + (t.excludeFromBudget ? budgetExpenseAmount({ ...t, excludeFromBudget: false }, ctx) : 0), 0)
+  const deficit = getBudgetsForMonth(monthKey).find(b => b.categoryId === CARRYOVER_EXPENSE_ID)?.amount || 0
+  return spendingGapNote(txs, expActual - deficit + removed)
+    + (removed > 0 ? `<p class="gap-note">${formatCurrency(removed)} הוצאו ידנית מהתקציב ולא נספרים כאן.</p>` : '')
+}
+
+// Two short lists: overruns (more than 30% above the budget and at least ₪300),
+// and rows that used less than half of theirs. For income the first is above the
+// target and the second is short of it.
 const BUDGET_UNDER_PCT = 0.5
 const BUDGET_OVER_PCT = 1.3
 const BUDGET_OVER_MIN_DELTA = 300
 let _budgetFilterSheet = null
 
-function openBudgetUnder(monthKey) { _openBudgetFilterSheet(monthKey || getBudgetScreenMonth(), 'under') }
-function openBudgetOver(monthKey) { _openBudgetFilterSheet(monthKey || getBudgetScreenMonth(), 'over') }
+function _budgetFilterRows(monthKey, mode) {
+  const rows = computeBudgetStatus(monthKey).filter(r => !r.isResidual && !_isCarryover(r.categoryId) && r.budget > 0 && (
+    mode === 'under'
+      ? r.actual < r.budget * BUDGET_UNDER_PCT
+      : r.actual > r.budget * BUDGET_OVER_PCT && r.actual - r.budget >= BUDGET_OVER_MIN_DELTA))
+  return rows.sort((a, b) => mode === 'under' ? a.pct - b.pct : (b.actual - b.budget) - (a.actual - a.budget))
+}
 
-function _openBudgetFilterSheet(monthKey, mode) {
-  if (typeof UK_sheet !== 'function') return
-  // Applies to BOTH expense and income budgets:
-  //  under → expense under-spent / income under-earned (actual < 50% of plan)
-  //  over  → expense overspent / income above target (actual > +30%, material)
-  const rows = computeBudgetStatus(monthKey).filter(r =>
-    !r.isResidual && !_isCarryover(r.categoryId) && r.budget > 0 && (
-      mode === 'under'
-        ? r.actual < r.budget * BUDGET_UNDER_PCT
-        : (r.actual > r.budget * BUDGET_OVER_PCT && (r.actual - r.budget) >= BUDGET_OVER_MIN_DELTA)
-    ))
-  rows.sort((a, b) => mode === 'under' ? a.pct - b.pct : (b.actual - b.budget) - (a.actual - a.budget))
-  const title = mode === 'under' ? `סעיפים שטרם מומשו · ${_budgetFormatMonth(monthKey)}` : `חריגות תקציב · ${_budgetFormatMonth(monthKey)}`
-  const empty = mode === 'under' ? 'אין סעיפים מתחת ל-50% מהתקציב/היעד' : 'אין חריגות מהותיות (מעל 30% ולפחות ₪300)'
-  const body = rows.length === 0
-    ? `<p style="color:var(--text-muted);text-align:center;padding:2rem">${empty}</p>`
-    : rows.map(r => {
-        const isInc = r.type === 'income'
-        const delta = r.actual - r.budget
-        const sub = mode === 'under'
-          ? `${isInc ? 'חסר' : 'נותר'} ${formatCurrency(r.budget - r.actual)}`
-          : `${isInc ? 'מעל היעד' : 'חריגה'} ${formatCurrency(delta)}`
-        // green = the "good" direction (expense under / income over), red otherwise
-        const good = mode === 'under' ? !isInc : isInc
-        const cls = good ? 'income-color' : 'expense-color'
-        return `<button class="bf-row" onclick="_budgetFilterGo('${r.categoryId}','${monthKey}')">
-          <span class="bf-cat">${catIconHTML(r.cat) || uiIcon('file', 16)} ${escHtml(r.cat.name)}${isInc ? ' <span class="bf-badge">הכנסה</span>' : ''}</span>
-          <div class="bf-side">
-            <span class="bf-nums"><span class="${cls}">${formatCurrency(r.actual)}</span> / ${formatCurrency(r.budget)}</span>
-            <span class="bf-sub ${cls}">${Math.round(r.pct)}% · ${sub}</span>
-          </div>
-        </button>`
-      }).join('')
-  _budgetFilterSheet = UK_sheet({ title, content: `<div class="bf-list">${body}</div>` })
+function openBudgetFilter(mode) {
+  const monthKey = getBudgetScreenMonth(), rows = _budgetFilterRows(monthKey, mode)
+  const body = rows.map(r => {
+    const isInc = r.type === 'income'
+    // green = the "good" direction (expense under / income over), red otherwise
+    const cls = (mode === 'under') !== isInc ? 'income-color' : 'expense-color'
+    return `<button type="button" class="bf-row" onclick="_budgetFilterGo('${r.categoryId}','${monthKey}')">
+      <span class="bf-cat">${catIconHTML(r.cat) || uiIcon('file', 16)} ${escHtml(r.cat.name)}${isInc ? ' <span class="bf-badge">הכנסה</span>' : ''}</span>
+      <span class="bf-side">
+        <span class="bf-nums"><span class="${cls}">${formatCurrency(r.actual)}</span> מתוך ${formatCurrency(r.budget)}</span>
+        <span class="bf-sub ${cls}">${budgetPct(r.actual, r.budget)}% · ${budgetStatusText(r.actual, r.budget, isInc)}</span>
+      </span>
+    </button>`
+  }).join('') || `<p class="empty-line">${mode === 'under' ? 'כל הסעיפים נוצלו ביותר מחצי.' : 'אין חריגות של יותר מ-30% ולפחות ₪300.'}</p>`
+  _budgetFilterSheet = UK_sheet({
+    title: `${mode === 'under' ? 'סעיפים שנוצלו מתחת לחצי' : 'חריגות מהתקציב'}, ${_budgetFormatMonth(monthKey)}`,
+    content: `<div class="bf-list">${body}</div>`,
+  })
 }
 
 function _budgetFilterGo(catId, monthKey) {
-  if (_budgetFilterSheet) { _budgetFilterSheet.close(); _budgetFilterSheet = null }
-  if (typeof navigateBudgetCatToTx === 'function') navigateBudgetCatToTx(catId, monthKey)
+  _budgetFilterSheet?.close()
+  _budgetFilterSheet = null
+  navigateBudgetCatToTx(catId, monthKey)
 }
 
-function _renderBudgetScreenTable(monthKey, readOnly) {
-  const cats = getCategoriesSorted()
-  const expCats = cats.filter(c => c.type === 'expense')
-  const incCats = cats.filter(c => c.type === 'income')
-  const budgets = getBudgetsForMonth(monthKey)
-  const byKey = {}
-  budgets.forEach(b => { byKey[b.categoryId + '|' + (b.type || 'expense')] = b })
-  const statusRows = computeBudgetStatus(monthKey)
-  const rowByKey = {}
-  statusRows.forEach(r => { rowByKey[r.categoryId + '|' + r.type] = r })
+// Enter moves to the next amount, like in a spreadsheet. Tab also stops at names.
+function _budgetEnterKey(e) {
+  if (e.key !== 'Enter' || !e.target.matches('.budget-input')) return
+  e.preventDefault()
+  const inputs = [...e.currentTarget.querySelectorAll('.budget-input')]
+  ;(inputs[inputs.indexOf(e.target) + (e.shiftKey ? -1 : 1)] || e.target).focus()
+}
 
-  const row = (c, type, opts = {}) => {
-    const { residual = false, residualTag = '', residualRowCls = '', residualTitle = '', noClick = false } = opts
-    const key = c.id + '|' + type
-    const b = byKey[key]
-    const status = rowByKey[key]
-    const actual = status?.actual ?? 0
-    const budget = b?.amount ?? 0
-    const rawPct = budget > 0 ? (actual / budget) * 100 : 0
-    const pct = Math.min(100, rawPct)
+function _renderBudgetScreenTable(monthKey, readOnly, hasBudget) {
+  const cats = getCategoriesSorted()
+  const rowByKey = new Map(computeBudgetStatus(monthKey).map(r => [r.categoryId + '|' + r.type, r]))
+  // What each category cost or brought in, with or without a budget of its own.
+  const txs = getTransactions().filter(t => getTxEffectiveMonth(t) === monthKey)
+  const ctx = _budgetMonthContext()
+  const sums = amountOf => new Map(_byCategory(txs, amountOf).rows.map(r => [r.catId, r.total]))
+  const own = { expense: sums(t => budgetExpenseAmount(t, ctx)), income: sums(budgetIncomeAmount) }
+
+  const row = (c, type, { tag = '', tagTip = '', rowCls = '', opens = true } = {}) => {
     const isIncome = type === 'income'
-    const cls = isIncome
-      ? (rawPct >= 100 ? 'budget-ok' : rawPct >= 70 ? 'budget-warn' : rawPct > 0 ? 'budget-danger' : '')
-      : (rawPct >= 100 ? 'budget-over' : rawPct >= 90 ? 'budget-danger' : rawPct >= 70 ? 'budget-warn' : rawPct > 0 ? 'budget-ok' : '')
-    const actualCls = isIncome ? 'income-color' : 'expense-color'
-    const actualCell = budget > 0 || actual > 0
-      ? `<span class="budget-screen-actual ${actualCls}">${formatCurrency(actual)}</span>`
-      : '<span class="budget-screen-actual" style="color:var(--text-muted)">—</span>'
-    const input = readOnly
-      ? `<span class="budget-screen-budget">${budget > 0 ? formatCurrency(budget) : '—'}</span>`
-      : `<div class="budget-input-wrap">
-           <span class="budget-currency">₪</span>
-           <input type="number" min="0" step="10" value="${b?.amount || ''}" placeholder="0"
-             data-cat="${c.id}" data-type="${type}" data-month="${monthKey}"
-             class="budget-input" onchange="onBudgetScreenChange(this)">
-         </div>`
-    const onClick = noClick ? '' : `openBudgetRowModal('${c.id}','${monthKey}','${type}')`
-    const catAttrs = noClick
-      ? `class="budget-screen-cat"`
-      : `class="budget-screen-cat budget-screen-cat-link" role="link" tabindex="0" onclick="${onClick}"`
-    const tag = residualTag ? ` <span class="budget-unforeseen-tag" title="${residualTitle}">${residualTag}</span>` : ''
-    const linkTitle = noClick ? '' : (residual ? residualTitle : 'ערוך אילו עסקאות נכללות בשורה זו')
+    const status = rowByKey.get(c.id + '|' + type)
+    const budget = status?.budget || 0
+    const actual = status ? status.actual : own[type].get(c.id) || 0
+    const pct = budgetPct(actual, budget)
+    const name = `${catIconHTML(c) || uiIcon('file', 16)} <span>${escHtml(c.name)}</span>${tag ? ` <span class="budget-unforeseen-tag" title="${tagTip}">${tag}</span>` : ''}`
+    const note = !status && actual > 0 && hasBudget
+      ? `<span class="budget-row-note">${isIncome ? `בלי יעד, נספר ב"${OTHER_INCOME_NAME}"` : `בלי תקציב, נספר ב${UNFORESEEN_NAME}`}</span>` : ''
     return `
-      <div class="budget-screen-row ${residualRowCls} ${cls}">
-        <span ${catAttrs}${linkTitle ? ` title="${linkTitle}"` : ''}>${catIconHTML(c) || uiIcon('file', 16)} ${escHtml(c.name)}${tag}</span>
-        <span class="budget-screen-actual-wrap"${onClick ? ` onclick="${onClick}" style="cursor:pointer"` : ''}>${actualCell}</span>
-        ${input}
-        <div class="budget-screen-bar-track"><div class="budget-screen-bar-fill" style="width:${pct}%"></div></div>
+      <div class="budget-screen-row ${rowCls} ${budgetLevel(actual, budget, isIncome)}">
+        <div class="budget-screen-cat">${opens
+          ? `<button type="button" data-key="name|${c.id}|${type}" title="${tagTip || 'העסקאות שנספרו בשורה הזו'}" onclick="openBudgetRowModal('${c.id}','${monthKey}','${type}')">${name}</button>`
+          : `<span class="budget-screen-name">${name}</span>`}${note}</div>
+        <span class="budget-screen-actual ${actual > 0 ? (isIncome ? 'income-color' : 'expense-color') : 'budget-none'}">${actual > 0 || budget > 0 ? formatCurrency(actual) : '—'}</span>
+        ${readOnly
+          ? `<span class="budget-screen-budget ${budget > 0 ? '' : 'budget-none'}">${budget > 0 ? formatCurrency(budget) : '—'}</span>`
+          : `<div class="budget-input-wrap">
+              <span class="budget-currency">₪</span>
+              <input type="text" inputmode="decimal" autocomplete="off" class="budget-input" value="${budget > 0 ? budget.toLocaleString('en-US') : ''}" placeholder="0"
+                aria-label="${isIncome ? 'יעד' : 'תקציב'}, ${escAttr(c.name)}" data-key="${c.id}|${type}" onfocus="this.select()" onchange="onBudgetScreenChange(this)">
+            </div>`}
+        <div class="budget-screen-bar">${budget > 0 ? `<div class="budget-screen-bar-track"><div class="budget-screen-bar-fill" style="width:${Math.min(100, pct)}%"></div></div><span class="budget-screen-pct">${pct}%</span>` : ''}</div>
       </div>`
   }
 
-  const uRow = row(
-    _budgetCategoryProxy(UNFORESEEN_ID),
-    'expense',
-    {
-      residual: true,
-      residualTag: 'אוטומטי',
-      residualRowCls: 'budget-unforeseen-row',
-      residualTitle: 'סוכם כל הוצאה ללא תקציב משלה. לחיצה פותחת עורך כדי להוציא ידנית עסקאות שלא צריכות להיכלל',
-    }
-  )
-  const oiRow = row(
-    _budgetCategoryProxy(OTHER_INCOME_ID),
-    'income',
-    {
-      residual: true,
-      residualTag: 'אוטומטי',
-      residualRowCls: 'budget-other-income-row',
-      residualTitle: 'סוכמת כל הכנסה ללא יעד תקציב משלה. לחיצה פותחת עורך כדי להוציא ידנית הכנסות שלא צריכות להיכלל',
-    }
-  )
-  // Carryover rows carry a tag because their 'בפועל' cell is permanently empty:
-  // no transaction happened this month, the money moved last month. Without it
-  // the row reads as a broken auto-row instead of a planning line the user fills
-  // in (by hand, or via the 'ייבא יתרת חודש קודם' action).
-  const coTag = 'ידני'
-  const coIncTitle = 'הכסף שהיה בפועל בחשבונות העו״ש והמזומן בסוף החודש הקודם. נספר גם ב&quot;בפועל&quot; — הסכום כבר בחשבון. מלא ידנית או לחץ &quot;ייבא יתרת חודש קודם&quot;'
-  const coExpTitle = 'יתרה שלילית (מינוס) בחשבונות בסוף החודש הקודם. נספרת גם ב&quot;בפועל&quot; — המינוס כבר בחשבון. מלא ידנית או לחץ &quot;ייבא יתרת חודש קודם&quot;'
-  const coIncRow = row(
-    _budgetCategoryProxy(CARRYOVER_INCOME_ID),
-    'income',
-    { residualRowCls: 'budget-carryover-row budget-carryover-income-row', noClick: true,
-      residualTag: coTag, residualTitle: coIncTitle }
-  )
-  const coExpRow = row(
-    _budgetCategoryProxy(CARRYOVER_EXPENSE_ID),
-    'expense',
-    { residualRowCls: 'budget-carryover-row budget-carryover-expense-row', noClick: true,
-      residualTag: coTag, residualTitle: coExpTitle }
-  )
+  // Without any budget these two would only repeat the totals above.
+  const unforeseen = !hasBudget ? '' : row(_budgetCategoryProxy(UNFORESEEN_ID), 'expense', {
+    tag: 'אוטומטי', rowCls: 'budget-unforeseen-row',
+    tagTip: 'סך ההוצאות בקטגוריות שאין להן תקציב. לחיצה מציגה אותן ומאפשרת להוציא עסקאות מהחישוב',
+  })
+  const otherIncome = !hasBudget ? '' : row(_budgetCategoryProxy(OTHER_INCOME_ID), 'income', {
+    tag: 'אוטומטי', rowCls: 'budget-other-income-row',
+    tagTip: 'סך ההכנסות בקטגוריות שאין להן יעד. לחיצה מציגה אותן ומאפשרת להוציא הכנסות מהחישוב',
+  })
+  // No transaction stands behind these two: the money moved last month.
+  const carriedIn = row(_budgetCategoryProxy(CARRYOVER_INCOME_ID), 'income', {
+    tag: 'ידני', rowCls: 'budget-carryover-row budget-carryover-income-row', opens: false,
+    tagTip: 'הכסף שהיה בחשבונות העו״ש והמזומן בסוף החודש הקודם. הוא נספר גם בתקציב וגם בפועל, כי הסכום כבר בחשבון',
+  })
+  const carriedOut = row(_budgetCategoryProxy(CARRYOVER_EXPENSE_ID), 'expense', {
+    tag: 'ידני', rowCls: 'budget-carryover-row budget-carryover-expense-row', opens: false,
+    tagTip: 'מינוס שהיה בחשבונות בסוף החודש הקודם. הוא נספר גם בתקציב וגם בפועל, כי הוא כבר בחשבון',
+  })
 
   // Refunds row: read-only, no budget input, and outside the category list —
   // gross spending is what the categories above measure, and this is the credit
@@ -647,43 +613,21 @@ function _renderBudgetScreenTable(monthKey, readOnly) {
   const refunds = computeBudgetRefunds(monthKey)
   const refundRow = refunds.total <= 0 ? '' : `
       <div class="budget-screen-row budget-refund-row">
-        <span class="budget-screen-cat budget-screen-cat-link" role="link" tabindex="0"
-              onclick="openBudgetRowModal('${REFUND_BUCKET_ID}','${monthKey}','refund')"
-              title="החזרים שהתקבלו בחודש זה. אינם מקוזזים מ'בפועל' של הקטגוריות — לחץ לפירוט">
-          ${uiIcon('undo', 16)} ${REFUND_BUCKET_NAME}
-          <span class="budget-unforeseen-tag" title="לא מקוזז מהקטגוריות">אוטומטי</span>
-        </span>
-        <span class="budget-screen-actual-wrap" onclick="openBudgetRowModal('${REFUND_BUCKET_ID}','${monthKey}','refund')" style="cursor:pointer">
-          <span class="budget-screen-actual refund-color">${formatCurrency(refunds.total)}</span>
-        </span>
-        <span class="budget-screen-budget" style="color:var(--text-muted)">—</span>
-        <div class="budget-screen-bar-track"></div>
+        <div class="budget-screen-cat"><button type="button" data-key="name|refunds" onclick="openBudgetRowModal('${REFUND_BUCKET_ID}','${monthKey}','refund')" title="החזרים שהתקבלו בחודש הזה. הם לא מנוכים מההוצאות של הקטגוריות">
+          ${uiIcon('undo', 16)} <span>${REFUND_BUCKET_NAME}</span> <span class="budget-unforeseen-tag">אוטומטי</span></button></div>
+        <span class="budget-screen-actual refund-color">${formatCurrency(refunds.total)}</span>
+        <span class="budget-screen-budget budget-none">—</span>
+        <div class="budget-screen-bar"></div>
       </div>`
 
-  return `
-    <div class="budget-screen-section">
-      <h3 class="budget-screen-heading">הוצאות</h3>
-      <div class="budget-screen-list-head">
-        <span>קטגוריה</span><span>בפועל</span><span>תקציב</span><span></span>
-      </div>
-      <div class="budget-screen-table">
-        ${expCats.map(c => row(c, 'expense')).join('')}
-        ${coExpRow}
-        ${uRow}
-        ${refundRow}
-      </div>
-    </div>
-    <div class="budget-screen-section">
-      <h3 class="budget-screen-heading">הכנסות צפויות</h3>
-      <div class="budget-screen-list-head">
-        <span>קטגוריה</span><span>בפועל</span><span>יעד</span><span></span>
-      </div>
-      <div class="budget-screen-table">
-        ${incCats.map(c => row(c, 'income')).join('')}
-        ${coIncRow}
-        ${oiRow}
-      </div>
+  const section = (title, target, rows) => `
+    <div class="card">
+      <div class="card-title">${title}</div>
+      <div class="budget-screen-list-head"><span>קטגוריה</span><span>בפועל</span><span>${target}</span><span></span></div>
+      <div class="budget-screen-table" onkeydown="_budgetEnterKey(event)">${rows}</div>
     </div>`
+  return section('הוצאות', 'תקציב', cats.filter(c => c.type === 'expense').map(c => row(c, 'expense')).join('') + carriedOut + unforeseen + refundRow)
+    + section('הכנסות צפויות', 'יעד', cats.filter(c => c.type === 'income').map(c => row(c, 'income')).join('') + carriedIn + otherIncome)
 }
 
 // Click-through from budget category → transactions view, scoped to that
@@ -691,61 +635,32 @@ function _renderBudgetScreenTable(monthKey, readOnly) {
 // over a single calendar month, which lines up with computeBudgetStatus's
 // getTxEffectiveMonth grouping — same set of rows the "בפועל" cell counted.
 function navigateBudgetCatToTx(catId, monthKey) {
-  const [y, m] = monthKey.split('-').map(Number)
-  const lastDay = new Date(y, m, 0).getDate()
-  const pad = n => String(n).padStart(2, '0')
-  const start = `${y}-${pad(m)}-01`
-  const end   = `${y}-${pad(m)}-${pad(lastDay)}`
-  // 'custom' so the period selector reflects the chosen range and the user can
-  // see/edit it, instead of an unrecognised key that highlights nothing.
-  setActivePeriod({ key: 'custom', label: _budgetFormatMonth(monthKey), start, end })
-  if (typeof txSetReturnContext === 'function' && typeof _currentScreen === 'string' && _currentScreen && _currentScreen !== 'transactions') {
-    const cat = (typeof _budgetCategoryProxy === 'function') ? _budgetCategoryProxy(catId) : null
-    txSetReturnContext({ screen: _currentScreen, fromLabel: 'חזרה', label: cat ? cat.name : '' })
-  }
-  navigate('transactions')
-  // After navigate, the filter elements exist. Reset orthogonal filters that
-  // would hide rows the budget tile counted (account / flow / search), then
-  // pin the category and redraw.
-  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v }
-  setVal('txSearch', '')
-  setVal('txAccountFilter', '')
-  setVal('txFlowFilter', '')
-  setVal('txTypeFilter', 'all')
-  setVal('txCategoryFilter', catId)
-  if (typeof _txPage !== 'undefined') _txPage = 0
-  if (typeof _drawTxTable === 'function') _drawTxTable()
+  openTransactions({ category: catId, period: monthPeriod(monthKey), back: { label: _budgetCategoryProxy(catId)?.name || '' } })
 }
 
+// The field reports its change before the browser moves to the next one, so the
+// redraw waits for the move: drawn at once, Tab had nowhere left to land.
 function onBudgetScreenChange(input) {
-  const catId = input.dataset.cat
-  const type = input.dataset.type || 'expense'
-  const monthKey = input.dataset.month
-  const val = parseFloat(input.value)
-  if (!val || val <= 0) {
-    deleteBudget(catId, monthKey)
-  } else {
-    setBudget(catId, monthKey, val, type)
-  }
-  renderBudgetScreen()
+  const [catId, type] = input.dataset.key.split('|'), monthKey = getBudgetScreenMonth()
+  const text = input.value.trim(), val = text ? parseAmountValue(text) : 0
+  if (!Number.isFinite(val) || val < 0) toast('יש להזין סכום במספרים', { type: 'error' })
+  else if (val === 0) deleteBudget(catId, monthKey)
+  else setBudget(catId, monthKey, val, type)
+  setTimeout(renderBudgetScreen)
 }
 
-async function copyBudgetFromPrevMonth() {
-  const monthKey = getBudgetScreenMonth()
-  const [y, m] = monthKey.split('-').map(Number)
-  const prev = _ym(new Date(y, m - 2, 1))
+function copyBudgetFromPrevMonth() {
+  const monthKey = getBudgetScreenMonth(), prev = shiftMonth(monthKey, -1)
   // Exclude carryover rows — they are month-specific and shouldn't be blindly copied.
   const source = getBudgetsForMonth(prev).filter(b => !_isCarryover(b.categoryId))
-  if (source.length === 0) { toast(`אין תקציב ב-${_budgetFormatMonth(prev)}`, { type: 'error' }); return }
-  if (!await confirmDialog(`להעתיק ${source.length} ערכי תקציב מ-${_budgetFormatMonth(prev)} ל-${_budgetFormatMonth(monthKey)}? (דריסת ערכים קיימים)`, { confirmText: 'העתק' })) return
-  source.forEach(b => setBudget(b.categoryId, monthKey, b.amount, b.type || 'expense'))
+  if (source.length === 0) { toast(`אין תקציב ל${_budgetFormatMonth(prev)}`, { type: 'error' }); return }
+  const undo = undoable(['finBudgets'], () => source.forEach(b => setBudget(b.categoryId, monthKey, b.amount, b.type || 'expense')))
   renderBudgetScreen()
+  toast(`${countOf(source.length, 'סכום אחד הועתק', 'סכומים הועתקו')} מ${_budgetFormatMonth(prev)}`, { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 // The balance a month carries IN — the carryover planning rows the user (or a
 // previous import) put on that month. Signed: surplus positive, deficit negative.
-// These rows have actual=0 by design, so they never show up in incActual /
-// expActual and have to be read straight off the budget records.
 function budgetCarryIn(monthKey) {
   const rows = getBudgetsForMonth(monthKey)
   const inc = rows.find(b => b.categoryId === CARRYOVER_INCOME_ID)?.amount || 0
@@ -792,26 +707,16 @@ function _monthOverrideCarryShift(monthKey) {
   return shift
 }
 
-// The balance this month is heading toward. The carried row already sits inside
-// incActual/expActual, so this is simply the month's net — no second addition.
-// An estimate, not a bank figure: the rest of the net comes from budget scope
-// (CC detail instead of the lump), which is not the series an account balance
-// moves on.
-function budgetClosingBalance(monthKey) {
-  const { incActual, expActual } = computeBudgetTotals(monthKey)
-  return incActual - expActual
-}
-
 // Reads the previous month's closing bank balance and offers to fill it in as
 // the carryover planning row for the current budget month. Manual on purpose —
 // nothing writes a carryover row on its own, because the row is a plan, and a
 // month that is still running has no final balance to hand over yet.
 async function importCarryoverFromPrevMonth() {
   const monthKey = getBudgetScreenMonth()
-  const prev = _prevMonthKey(monthKey)
+  const prev = shiftMonth(monthKey, -1)
   const accts = getAccounts().filter(a => PL_ACCOUNT_TYPES.has(a.type))
   if (accts.length === 0) {
-    toast('אין חשבונות עו״ש/מזומן שמהם אפשר לקרוא יתרה', { type: 'error' })
+    toast('אין חשבון עו"ש או מזומן שאפשר לקרוא ממנו יתרה', { type: 'error' })
     return
   }
   const asOf = _monthEndISO(prev)
@@ -824,11 +729,11 @@ async function importCarryoverFromPrevMonth() {
     .concat(Math.abs(shift) >= 0.01 ? [`שויך ידנית לחודש אחר: ${formatCurrencyPlain(shift)}`] : [])
     .join(' · ')
   const desc = net > 0
-    ? `יתרה של ${formatCurrencyPlain(net)} בחשבונות ב-${_isoToDmy(asOf)} — תועבר כהכנסה מועברת.`
-    : `יתרה שלילית של ${formatCurrencyPlain(Math.abs(net))} בחשבונות ב-${_isoToDmy(asOf)} — תועבר כגירעון מחודש קודם.`
+    ? `ב-${_isoToDmy(asOf)} היו בחשבונות ${formatCurrencyPlain(net)}. הסכום יתווסף להכנסות של ${_budgetFormatMonth(monthKey)}.`
+    : `ב-${_isoToDmy(asOf)} היה בחשבונות מינוס של ${formatCurrencyPlain(Math.abs(net))}. הסכום יתווסף להוצאות של ${_budgetFormatMonth(monthKey)}.`
   // confirmDialog renders via textContent — first line is the title, the rest
   // is the body. No markup here.
-  if (!await confirmDialog(`${_budgetFormatMonth(prev)}: ${desc}\n${parts}`, { confirmText: 'העבר' })) return
+  if (!await confirmDialog(`להוסיף את היתרה מחודש קודם?\n${desc}\n${parts}`, { confirmText: 'הוספה' })) return
   if (net > 0) {
     setBudget(CARRYOVER_INCOME_ID,  monthKey, net,          'income')
     deleteBudget(CARRYOVER_EXPENSE_ID, monthKey)
@@ -839,17 +744,12 @@ async function importCarryoverFromPrevMonth() {
   renderBudgetScreen()
 }
 
-async function clearBudgetForMonth() {
-  const monthKey = getBudgetScreenMonth()
-  const source = getBudgetsForMonth(monthKey)
-  if (source.length === 0) return
-  if (!await confirmDialog(`למחוק את כל ${source.length} ערכי התקציב ל-${_budgetFormatMonth(monthKey)}?`, { danger: true, confirmText: 'מחק' })) return
-  saveBudgets(getBudgets().filter(b => b.monthKey !== monthKey))
+function clearBudgetForMonth() {
+  const monthKey = getBudgetScreenMonth(), count = getBudgetsForMonth(monthKey).length
+  if (count === 0) return
+  const undo = undoable(['finBudgets'], () => saveBudgets(getBudgets().filter(b => b.monthKey !== monthKey)))
   renderBudgetScreen()
-}
-
-function openBudgetGenModalForMonth(monthKey) {
-  if (typeof openBudgetGenModal === 'function') openBudgetGenModal(monthKey)
+  toast(`התקציב של ${_budgetFormatMonth(monthKey)} נמחק`, { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 // ===== BUDGET ROW EDITOR =====
@@ -873,85 +773,52 @@ function closeBudgetRowModal() {
 function _renderBudgetRowModal() {
   const state = _budgetRowModalState
   const body = document.getElementById('budgetRowBody')
-  const title = document.getElementById('budgetRowTitle')
   if (!body || !state) return
   const { catId, monthKey, type } = state
   const cat = _budgetCategoryProxy(catId)
-  const catLabel = cat ? `${catIconText(cat)} ${cat.name}`.trim() : 'קטגוריה'
-  if (title) title.textContent = `${catLabel} – ${_budgetFormatMonth(monthKey)}`
-
   const rows = computeBudgetRowTxs(catId, monthKey, type, { includeExcluded: true })
-  const isIncome = type === 'income'
-  const isRefund = type === 'refund'
-  const amtCls = isIncome ? 'income-color' : isRefund ? 'refund-color' : 'expense-color'
-  const isResidual = _isResidual(catId)
+  const isRefund = type === 'refund', isResidual = _isResidual(catId)
+  const amtCls = type === 'income' ? 'income-color' : isRefund ? 'refund-color' : 'expense-color'
+  const uncheck = 'הסרת סימון מוציאה עסקה מהחישוב.'
   const intro = isRefund
-    ? 'כל ההחזרים שהתקבלו בחודש זה, על פני כל הקטגוריות. הם אינם מקטינים את "בפועל" של אף קטגוריה — הקטגוריה שעל ההחזר מציינת מה הוחזר, וההוצאה המקורית יכולה להיות מחודש אחר או מפריסת תשלומים.'
+    ? 'כל ההחזרים שהתקבלו בחודש הזה, מכל הקטגוריות. הם לא מקטינים את ההוצאות של אף קטגוריה, כי ההוצאה המקורית יכולה להיות מחודש אחר או מתשלומים.'
     : isResidual
-    ? (isIncome
-        ? 'כל הכנסה ללא יעד תקציב משלה נכללת אוטומטית בהכנסות אחרות. הסר סימון מהכנסות שאינן צריכות להיספר כאן.'
-        : 'כל הוצאה ללא תקציב משלה נכללת אוטומטית בבלת״ם. הסר סימון מעסקאות שאינן צריכות להיספר כאן.')
-    : 'כל העסקאות בקטגוריה זו לחודש זה. הסר סימון מעסקאות שלא צריכות להיכלל בחישוב התקציב.'
+      ? `${type === 'income' ? 'כל הכנסה בקטגוריה שאין לה יעד' : 'כל הוצאה בקטגוריה שאין לה תקציב'} נספרת כאן. ${uncheck}`
+      : `העסקאות של הקטגוריה בחודש הזה. ${uncheck}`
 
-  if (rows.length === 0) {
-    body.innerHTML = `
-      <div style="color:var(--text-muted);font-size:.85rem;margin-bottom:.75rem">${intro}</div>
-      <p style="color:var(--text-muted);padding:1.5rem;text-align:center">אין עסקאות מתאימות בחודש זה.</p>`
-    return
-  }
-
-  const includedTotal = rows.filter(r => !r.tx.excludeFromBudget).reduce((s, r) => s + r.amount, 0)
-  const excludedCount = rows.filter(r => r.tx.excludeFromBudget).length
-
+  const included = rows.filter(r => !r.tx.excludeFromBudget)
+  const total = included.reduce((s, r) => s + r.amount, 0), out = rows.length - included.length
+  const budget = getBudgetsForMonth(monthKey).find(b => b.categoryId === catId && (b.type || 'expense') === type)?.amount || 0
   const lines = rows.map(({ tx, amount }) => {
     const c = tx.categoryId ? getCategoryById(tx.categoryId) : null
-    const catLbl = c ? `${catIconHTML(c) || uiIcon('file', 16)} ${escHtml(c.name)}` : '<span style="color:var(--text-muted)">ללא קטגוריה</span>'
-    const vendor = (typeof resolveVendor === 'function')
-      ? (resolveVendor(tx.vendor, tx.amount, typeof getTxAliasDay === 'function' ? getTxAliasDay(tx) : null) || tx.vendor || '')
-      : (tx.vendor || '')
-    const included = !tx.excludeFromBudget
     return `
-      <label class="unforeseen-row ${included ? '' : 'unforeseen-row-excluded'}">
-        <input type="checkbox" ${included ? 'checked' : ''} onchange="_toggleBudgetRowTx('${tx.id}', this.checked)">
-        <span class="unforeseen-row-date">${tx.date || ''}</span>
-        <span class="unforeseen-row-vendor">${escHtml(vendor)}</span>
-        <span class="unforeseen-row-cat">${catLbl}</span>
+      <label class="unforeseen-row ${tx.excludeFromBudget ? 'unforeseen-row-excluded' : ''}">
+        <input type="checkbox" data-key="${tx.id}" ${tx.excludeFromBudget ? '' : 'checked'} onchange="_toggleBudgetRowTx('${tx.id}', this.checked)">
+        <span class="unforeseen-row-date">${formatDate(tx.date)}</span>
+        <span class="unforeseen-row-vendor">${escHtml(resolveVendor(tx.vendor, tx.amount, getTxAliasDay(tx)) || tx.vendor || '')}</span>
+        <span class="unforeseen-row-cat">${isResidual || isRefund ? (c ? `${catIconHTML(c)} ${escHtml(c.name)}` : NO_CATEGORY) : ''}</span>
         <span class="unforeseen-row-amt ${amtCls}">${formatCurrency(amount)}</span>
       </label>`
   }).join('')
 
-  // Residual and refunds rows span many categories, so there is no single
-  // category filter to hand the transactions screen.
-  const drillBtn = (isResidual || isRefund)
-    ? ''
-    : `<button class="btn-ghost" onclick="navigateBudgetCatToTx('${catId}','${monthKey}'); closeBudgetRowModal()">↗ פתח במסך עסקאות</button>`
-
-  // V2 hero: category tile + month + actual-vs-budget at a glance.
-  const heroBudget = getBudgetsForMonth(monthKey).find(b => b.categoryId === catId && (b.type || 'expense') === type)
-  const heroHtml = (typeof v2ModalHero === 'function') ? v2ModalHero({
-    icon: catIconHTML(cat, 20) || uiIcon('file', 20),
-    tileBg: cat && cat.color ? cat.color + '22' : 'rgba(79,139,255,.13)',
-    name: escHtml(cat ? cat.name : 'קטגוריה'),
-    meta: `${_budgetFormatMonth(monthKey)} · ${rows.length} עסקאות${excludedCount ? ` · ${excludedCount} מוחרגות` : ''}`,
-    amountHtml: `${formatCurrency(includedTotal)}${heroBudget && heroBudget.amount > 0 ? `<small style="font-size:.72rem;color:var(--text-muted);font-weight:500"> מתוך ${formatCurrencyPlain(heroBudget.amount)}</small>` : ''}`,
-    amountCls: amtCls,
-  }) : ''
-
-  body.innerHTML = `
-    ${heroHtml}
-    <div style="color:var(--text-muted);font-size:.85rem;margin-bottom:.75rem">${intro}</div>
-    <div style="display:flex;justify-content:space-between;gap:.75rem;font-weight:600;margin-bottom:.5rem;flex-wrap:wrap">
-      <span>נכלל בחישוב: <span class="${amtCls}">${formatCurrency(includedTotal)}</span></span>
-      <span style="display:flex;gap:.75rem;align-items:center">
-        ${excludedCount > 0 ? `<span style="color:var(--text-muted)">הוצאו ידנית: ${excludedCount}</span>` : ''}
-        ${drillBtn}
-      </span>
-    </div>
-    <div class="unforeseen-list">${lines}</div>`
+  keepFocus(body, () => {
+    body.innerHTML = `
+      ${v2ModalHero({
+        icon: catIconHTML(cat, 20) || uiIcon('file', 20),
+        tileBg: cat?.color ? cat.color + '22' : 'var(--accent-dim)',
+        name: escHtml(cat ? cat.name : 'קטגוריה'),
+        meta: [_budgetFormatMonth(monthKey), countOf(rows.length, 'עסקה אחת', 'עסקאות'), out ? countOf(out, 'אחת לא נספרת', 'לא נספרות') : ''].filter(Boolean).join(' · '),
+        amountHtml: `${formatCurrency(total)}${budget > 0 ? `<small>מתוך ${formatCurrency(budget)}</small>` : ''}`,
+        amountCls: amtCls,
+      })}
+      <p class="form-hint">${intro}</p>
+      ${lines ? `<div class="unforeseen-list">${lines}</div>` : '<p class="empty-line">אין עסקאות מתאימות בחודש הזה.</p>'}
+      ${isResidual || isRefund || !lines ? '' : `<button type="button" class="card-link" onclick="closeBudgetRowModal();navigateBudgetCatToTx('${catId}','${monthKey}')">פתיחה במסך העסקאות ›</button>`}`
+  })
 }
 
 function _toggleBudgetRowTx(txId, included) {
   setTxExcludeFromBudget(txId, !included)
   _renderBudgetRowModal()
-  if (typeof renderBudgetScreen === 'function') renderBudgetScreen()
+  renderBudgetScreen()
 }

@@ -907,8 +907,8 @@ function showImportReview() {
     { label: 'בדוח',    value: _parsedTx.length, color: 'var(--accent)' },
     { label: 'חדשות',   value: counts.fresh,     color: 'var(--income)' },
     { label: 'כבר קיימות', value: counts.matched, color: 'var(--text-muted)' },
-    ...(counts.review  ? [{ label: 'לבדיקה',        value: counts.review,  color: '#f59e0b' }] : []),
-    ...(counts.orphans ? [{ label: 'קיימות ולא בדוח', value: counts.orphans, color: '#f59e0b' }] : []),
+    ...(counts.review  ? [{ label: 'לבדיקה',        value: counts.review,  color: 'var(--warning)' }] : []),
+    ...(counts.orphans ? [{ label: 'קיימות ולא בדוח', value: counts.orphans, color: 'var(--warning)' }] : []),
   ]
   document.getElementById('importChips').innerHTML = chips.map(c => `
     <div class="import-chip">
@@ -932,7 +932,7 @@ function showImportReview() {
     const cat = cats.find(c => c.id === t._categoryId)
     const matched = t._state === 'matched'
     const review  = t._state === 'review'
-    const badge = matched ? 'קיים' : review ? '<span style="color:#f59e0b">לבדיקה</span>' : txTypeLabel(t)
+    const badge = matched ? 'קיים' : review ? '<span style="color:var(--warning)">לבדיקה</span>' : txTypeLabel(t)
     const badgeCls = (matched || review) ? '' : typeCls(t.type)
 
     // An ambiguous row shows what it might be, so the call can be made here
@@ -940,7 +940,7 @@ function showImportReview() {
     let hint = ''
     if (review && t._candidates?.length) {
       const c = t._candidates[0].existing.ref
-      hint = `<div style="font-size:.72rem;color:#f59e0b;margin-top:.15rem">דומה לקיימת: ${escHtml(c.vendor || '')} · ${formatDate(c.date)}</div>`
+      hint = `<div style="font-size:.72rem;color:var(--warning);margin-top:.15rem">דומה לקיימת: ${escHtml(c.vendor || '')} · ${formatDate(c.date)}</div>`
     } else if (matched && t._matchAgainst) {
       hint = `<div style="font-size:.72rem;color:var(--text-muted);margin-top:.15rem">תואם עסקה קיימת מ-${formatDate(t._matchAgainst.date)}</div>`
     } else if (t._state === 'fresh') {
@@ -955,7 +955,7 @@ function showImportReview() {
     </td>` : ''
 
     return `
-    <tr style="opacity:${matched ? '.45' : review ? '.8' : '1'};${review ? 'background:rgba(245,158,11,0.06)' : ''}">
+    <tr style="opacity:${matched ? '.45' : review ? '.8' : '1'};${review ? 'background:var(--warning-bg)' : ''}">
       <td><input type="checkbox" ${t._keep ? 'checked' : ''}
         onchange="_parsedTx[${i}]._keep=this.checked;_updateSaveBtn()"
         ${matched ? 'title="כבר קיימת במערכת. סמן כדי לייבא בכל זאת"' : ''}
@@ -1071,7 +1071,7 @@ function _buildAccountBanner() {
   const label = scopeMonth
     ? `חודש חיוב הדוח: <b>${formatMonth(scopeMonth)}</b> <span style="color:var(--text-muted)">· ${
         _importDoc.scope.source === 'user' ? 'נקבע על ידך' : 'מתוך הדוח'}</span>`
-    : `<b style="color:#f59e0b">לא זוהה חודש חיוב לדוח</b> <span style="color:var(--text-muted)">· השורות חולקו ל-${spread.length} חודשים לפי תאריך הרכישה</span>`
+    : `<b style="color:var(--warning)">לא זוהה חודש חיוב לדוח</b> <span style="color:var(--text-muted)">· השורות חולקו ל-${spread.length} חודשים לפי תאריך הרכישה</span>`
   return accountRow + `
     <div class="import-account-banner${unknown ? ' import-account-banner-weak' : ''}">
       <span>${label}</span>
@@ -1126,7 +1126,7 @@ function _buildOrphanPanel() {
   const shown = _importOrphans.slice(0, 12)
   return `
     <details class="import-orphans" style="margin-top:.75rem">
-      <summary style="cursor:pointer;color:#f59e0b;font-size:.85rem">
+      <summary style="cursor:pointer;color:var(--warning);font-size:.85rem">
         ${_importOrphans.length} עסקאות קיימות בחודשים האלה שלא הופיעו בדוח — בדוק אם אחת מהן היא בעצם שורה שסומנה "חדשה"
       </summary>
       <div style="font-size:.8rem;color:var(--text-muted);margin-top:.5rem;display:grid;gap:.25rem">

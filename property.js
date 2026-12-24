@@ -833,7 +833,7 @@ function _renderMortgagePaidModal() {
       </div>
     </div>
 
-    <div class="card" style="background:rgba(34,197,94,.06);border-color:rgba(34,197,94,.25);margin-bottom:1rem">
+    <div class="card" style="margin-bottom:1rem">
       <div class="card-title" style="font-size:1rem">+ הוסף תשלום ידני</div>
       <div style="font-size:.8rem;color:var(--text-muted);margin-bottom:.6rem">שימושי לתשלומים שנעשו לפני שהתחלת לעקוב באפליקציה.</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.6rem;align-items:end">

@@ -1,667 +1,142 @@
+// ===== MENU =====
+// [panel, name, what fills it], by subject. The open panel is part of the address
+// (#settings/backup): "back" and a reload stay where they were, and any screen
+// can link straight to a panel. A phone starts from the list; on a computer the
+// list stands beside the panel that was open last.
+const SETTINGS_MENU = [
+  ['כסף', [
+    ['accounts', 'חשבונות', renderAccountList],
+    ['reconcile', 'התאמה ליתרה בבנק', renderReconcile],
+  ]],
+  ['סיווג', [
+    ['categories', 'קטגוריות', renderCategoryList],
+    ['rules', 'כללי סיווג', renderRulesList],
+    ['aliases', 'איחוד ספקים', renderAliasList],
+  ]],
+  ['ייבוא', [
+    ['data', 'קבצים שיובאו', renderImportBatches],
+    ['templates', 'מבני קבצים', renderTemplatesList],
+    ['api', 'Gemini', renderGeminiSettings],
+  ]],
+  ['האפליקציה', [
+    ['backup', 'גיבוי וייצוא', renderBackupSettings],
+    ['appearance', 'מראה', () => UK_syncAppearanceUI()],
+    ['feedback', 'באגים ורעיונות', () => { renderFeedbackList(); loadGithubConfig() }],
+    ['about', 'גרסה ועדכון', () => { document.getElementById('appVersion').textContent = `הגרסה המותקנת: ${APP_VERSION}` }],
+  ]],
+]
+let _settingsTab = 'accounts'
+
+function openSettingsTab(name) { navigate('settings/' + name) }
+
 function renderSettings() {
-  renderAccountList()
-  renderCategoryList()
-  const key = getApiKey()
-  document.getElementById('apiKeyInput').value = key
-  document.getElementById('apiKeyMsg').textContent = key ? 'מפתח שמור' : ''
-  document.getElementById('apiKeyMsg').style.color = 'var(--income)'
-  loadGeminiModelsToUI()
-  document.getElementById('accCount').textContent = `${getAccounts().length} חשבונות`
-  document.getElementById('promptInput').value = getPrompt()
-  document.getElementById('promptMsg').textContent = ''
-  renderImportBatches()
-  renderTemplatesList()
-  renderRulesList()
-  renderAliasList()
-  renderReconcileAccountSelector()
-  renderReconcileTable()
-  if (typeof loadGithubConfig === 'function') loadGithubConfig()
-  if (typeof renderLocalSnapshots === 'function') renderLocalSnapshots()
-  if (typeof renderFeedbackList === 'function') renderFeedbackList()
-  document.getElementById('appVersion').textContent = 'גרסה ' + APP_VERSION
+  const tabs = SETTINGS_MENU.flatMap(([, items]) => items)
+  const open = tabs.find(t => t[0] === _currentPlace) || (IS_MOBILE_UI ? null : tabs.find(t => t[0] === _settingsTab))
+  if (open) _settingsTab = open[0]
+  _fillList('settingsNav', SETTINGS_MENU.map(([group, items]) => `
+    <div class="settings-group">
+      <div class="settings-group-name">${group}</div>
+      ${items.map(([id, name]) => `<a class="settings-link" data-key="${id}" href="#settings/${id}" onclick="openSettingsTab('${id}')" ${open && open[0] === id ? 'aria-current="page"' : ''}>${name}<span class="set-row-go" aria-hidden="true">‹</span></a>`).join('')}
+    </div>`).join(''))
+  document.getElementById('settingsBody').classList.toggle('is-open', !!open)
+  document.querySelectorAll('.settings-panel').forEach(p => { p.hidden = !open || p.id !== 'tab-' + open[0] })
+  if (open) open[2]()
 }
 
-// ===== BALANCE RECONCILIATION =====
-// Per-month "did we get the bank balance right" tool. The user types in the
-// end-of-month balance from each bank statement, we compute the same number
-// from getAccountBalance(uptoLastOfMonth) and flag the first month where the
-// two diverge — that's where the bookkeeping bug sits (duplicate row, wrong
-// sign, missed line, mis-typed transfer, etc).
-function getReconciliationData() { return DB.getObj('finReconciliation', {}) }
-function setReconciliationData(d) { DB.set('finReconciliation', d) }
-
-// Default to checking/cash accounts — savings/investment balances aren't
-// real-time accurate so reconciling them against a bank statement is noisy.
-function renderReconcileAccountSelector() {
-  const sel = document.getElementById('reconcileAccount')
-  if (!sel) return
-  const accs = getAccounts().filter(a => a.type === 'checking' || a.type === 'cash')
-  if (accs.length === 0) {
-    sel.innerHTML = '<option value="">אין חשבון עו"ש/מזומן</option>'
-    return
-  }
-  const prev = sel.value
-  sel.innerHTML = accs.map(a => `<option value="${a.id}">${escHtml(a.name)}${a.institution?' – '+escHtml(a.institution):''}</option>`).join('')
-  if (prev && accs.some(a => a.id === prev)) sel.value = prev
+// ===== SHARED PIECES =====
+// One line of a list: a name, what is known about it, and at the end a figure.
+// With `open` the whole line is a button; otherwise `action` holds its button.
+function _setRow({ key = '', name, sub = '', end = '', open = '', action = '' }) {
+  const text = `<span class="set-row-text"><span class="set-row-name">${name}</span>${sub ? `<span class="set-row-sub">${sub}</span>` : ''}</span>${end ? `<span class="set-row-end">${end}</span>` : ''}`
+  return open
+    ? `<button type="button" class="set-row" data-key="${key}" onclick="${open}">${text}<span class="set-row-go" aria-hidden="true">‹</span></button>`
+    : `<div class="set-row">${text}${action}</div>`
 }
 
-function _lastDayOfMonth(ym) {
-  const [y, m] = ym.split('-').map(Number)
-  const d = new Date(y, m, 0)
-  return _iso(d)
+function _fillList(id, html, empty = '') {
+  const el = document.getElementById(id)
+  if (el) keepFocus(el, () => { el.innerHTML = html || `<p class="empty-line">${empty}</p>` })
 }
 
-// Earliest tx date that touches the account (either side of a mirror link).
-// Falls back to "current month" when the account has no tx yet.
-function _earliestTxDateForAccount(accountId) {
-  const dates = getTransactions()
-    .filter(t => t.accountId === accountId
-              || t.transferAccountId === accountId
-              || t.ccPaymentForAccountId === accountId)
-    .map(t => t.date)
-    .filter(Boolean)
-    .sort()
-  return dates[0] || _iso(new Date())
-}
-
-function _monthsInRange(startIso, endIso) {
-  if (!startIso) return []
-  const [sy, sm] = startIso.split('-').map(Number)
-  const [ey, em] = endIso.split('-').map(Number)
-  const months = []
-  let y = sy, mo = sm
-  while (y < ey || (y === ey && mo <= em)) {
-    months.push(`${y}-${String(mo).padStart(2,'0')}`)
-    mo++
-    if (mo > 12) { mo = 1; y++ }
-  }
-  return months
-}
-
-function renderReconcileTable() {
-  const sel = document.getElementById('reconcileAccount')
-  const wrap = document.getElementById('reconcileTable')
-  if (!sel || !wrap) return
-  const accountId = sel.value
-  if (!accountId) { wrap.innerHTML = ''; return }
-  const acc = getAccounts().find(a => a.id === accountId)
-  if (!acc) { wrap.innerHTML = ''; return }
-
-  const startIso = _earliestTxDateForAccount(accountId)
-  const endIso = _iso(new Date())
-  const months = _monthsInRange(startIso, endIso)
-  if (months.length === 0) {
-    wrap.innerHTML = '<p style="color:var(--text-muted);font-size:.9rem">אין עסקאות בחשבון.</p>'
-    return
-  }
-
-  const recAll = getReconciliationData()
-  const recForAcc = recAll[accountId] || {}
-
-  // Build rows in chronological order so the FIRST divergence stands out as
-  // the failure point — bugs cascade forward so anything after that month
-  // is downstream noise.
-  const lastDays = months.map(_lastDayOfMonth)
-  const computedSeries = (typeof getAccountBalanceSeries === 'function')
-    ? getAccountBalanceSeries(accountId, lastDays)
-    : lastDays.map(d => getAccountBalance(accountId, d))
-  const rows = months.map((ym, mi) => {
-    const lastDay = lastDays[mi]
-    const computed = computedSeries[mi]
-    const bankRaw = recForAcc[ym]
-    const bank = (bankRaw === '' || bankRaw == null) ? null : Number(bankRaw)
-    const diff = (bank == null || !isFinite(bank)) ? null : bank - computed
-    return { ym, lastDay, computed, bank, diff }
-  })
-  // Identify first divergent month — both sides filled in and |diff| > 0.005.
-  let firstDivergent = -1
-  for (let i = 0; i < rows.length; i++) {
-    if (rows[i].diff != null && Math.abs(rows[i].diff) > 0.005) { firstDivergent = i; break }
-  }
-
-  const head = `<thead><tr>
-    <th>חודש</th>
-    <th>יתרה מחושבת (סוף חודש)</th>
-    <th>יתרה לפי הבנק</th>
-    <th>הפרש</th>
-    <th></th>
-  </tr></thead>`
-  const body = rows.map((r, i) => {
-    const ymDisp = r.ym.slice(5) + '/' + r.ym.slice(0,4)
-    const cls = (i === firstDivergent) ? 'rec-row-divergent'
-              : (r.diff != null && Math.abs(r.diff) <= 0.005) ? 'rec-row-match'
-              : ''
-    const diffCell = r.diff == null
-      ? '<span style="color:var(--text-muted);font-size:.8rem">—</span>'
-      : Math.abs(r.diff) <= 0.005
-        ? '<span style="color:var(--income);font-weight:600">✓ תואם</span>'
-        : `<span style="color:var(--expense);font-weight:600">${r.diff>0?'+':''}${formatCurrency(r.diff)}</span>`
-    const indicator = (i === firstDivergent)
-      ? `<span class="type-badge type-expense" title="כאן מתחיל הפער — בדוק את העסקאות בחודש הזה">${uiIcon('siren', 12)} כאן הפער מתחיל</span>`
-      : ''
-    const bankVal = (r.bank == null) ? '' : r.bank
-    // Adjust button — only when there's a real divergence to close. It posts a
-    // single adjustment tx (income for positive diff, expense for negative)
-    // dated to the LAST day of the month so it lands inside this row's
-    // computed-balance window and bank == computed immediately afterwards.
-    const adjustBtn = (r.diff != null && Math.abs(r.diff) > 0.005)
-      ? `<button class="btn-primary" style="font-size:.78rem;padding:.3rem .6rem"
-            onclick="performBalanceAdjustment('${accountId}','${r.ym}', ${r.diff})"
-            title="צור עסקת התאמה בסכום ההפרש לסוף החודש">התאם יתרה</button>`
-      : ''
-    return `<tr class="${cls}">
-      <td style="font-weight:600">${ymDisp}</td>
-      <td style="font-variant-numeric:tabular-nums">${formatCurrency(r.computed)}</td>
-      <td><input type="number" step="0.01" value="${bankVal}" placeholder="הזן..."
-            onchange="saveReconcileEntry('${accountId}','${r.ym}', this.value)"
-            style="max-width:140px;font-variant-numeric:tabular-nums"></td>
-      <td>${diffCell}</td>
-      <td style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap">
-        ${adjustBtn}
-        <button class="btn-ghost" style="font-size:.78rem;padding:.3rem .6rem"
-          onclick="openMonthInTransactions('${accountId}','${r.ym}')" title="פתח את החודש במסך עסקאות">פתח חודש</button>
-        ${indicator}
-      </td>
-    </tr>`
-  }).join('')
-
-  wrap.innerHTML = `
-    <div style="overflow-x:auto">
-      <table class="data-table" style="min-width:560px">${head}<tbody>${body}</tbody></table>
-    </div>
-    <p style="font-size:.78rem;color:var(--text-muted);margin-top:.75rem">
-      רק עו"ש ומזומן ניתנים להתאמה — חיסכון/השקעות/CC לא מציגים יתרה בזמן אמת באפליקציה.
-      אחרי שהפער מתבטל בחודש הראשון הוא לרוב נסגר מעצמו לכל החודשים הבאים.
-    </p>`
-}
-
-function saveReconcileEntry(accountId, ym, value) {
-  const all = getReconciliationData()
-  if (!all[accountId]) all[accountId] = {}
-  const trimmed = String(value || '').trim()
-  if (trimmed === '') delete all[accountId][ym]
-  else all[accountId][ym] = Number(trimmed)
-  setReconciliationData(all)
-  renderReconcileTable()
-}
-
-// One-click adjustment: posts a single row (vendor "התאמת יתרה", neither income
-// nor expense) for the diff amount, dated to the last day of the given month so
-// the recomputed balance for that month equals the bank-reported balance
-// immediately. Asks for confirmation, refreshes the table, and surfaces a
-// toast. Doesn't touch other months — adjusting one month shifts every
-// subsequent computed balance by the same delta, which may close OR open
-// new gaps; the user keeps full control by re-entering bank values.
-async function performBalanceAdjustment(accountId, ym, diff) {
-  const num = Number(diff)
-  if (!isFinite(num) || Math.abs(num) <= 0.005) return
-  const acc = getAccounts().find(a => a.id === accountId)
-  if (!acc) { toast('לא נמצא חשבון', { type: 'error' }); return }
-  const ymDisp = ym.slice(5) + '/' + ym.slice(0,4)
-  const sum = formatCurrencyPlain(Math.abs(num))
-  const msg = `${num > 0 ? `להוסיף ${sum} ליתרה` : `להפחית ${sum} מהיתרה`} של ${acc.name} בסוף ${ymDisp}? היתרה תהיה זהה לבנק. ההתאמה לא נספרת כהכנסה או כהוצאה.`
-  if (!await confirmDialog(msg, { confirmText: 'התאם יתרה', title: 'התאמת יתרה' })) return
-  const lastDay = _lastDayOfMonth(ym)
-  const undo = undoable(['finTransactions'], () => DB.set('finTransactions', [...getTransactions(), {
-    id: genId(),
-    accountId,
-    date: lastDay,
-    amount: num,
-    vendor: 'התאמת יתרה',
-    description: `התאמת היתרה של ${acc.name} לבנק, ${ymDisp}`,
-    type: 'transfer',            // see txTypeLabel: moves the balance, counted nowhere
-    categoryId: '',
-    notes: '',
-    createdAt: Date.now(),
-    balanceAdjustment: true,
-  }]))
-  toast(`היתרה של ${ymDisp} הותאמה (${formatCurrencyPlain(num, { sign: true })})`, { type: 'success', action: { label: 'בטל', onClick: undo } })
-  renderReconcileTable()
-}
-
-// Opens the transactions screen with the period preset to the given month
-// and the account pre-filtered — the user can immediately scan that single
-// month's tx for the offending row.
-function openMonthInTransactions(accountId, ym) {
-  const lastDay = _lastDayOfMonth(ym)
-  const label = ym.slice(5) + '/' + ym.slice(0,4)
-  if (typeof setActivePeriod === 'function') {
-    setActivePeriod({ key: 'custom', label, start: ym + '-01', end: lastDay })
-  }
-  navigate('transactions')
-  setTimeout(() => {
-    const sel = document.getElementById('txAccountFilter')
-    if (sel) { sel.value = accountId; sel.dispatchEvent(new Event('change')) }
-  }, 30)
-}
-
-// ===== VENDOR ALIASES =====
-// ===== NAMES TO CHECK =====
-// Bit/paybox payees whose name looks cut and whose original text was not kept,
-// so migrateBitNames_v1 could not repair them. Only the user knows who they are.
-let _namesToCheck = []
-
-function findNamesToCheck() {
-  const checked = new Set(DB.get('finCheckedNames', []))
-  const found = new Map()
-  for (const t of getTransactions()) {
-    const name = t.detectedRecipient
-    if (!name || !looksCutName(name) || t.vendor !== `${t.detectedProvider} ${name}` || checked.has(t.vendor)) continue
-    if (t.description && bitPayeeName(t.description) === name) continue   // that is what the statement says
-    const e = found.get(t.vendor) || { vendor: t.vendor, name, count: 0, last: t }
-    e.count++
-    if ((t.date || '') > (e.last.date || '')) e.last = t
-    found.set(t.vendor, e)
-  }
-  return [...found.values()].sort((a, b) => b.count - a.count)
-}
-
-function renderNamesToCheck() {
-  const card = document.getElementById('namesToCheckCard')
-  if (!card) return
-  _namesToCheck = findNamesToCheck()
-  card.style.display = _namesToCheck.length ? '' : 'none'
-  document.getElementById('namesToCheckList').innerHTML = _namesToCheck.map((e, i) => `
-    <div class="rules-row" style="grid-template-columns:1fr 1.2fr auto">
-      <div>
-        <div class="rules-pattern">${escHtml(e.vendor)}</div>
-        <div class="rules-cat">${e.count === 1 ? 'עסקה אחת' : e.count + ' עסקאות'} · האחרונה ${formatDate(e.last.date)}, ${formatCurrency(e.last.amount)}</div>
-      </div>
-      <input type="text" id="nameFix${i}" value="${escHtml(e.name)}" aria-label="השם המלא במקום ${escHtml(e.name)}"
-             onkeydown="if(event.key==='Enter')saveNameFix(${i})">
-      <div style="display:flex;gap:.4rem">
-        <button class="btn-primary" onclick="saveNameFix(${i})">שמור</button>
-        <button class="btn-ghost" onclick="confirmNameFix(${i})">השם נכון</button>
-      </div>
-    </div>`).join('')
-}
-
-function confirmNameFix(i) {
-  DB.set('finCheckedNames', [...DB.get('finCheckedNames', []), _namesToCheck[i].vendor])
-  renderNamesToCheck()
-}
-
-function saveNameFix(i) {
-  const { vendor, name } = _namesToCheck[i]
-  const fixed = document.getElementById('nameFix' + i).value.trim().replace(/\s+/g, ' ')
-  if (!fixed || fixed === name) { confirmNameFix(i); return }
-  const txs = getTransactions()
-  const renamed = new Map()
-  const rows = txs.filter(t => t.vendor === vendor)
-  rows.forEach(t => setBitPayee(t, fixed, renamed))
-  if (!DB.set('finTransactions', txs)) return
-  renamed.forEach((to, from) => to.forEach(n => carryVendorRename(from, n)))
-  toast(rows.length === 1 ? 'השם תוקן בעסקה אחת' : `השם תוקן ב-${rows.length} עסקאות`, { type: 'success' })
-  renderNamesToCheck()
-}
-
-function renderAliasList() {
-  renderNamesToCheck()
-  const el = document.getElementById('aliasList')
+function _settingsMsg(id, text, ok = true) {
+  const el = document.getElementById(id)
   if (!el) return
-  const aliases = getVendorAliases()
-  if (aliases.length === 0) {
-    el.innerHTML = '<div style="color:var(--text-muted);font-size:.9rem;padding:1rem 0">אין איחודי ספקים. הוסף מכאן או ישירות מטופ הספקים בניתוח.</div>'
-    return
-  }
-  const cell = v => v
-    ? `<span class="vendor-raw-chip" style="background:var(--accent-bg);color:var(--accent)">${v}</span>`
-    : `<span style="color:var(--text-muted);font-size:.8rem">ללא</span>`
-  el.innerHTML = `
-    <div class="rules-table-head" style="grid-template-columns:1fr 1.5fr auto auto auto">
-      <div>שם תצוגה</div>
-      <div>ביטויים</div>
-      <div>טווח סכום</div>
-      <div>טווח יום חיוב</div>
-      <div></div>
-    </div>
-    ${aliases.map(a => {
-      const amountRange = formatAliasAmountRange(a.amountMin, a.amountMax)
-      const dayRange    = formatAliasDayRange(a.dayMin, a.dayMax)
-      return `
-      <div class="rules-row" style="grid-template-columns:1fr 1.5fr auto auto auto">
-        <div class="rules-pattern" style="font-weight:600">${escHtml(a.displayName)}</div>
-        <div class="rules-cat">${(a.patterns || []).map(p => `<span class="vendor-raw-chip">${escHtml(p)}</span>`).join(' ')}</div>
-        <div>${cell(amountRange)}</div>
-        <div>${cell(dayRange)}</div>
-        <div style="display:flex;gap:.4rem">
-          <button class="btn-ghost" style="font-size:.8rem;padding:.3rem .7rem" onclick="editAliasPrompt('${a.id}')">ערוך</button>
-          <button class="btn-danger" onclick="removeAlias('${a.id}')">מחק</button>
-        </div>
-      </div>`
-    }).join('')}`
-}
-
-function addAliasFromForm() {
-  const displayName = document.getElementById('aliasInputDisplay').value.trim()
-  const patternsRaw = document.getElementById('aliasInputPatterns').value
-  const minRaw = document.getElementById('aliasInputAmountMin')?.value
-  const maxRaw = document.getElementById('aliasInputAmountMax')?.value
-  const dayMinRaw = document.getElementById('aliasInputDayMin')?.value
-  const dayMaxRaw = document.getElementById('aliasInputDayMax')?.value
-  const patterns = patternsRaw.split(/[,\n]/).map(s => s.trim()).filter(Boolean)
-  if (!displayName || patterns.length === 0) { toast('שם תצוגה וביטוי אחד לפחות חובה', { type: 'error' }); return }
-  addVendorAlias(patterns, displayName, minRaw, maxRaw, dayMinRaw, dayMaxRaw)
-  document.getElementById('aliasInputDisplay').value = ''
-  document.getElementById('aliasInputPatterns').value = ''
-  for (const id of ['aliasInputAmountMin','aliasInputAmountMax','aliasInputDayMin','aliasInputDayMax']) {
-    const el = document.getElementById(id); if (el) el.value = ''
-  }
-  renderAliasList()
-}
-
-async function editAliasPrompt(id) {
-  const alias = getVendorAliases().find(a => a.id === id)
-  if (!alias) return
-  const newDisplay = await promptDialog('שם תצוגה:', { defaultValue: alias.displayName, title: 'עריכת איחוד' })
-  if (newDisplay === null) return
-  const newPatterns = await promptDialog('ביטויים לזיהוי (שורה/פסיק לכל אחד):', { defaultValue: (alias.patterns || []).join(', '), multiline: true, title: 'עריכת איחוד' })
-  if (newPatterns === null) return
-  const currentAmount = formatAliasAmountRange(alias.amountMin, alias.amountMax)
-  const newAmount = await promptDialog(
-    'טווח סכום (לדוגמה: 100-200, או 5000 לסכום מדויק. ריק = ללא הגבלה):',
-    { defaultValue: currentAmount, title: 'עריכת איחוד' }
-  )
-  if (newAmount === null) return
-  const currentDay = formatAliasDayRange(alias.dayMin, alias.dayMax)
-  const newDay = await promptDialog(
-    'טווח יום חיוב (1–31). לדוגמה: 9-11, או 10 ליום מדויק. ריק = ללא הגבלה:',
-    { defaultValue: currentDay, title: 'עריכת איחוד' }
-  )
-  if (newDay === null) return
-  const patterns = newPatterns.split(/[,\n]/).map(s => s.trim()).filter(Boolean)
-  if (!newDisplay.trim() || patterns.length === 0) { toast('שם תצוגה וביטוי אחד לפחות חובה', { type: 'error' }); return }
-  const { amountMin, amountMax } = parseAliasAmountRange(newAmount)
-  const { dayMin,    dayMax    } = parseAliasDayRange(newDay)
-  updateVendorAlias(id, patterns, newDisplay.trim(), amountMin, amountMax, dayMin, dayMax)
-  renderAliasList()
-}
-
-async function removeAlias(id) {
-  if (!await confirmDialog('למחוק את האיחוד? שמות גולמיים יוצגו כמו שהם.', { danger: true, confirmText: 'מחק' })) return
-  deleteVendorAlias(id)
-  renderAliasList()
-}
-
-function renderRulesList() {
-  const catSel = document.getElementById('ruleInputCategory')
-  if (catSel) {
-    const cats = getCategoriesSorted().filter(c => c.type !== 'transfer')
-    catSel.innerHTML = cats.map(c => `<option value="${c.id}">${catIconText(c)} ${escHtml(c.name)}</option>`).join('')
-  }
-  const listEl = document.getElementById('rulesList')
-  if (listEl) {
-    const rules = getCategoryRules()
-    const cats = getCategories()
-    if (rules.length === 0) {
-      listEl.innerHTML = '<div style="color:var(--text-muted);font-size:.9rem">אין כללים אישיים. ברירות המחדל פעילות למטה.</div>'
-    } else {
-      listEl.innerHTML = `
-        <div class="rules-table-head">
-          <div>מילת מפתח</div>
-          <div>קטגוריה</div>
-          <div></div>
-        </div>
-        ${rules.map(r => {
-          const c = cats.find(x => x.id === r.categoryId)
-          return `
-            <div class="rules-row">
-              <div class="rules-pattern">${escHtml(r.pattern)}</div>
-              <div class="rules-cat">${c ? `${catIconHTML(c)} ${escHtml(c.name)}` : '(קטגוריה לא קיימת)'}</div>
-              <div><button class="btn-danger" onclick="removeRule('${r.id}')">מחק</button></div>
-            </div>`
-        }).join('')}
-      `
-    }
-  }
-  const defEl = document.getElementById('defaultRulesList')
-  if (defEl) {
-    const cats = getCategories()
-    defEl.innerHTML = DEFAULT_CATEGORY_RULES.map(r => {
-      const c = cats.find(x => x.id === r.categoryId)
-      return `<div class="rules-default-row">
-        <span class="rules-pattern">${escHtml(defaultRulePatternLabels(r).join(' · '))}</span>
-        <span class="rules-cat">→ ${c ? `${catIconHTML(c)} ${escHtml(c.name)}` : r.categoryId}</span>
-      </div>`
-    }).join('')
-  }
-}
-
-function addRuleFromForm() {
-  const p = document.getElementById('ruleInputPattern').value.trim()
-  const cid = document.getElementById('ruleInputCategory').value
-  if (!p || !cid) { toast('מילת מפתח וקטגוריה חובה', { type: 'error' }); return }
-  addCategoryRule(p, cid)
-  document.getElementById('ruleInputPattern').value = ''
-  renderRulesList()
-  // Retroactively re-categorize uncategorized transactions matching the new rule
-  const changed = applyRulesToUncategorized()
-  if (changed > 0) toast(`${changed} עסקאות קיימות סווגו על פי הכלל החדש`, { type: 'success' })
-}
-
-async function removeRule(id) {
-  if (!await confirmDialog('למחוק את הכלל?', { danger: true, confirmText: 'מחק' })) return
-  deleteCategoryRule(id)
-  renderRulesList()
-}
-
-// Scan all uncategorized transactions and apply rules retroactively.
-function applyRulesToUncategorized() {
-  const txs = getTransactions()
-  let changed = 0
-  txs.forEach(t => {
-    if (t.categoryId) return
-    if (t.type === 'transfer') return
-    const cid = matchVendorToCategory(t.vendor, t.description)
-    if (cid) { t.categoryId = cid; t.categorySource = 'rule'; changed++ }
-  })
-  if (changed > 0) DB.set('finTransactions', txs)
-  return changed
-}
-
-function renderTemplatesList() {
-  const el = document.getElementById('templatesList')
-  if (!el) return
-  const list = getTemplates()
-  if (list.length === 0) {
-    el.innerHTML = '<div style="color:var(--text-muted);font-size:.9rem">אין תבניות שמורות. ייבא קובץ מובנה (Excel/CSV/TXT) כדי ליצור תבנית ראשונה.</div>'
-    return
-  }
-  const accs = getAccounts()
-  el.innerHTML = list.map(t => {
-    const acc = t.accountId ? accs.find(a => a.id === t.accountId) : null
-    const lastUsed = t.lastUsedAt ? new Date(t.lastUsedAt).toLocaleDateString('he-IL') : '—'
-    const headerPreview = (t.headerPreview || []).join(' · ').slice(0, 80) || '(ללא תצוגה)'
-    return `
-      <div class="template-row">
-        <div class="template-main">
-          <div class="template-name">${escHtml(t.name)}</div>
-          <div class="template-meta">${escHtml(headerPreview)}</div>
-          <div class="template-meta">
-            ${acc ? `חשבון: ${escHtml(acc.name)} · ` : 'כל חשבון · '}
-            שימוש אחרון: ${lastUsed} ·
-            סה"כ תנועות שחולצו: ${t.txCount || 0}
-          </div>
-        </div>
-        <div class="template-actions">
-          <button class="btn-ghost" onclick="renameTemplate('${t.id}')">שנה שם</button>
-          <button class="btn-danger" onclick="confirmDeleteTemplate('${t.id}')">מחק</button>
-        </div>
-      </div>`
-  }).join('')
-}
-
-async function renameTemplate(id) {
-  const list = getTemplates()
-  const t = list.find(x => x.id === id)
-  if (!t) return
-  const newName = await promptDialog('שם חדש לתבנית:', { defaultValue: t.name, title: 'שינוי שם תבנית' })
-  if (!newName || newName === t.name) return
-  t.name = newName.trim()
-  saveTemplates(list)
-  renderTemplatesList()
-}
-
-async function confirmDeleteTemplate(id) {
-  if (!await confirmDialog('למחוק את התבנית? ייבוא עתידי מאותו מקור ידרוש מיפוי מחדש.', { danger: true, confirmText: 'מחק' })) return
-  deleteTemplate(id)
-  renderTemplatesList()
-}
-
-function switchTab(name, btn) {
-  document.querySelectorAll('.tab-panel').forEach(p => p.style.display = 'none')
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'))
-  document.getElementById('tab-' + name).style.display = 'block'
-  btn.classList.add('active')
+  el.textContent = text
+  el.classList.toggle('is-error', !ok)
 }
 
 // ===== ACCOUNTS =====
-function toggleAccForm() {
-  const f = document.getElementById('accForm')
-  f.style.display = f.style.display === 'none' ? 'block' : 'none'
+function renderAccountList() {
+  _fillList('accList', getAccounts().map(a => _setRow({
+    key: a.id,
+    name: escHtml(a.name),
+    sub: [ACCOUNT_TYPE_NAMES[a.type], escHtml(a.institution || ''), a.type === 'credit_card' ? `חיוב ב-${a.billingDay || 10} בחודש` : ''].filter(Boolean).join(' · '),
+    end: PL_ACCOUNT_TYPES.has(a.type) ? formatCurrency(getAccountBalance(a.id)) : '',
+    open: `openAccountForm('${a.id}')`,
+  })).join(''), 'עוד אין חשבונות.')
 }
 
-const PATTERN_BEARING_TYPES = ['credit_card', 'savings', 'investment']
-function _onAccTypeChange() {
-  const t = document.getElementById('accType').value
-  document.getElementById('accPatternsRow').style.display = PATTERN_BEARING_TYPES.includes(t) ? 'block' : 'none'
-  document.getElementById('accBillingDayRow').style.display = t === 'credit_card' ? 'block' : 'none'
-}
-
-function saveAccount() {
-  const name = document.getElementById('accName').value.trim()
-  if (!name) { toast('שם החשבון חובה', { type: 'error' }); return }
-  const accounts = getAccounts()
-  const type = document.getElementById('accType').value
-  const patternsRaw = document.getElementById('accPatterns')?.value || ''
-  const patterns = PATTERN_BEARING_TYPES.includes(type)
-    ? patternsRaw.split('\n').map(s => s.trim()).filter(Boolean)
-    : undefined
-  const billingDay = type === 'credit_card'
-    ? (parseInt(document.getElementById('accBillingDay').value, 10) || 10)
-    : undefined
-  accounts.push({
-    id:             genId(),
-    name,
-    type,
-    institution:    document.getElementById('accInstitution').value.trim(),
-    openingBalance: parseFloat(document.getElementById('accBalance').value) || 0,
-    currency:       'ILS',
-    paymentVendorPatterns: patterns,
-    billingDay,
-    createdAt:      Date.now(),
+// The type is asked only once: changing it later would move years of
+// transactions into or out of the totals.
+async function openAccountForm(id) {
+  const acc = getAccounts().find(a => a.id === id) || { type: 'checking' }
+  const isType = (...types) => v => types.includes(v.type || acc.type)
+  const v = await formDialog({
+    title: id ? 'עריכת חשבון' : 'חשבון חדש',
+    fields: [
+      { key: 'name', label: 'שם החשבון', value: acc.name, placeholder: 'למשל: עו"ש משותף' },
+      ...(id ? [] : [{ key: 'type', label: 'סוג', type: 'select', value: acc.type, options: Object.entries(ACCOUNT_TYPE_NAMES) }]),
+      { key: 'institution', label: 'בנק או חברה', value: acc.institution, placeholder: 'לא חובה' },
+      { key: 'openingBalance', label: 'יתרת פתיחה', type: 'number', value: acc.openingBalance || 0, show: isType('checking', 'cash'),
+        hint: 'כמה היה בחשבון לפני העסקה הראשונה שיובאה.' },
+      { key: 'billingDay', label: 'יום החיוב בחודש', type: 'number', value: acc.billingDay || 10, show: isType('credit_card'),
+        hint: 'עסקאות מהיום הזה והלאה נספרות בחודש הבא.' },
+      { key: 'identifiers', label: 'מספרים שמזהים את החשבון בדוחות', type: 'lines', value: acc.identifiers, show: v => !isType('cash')(v),
+        hint: '4 הספרות האחרונות של הכרטיס או מספר חשבון הבנק, אחד בכל שורה. נשמרים לבד בייבוא הראשון.' },
+      { key: 'patterns', label: 'איך התשלומים לחשבון הזה כתובים בדף הבנק', type: 'lines', value: acc.paymentVendorPatterns, show: isType(...PATTERN_MATCHABLE_TYPES),
+        hint: 'טקסט אחד בכל שורה, למשל "ויזה כאל". תשלום מהבנק שהטקסט מופיע בו מקושר לחשבון הזה.' },
+    ],
+    remove: id ? 'מחיקת החשבון' : '',
+    check: x => !x.name ? 'צריך שם לחשבון'
+      : isType('credit_card')(x) && !(Number.isInteger(x.billingDay) && x.billingDay >= 1 && x.billingDay <= 31) ? 'יום החיוב הוא מספר בין 1 ל-31' : '',
   })
-  DB.set('finAccounts', accounts)
-  invalidatePLCache()
-  invalidateAccountCache()
-  if (typeof invalidateCcLumpDetectCache === 'function') invalidateCcLumpDetectCache()
-  document.getElementById('accName').value = ''
-  document.getElementById('accInstitution').value = ''
-  document.getElementById('accBalance').value = '0'
-  if (document.getElementById('accPatterns')) document.getElementById('accPatterns').value = ''
-  document.getElementById('accBillingDay').value = '10'
-  toggleAccForm()
-  renderSettings()
-}
+  if (!v) return
+  if (v.remove) { deleteAccount(id); return }
 
-async function editAccountPatterns(id) {
-  const accs = getAccounts()
-  const acc = accs.find(a => a.id === id)
-  if (!acc) return
-  const current = (acc.paymentVendorPatterns || []).join('\n')
-  const v = await promptDialog(`דפוסי זיהוי לחשבון "${acc.name}":\n(שורה לכל ביטוי - משמש לזיהוי העברות אל החשבון בדפי הבנק)`, { defaultValue: current, multiline: true, title: 'דפוסי זיהוי' })
-  if (v === null) return
-  acc.paymentVendorPatterns = v.split('\n').map(s => s.trim()).filter(Boolean)
-  DB.set('finAccounts', accs)
-  invalidateAccountCache()
-  if (typeof invalidateCcLumpDetectCache === 'function') invalidateCcLumpDetectCache()
-  renderSettings()
-}
-
-// Card last-4 / bank account numbers. These are what let an uploaded statement
-// find its own account, so the user never has to pick one. Normally learned
-// automatically on the first confirmed import — this is the manual override.
-async function editAccountIdentifiers(id) {
-  const accs = getAccounts()
-  const acc = accs.find(a => a.id === id)
-  if (!acc) return
-  const current = (acc.identifiers || []).join('\n')
-  const v = await promptDialog(
-    `מזהים לחשבון "${acc.name}":\n(שורה לכל מזהה — 4 ספרות אחרונות של הכרטיס, או מספר חשבון בנק.\nמשמש לזיהוי אוטומטי של החשבון בעת העלאת דוח.)`,
-    { defaultValue: current, multiline: true, title: 'מזהי חשבון' })
-  if (v === null) return
-  const cleaned = []
-  for (const line of v.split('\n')) {
-    const n = (typeof normalizeAccountIdentifier === 'function')
-      ? normalizeAccountIdentifier(line) : String(line).replace(/\D/g, '')
-    if (n && !cleaned.includes(n)) cleaned.push(n)
+  const type = v.type || acc.type
+  const saved = {
+    ...acc, type, name: v.name, institution: v.institution, openingBalance: v.openingBalance || 0,
+    identifiers: [...new Set(v.identifiers.map(normalizeAccountIdentifier).filter(Boolean))],
+    ...(type === 'credit_card' ? { billingDay: v.billingDay } : {}),
+    ...(PATTERN_MATCHABLE_TYPES.has(type) ? { paymentVendorPatterns: v.patterns } : {}),
   }
-  acc.identifiers = cleaned
-  DB.set('finAccounts', accs)
-  if (typeof invalidateAccountCache === 'function') invalidateAccountCache()
-  // Identifiers are a tier of the CC-lump resolution ladder now, not just an
-  // import hint — the detector must be re-read.
-  if (typeof invalidateCcLumpDetectCache === 'function') invalidateCcLumpDetectCache()
+  let linked = 0
+  const undo = undoable(['finAccounts', 'finTransactions'], () => {
+    DB.set('finAccounts', id ? getAccounts().map(a => a.id === id ? saved : a)
+      : [...getAccounts(), { ...saved, id: genId(), currency: 'ILS', createdAt: Date.now() }])
+    invalidateAllCaches()
+    linked = autoLinkTransfersByPattern()
+  })
   renderSettings()
-  toast(cleaned.length ? `${cleaned.length} מזהים נשמרו` : 'המזהים נוקו', { type: 'success' })
-}
-
-async function editAccountBillingDay(id) {
-  const accs = getAccounts()
-  const acc = accs.find(a => a.id === id)
-  if (!acc) return
-  const current = acc.billingDay || 10
-  const v = await promptDialog(`יום חיוב בחודש עבור "${acc.name}" (1–31):`, { defaultValue: String(current), title: 'יום חיוב' })
-  if (v === null) return
-  const day = parseInt(v, 10)
-  if (isNaN(day) || day < 1 || day > 31) { toast('יום לא חוקי. הזן מספר בין 1 ל-31.', { type: 'error' }); return }
-  acc.billingDay = day
-  DB.set('finAccounts', accs)
-  invalidateAccountCache()
-  renderSettings()
-}
-
-// Edit the basics of an existing account. Type is deliberately NOT editable —
-// switching an account's type changes its P&L scope and would silently rewrite
-// history; that stays a delete-and-recreate decision.
-async function editAccountBasics(id) {
-  const accs = getAccounts()
-  const acc = accs.find(a => a.id === id)
-  if (!acc) return
-  const name = await promptDialog('שם החשבון:', { defaultValue: acc.name, title: 'עריכת חשבון' })
-  if (name === null) return
-  if (!name.trim()) { toast('שם החשבון חובה', { type: 'error' }); return }
-  const institution = await promptDialog('בנק / מוסד (ריק = ללא):', { defaultValue: acc.institution || '', title: 'עריכת חשבון' })
-  if (institution === null) return
-  const balRaw = await promptDialog('יתרת פתיחה (₪):', { defaultValue: String(acc.openingBalance ?? 0), title: 'עריכת חשבון' })
-  if (balRaw === null) return
-  const bal = parseFloat(String(balRaw).replace(/,/g, ''))
-  if (!isFinite(bal)) { toast('יתרת פתיחה לא תקינה', { type: 'error' }); return }
-  acc.name = name.trim()
-  acc.institution = institution.trim()
-  acc.openingBalance = bal
-  DB.set('finAccounts', accs)
-  invalidatePLCache()
-  invalidateAccountCache()
-  // name/institution are a tier of the CC-lump resolution ladder.
-  if (typeof invalidateCcLumpDetectCache === 'function') invalidateCcLumpDetectCache()
-  toast('החשבון עודכן', { type: 'success' })
-  renderSettings()
+  toast(_joinHebrew([`החשבון "${v.name}" נשמר`, ...(linked ? [countOf(linked, 'תשלום אחד קושר', 'תשלומים קושרו')] : [])]),
+    { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 function runAutoLinkTransfers() {
-  const n = autoLinkTransfersByPattern()
-  toast(n === 0 ? 'לא נמצאו העברות חדשות להתאמה' : `זוהו וסומנו ${n} העברות לפי דפוסים`, { type: n === 0 ? 'info' : 'success' })
+  let linked = 0
+  const undo = undoable(['finTransactions'], () => { linked = autoLinkTransfersByPattern() })
+  if (!linked) { toast('כל התשלומים כבר מקושרים', { type: 'info' }); return }
   renderSettings()
+  toast(countOf(linked, 'תשלום אחד קושר', 'תשלומים קושרו'), { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 async function deleteAccount(id) {
-  const acc = getAccounts().find(a => a.id === id)
+  const name = getAccounts().find(a => a.id === id)?.name || ''
   const owned = getTransactions().filter(t => t.accountId === id).length
-  const msg = owned > 0
-    ? `למחוק את חשבון "${acc?.name||''}"?\nפעולה זו תמחק גם ${owned} עסקאות שייכות אליו.`
-    : `למחוק את חשבון "${acc?.name||''}"?`
-  if (!await confirmDialog(msg, { danger: true, confirmText: 'מחק' })) return
+  const msg = owned
+    ? `למחוק את החשבון "${name}" ואת ${countOf(owned, 'העסקה האחת', 'העסקאות')} שלו?`
+    : `למחוק את החשבון "${name}"?`
+  if (!await confirmDialog(msg, { danger: true, confirmText: 'מחיקה' })) return
   const undo = undoable(['finTransactions', 'finAccounts', 'finImportTemplates', 'finSourceDocs', 'finReconciliation'], () => {
     // Drop tx on the deleted account, and scrub stale cross-account links.
     const remainingTx = getTransactions().filter(t => t.accountId !== id)
@@ -680,75 +155,208 @@ async function deleteAccount(id) {
     invalidateAllCaches()
   })
   renderSettings()
-  toast(`החשבון "${acc?.name || ''}" נמחק`, { type: 'success', action: { label: 'בטל', onClick: undo } })
+  toast(`החשבון "${name}" נמחק`, { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
-function renderAccountList() {
-  const accounts = getAccounts()
-  document.getElementById('accCount').textContent = `${accounts.length} חשבונות`
-  const TYPE = { checking:'עו"ש', savings:'חיסכון', credit_card:'כרטיס אשראי', cash:'מזומן', investment:'ני"ע / השקעות' }
-  document.getElementById('accList').innerHTML = accounts.length === 0
-    ? '<p style="color:var(--text-muted);font-size:.85rem;text-align:center;padding:2rem">אין חשבונות. לחץ "חשבון חדש" להוסיף.</p>'
-    : accounts.map(a => {
-        const showBalance = PL_ACCOUNT_TYPES.has(a.type)
-        let balLine = ''
-        if (showBalance) {
-          const bal = getAccountBalance(a.id)
-          const balColor = bal >= 0 ? 'var(--income)' : 'var(--expense)'
-          balLine = ` · יתרה: <span style="color:${balColor}">${formatCurrency(bal)}</span>`
-        }
-        const patternsBtn = PATTERN_BEARING_TYPES.includes(a.type)
-          ? `<button class="btn-ghost" style="font-size:.75rem;padding:.3rem .7rem" onclick="editAccountPatterns('${a.id}')">דפוסי זיהוי (${(a.paymentVendorPatterns||[]).length})</button>`
-          : ''
-        const billingDayBtn = a.type === 'credit_card'
-          ? `<button class="btn-ghost" style="font-size:.75rem;padding:.3rem .7rem" onclick="editAccountBillingDay('${a.id}')">יום חיוב: ${a.billingDay || 10}</button>`
-          : ''
-        const identCount = (a.identifiers || []).length
-        const identBtn = `<button class="btn-ghost" style="font-size:.75rem;padding:.3rem .7rem" onclick="editAccountIdentifiers('${a.id}')" title="4 ספרות אחרונות של הכרטיס / מספר חשבון – משמש לזיהוי אוטומטי של הדוח">מזהים${identCount ? ` (${identCount})` : ''}</button>`
-        return `
-        <div class="list-item">
-          <div style="flex:1">
-            <div class="list-item-name">${escHtml(a.name)}</div>
-            <div class="list-item-sub">${TYPE[a.type]||a.type}${a.institution?' · '+escHtml(a.institution):''}${balLine}</div>
-          </div>
-          <div style="display:flex;gap:.4rem;align-items:center">
-            <button class="btn-ghost" style="font-size:.75rem;padding:.3rem .7rem" onclick="editAccountBasics('${a.id}')" title="עריכת שם / מוסד / יתרת פתיחה">ערוך</button>
-            ${identBtn}
-            ${patternsBtn}
-            ${billingDayBtn}
-            <button class="list-item-del" onclick="deleteAccount('${a.id}')" title="מחק" aria-label="מחק">${uiIcon('trash', 15)}</button>
-          </div>
-        </div>`
-      }).join('')
+// ===== BALANCE RECONCILIATION =====
+// The user types in the end-of-month balance from the bank, we compute the same
+// number from the transactions and point at the first month where the two part —
+// that is where the bookkeeping bug sits (duplicate row, wrong sign, missed line).
+// Every later month only carries it on.
+function getReconciliationData() { return DB.getObj('finReconciliation', {}) }
+function setReconciliationData(d) { DB.set('finReconciliation', d) }
+
+// Checking and cash only: the balance of a card or a savings account is not
+// known in real time, so there is nothing to compare it with.
+function renderReconcile() {
+  const accs = getAccounts().filter(a => PL_ACCOUNT_TYPES.has(a.type))
+  const sel = document.getElementById('reconcileAccount')
+  const before = sel.value
+  sel.innerHTML = accs.map(a => `<option value="${a.id}">${escHtml(a.name)}</option>`).join('')
+  if (accs.some(a => a.id === before)) sel.value = before
+  sel.disabled = accs.length < 2
+  renderReconcileTable()
+}
+
+// Oldest first. `gap` is null until the bank's balance was typed in.
+function reconcileRows(accountId, today = _iso(new Date())) {
+  const first = getTransactions()
+    .filter(t => t.date && [t.accountId, t.transferAccountId, t.ccPaymentForAccountId].includes(accountId))
+    .reduce((min, t) => !min || t.date < min ? t.date : min, '')
+  if (!first || first > today) return []
+  const months = monthsInPeriod({ start: first, end: today })
+  const calc = getAccountBalanceSeries(accountId, months.map(m => monthPeriod(m).end))
+  const bank = getReconciliationData()[accountId] || {}
+  return months.map((month, i) => {
+    const typed = bank[month] !== '' && bank[month] != null && isFinite(Number(bank[month])) ? Number(bank[month]) : null
+    return { month, calc: calc[i], bank: typed, gap: typed === null ? null : Math.round((typed - calc[i]) * 100) / 100 }
+  })
+}
+
+function renderReconcileTable() {
+  const accountId = document.getElementById('reconcileAccount').value
+  const rows = accountId ? reconcileRows(accountId) : []
+  if (!rows.length) { _fillList('reconcileTable', '', accountId ? 'אין עסקאות בחשבון הזה.' : 'אין חשבון עו"ש או מזומן.'); return }
+
+  const gap = rows.find(r => r.gap)
+  const checked = rows.filter(r => r.gap === 0)
+  const summary = gap
+    ? `<p class="rec-summary is-gap">הפער מתחיל ב-${formatMonth(gap.month)}: בבנק ${formatCurrencyPlain(Math.abs(gap.gap))} ${gap.gap > 0 ? 'יותר' : 'פחות'} מאשר באפליקציה.</p>`
+    : checked.length ? `<p class="rec-summary is-ok">✓ היתרות זהות עד ${formatMonth(checked[checked.length - 1].month)}.</p>` : ''
+  const row = r => `
+    <div class="rec-row ${r === gap ? 'is-gap' : ''}">
+      <button type="button" class="card-link" data-key="m${r.month}" onclick="openMonthInTransactions('${accountId}','${r.month}')" aria-label="העסקאות של ${formatMonth(r.month)}">${formatMonth(r.month)}</button>
+      <span class="rec-calc">${formatCurrency(r.calc)}</span>
+      <input type="text" inputmode="decimal" dir="ltr" data-key="b${r.month}" value="${r.bank ?? ''}" placeholder="היתרה בבנק" autocomplete="off"
+             aria-label="היתרה בבנק בסוף ${formatMonth(r.month)}" onchange="saveReconcileEntry('${accountId}','${r.month}',this.value)">
+      <span class="rec-gap">${r.gap === null ? '' : r.gap === 0 ? '<span class="rec-ok">✓ זהה</span>' : `${formatCurrency(r.gap, { sign: true })}
+        <button type="button" class="btn-ghost btn-sm" data-key="a${r.month}" onclick="performBalanceAdjustment('${accountId}','${r.month}')">התאמה</button>`}</span>
+    </div>`
+  _fillList('reconcileTable', `${summary}
+    <div class="rec-head" aria-hidden="true"><span>חודש</span><span>באפליקציה</span><span>בבנק</span><span>הפרש</span></div>
+    ${rows.slice().reverse().map(row).join('')}`)
+}
+
+function saveReconcileEntry(accountId, month, raw) {
+  const value = parseAmountValue(raw)
+  if (raw.trim() && value === null) { toast('צריך סכום במספרים', { type: 'error' }); renderReconcileTable(); return }
+  const all = getReconciliationData()
+  const { [month]: _before, ...rest } = all[accountId] || {}
+  setReconciliationData({ ...all, [accountId]: value === null ? rest : { ...rest, [month]: Math.round(value * 100) / 100 } })
+  renderReconcileTable()
+}
+
+// Posts one row for the gap, counted neither as income nor as an expense, on the
+// last day of the month (or today, while the month is still running). Every
+// later month moves by the same sum, which may close other gaps or open new ones.
+async function performBalanceAdjustment(accountId, month) {
+  const acc = getAccounts().find(a => a.id === accountId)
+  const gap = reconcileRows(accountId).find(r => r.month === month)?.gap
+  if (!acc || !gap) return
+  const when = formatMonth(month), sum = formatCurrencyPlain(Math.abs(gap))
+  const msg = `${gap > 0 ? `להוסיף ${sum} ליתרה` : `להפחית ${sum} מהיתרה`} של ${acc.name} בסוף ${when}? היתרה תהיה זהה לבנק. ההתאמה לא נספרת כהכנסה או כהוצאה.`
+  if (!await confirmDialog(msg, { confirmText: 'התאמה', title: 'התאמת יתרה' })) return
+  const date = [monthPeriod(month).end, _iso(new Date())].sort()[0]
+  const undo = undoable(['finTransactions'], () => DB.set('finTransactions', [...getTransactions(), {
+    id: genId(),
+    accountId,
+    date,
+    amount: gap,
+    vendor: 'התאמת יתרה',
+    description: `התאמת היתרה של ${acc.name} לבנק, ${when}`,
+    type: 'transfer',            // see txTypeLabel: moves the balance, counted nowhere
+    categoryId: '',
+    notes: '',
+    createdAt: Date.now(),
+    balanceAdjustment: true,
+  }]))
+  renderReconcileTable()
+  toast(`היתרה של ${when} הותאמה (${formatCurrencyPlain(gap, { sign: true })})`, { type: 'success', action: { label: 'בטל', onClick: undo } })
+}
+
+function openMonthInTransactions(accountId, month) {
+  openTransactions({ account: accountId, period: monthPeriod(month) })
 }
 
 // ===== CATEGORIES =====
-function toggleCatForm() {
-  const f = document.getElementById('catForm')
-  const opening = f.style.display === 'none'
-  f.style.display = opening ? 'block' : 'none'
-  if (opening) {
-    const wrap = document.getElementById('catIconPickerWrap')
-    if (wrap) wrap.innerHTML = iconPickerMarkup('catIcon', '')
-  }
+function renderCategoryList() {
+  const cats = getCategoriesSorted()
+  const mark = (icon, title) => `<span class="cat-savings-badge" title="${title}">${uiIcon(icon, 12, undefined, title)}</span>`
+  _fillList('catList', [['הוצאות', 'expense'], ['הכנסות', 'income']].map(([title, type]) => `
+    <h3 class="settings-sub">${title}</h3>
+    <div class="cat-grid">${cats.filter(c => c.type === type).map(c => `
+      <button type="button" class="cat-chip" data-key="${c.id}" onclick="openCatEditModal('${c.id}')">
+        <span class="cat-chip-ic">${catIconHTML(c)}</span>
+        <span class="cat-chip-name">${escHtml(c.name)}</span>
+        ${c.isSavings ? mark('coins', 'הוצאה שהיא חיסכון') : c.isSavingsReduction ? mark('trendingdown', 'הכנסה הונית') : ''}
+      </button>`).join('')}</div>`).join(''))
 }
 
-function saveCategory() {
-  const name = document.getElementById('catName').value.trim()
-  if (!name) { toast('שם הקטגוריה חובה', { type: 'error' }); return }
+// One window for a new category and for an existing one.
+let _catEditId = null
+function openCatEditModal(id = null) {
+  const cat = id ? getCategoryById(id) : { name: '', type: 'expense', color: '#3b82f6', icon: '', system: false }
+  if (!cat) return
+  _catEditId = id
+  document.getElementById('catEditTitle').textContent = id ? 'עריכת קטגוריה' : 'קטגוריה חדשה'
+  document.getElementById('catEditDeleteBtn').hidden = !id || cat.system
+  const flag = (inputId, rowId, on, title, note) => `
+    <label class="settings-check" id="${rowId}"><input type="checkbox" id="${inputId}" ${on ? 'checked' : ''}><span>${title}<small>${note}</small></span></label>`
+  document.getElementById('catEditBody').innerHTML = `
+    <div class="editm-row2">
+      <div class="modal-row"><label class="form-label" for="catEditName">שם</label><input id="catEditName" value="${escAttr(cat.name)}" placeholder="למשל: חופשות"></div>
+      <div class="modal-row"><label class="form-label" for="catEditType">סוג</label><select id="catEditType" onchange="_onCatEditTypeChange()" ${cat.system ? 'disabled' : ''}>
+        <option value="expense" ${cat.type === 'expense' ? 'selected' : ''}>הוצאה</option><option value="income" ${cat.type === 'income' ? 'selected' : ''}>הכנסה</option></select></div>
+    </div>
+    <div class="modal-row"><label class="form-label" for="catEditColor">צבע</label><input type="color" id="catEditColor" value="${cat.color || '#64748b'}"></div>
+    <div class="modal-row"><div class="form-label">אייקון</div>${iconPickerMarkup('catEditIcon', cat.icon || '')}</div>
+    ${flag('catEditIsSavings', 'catEditSavingsRow', cat.isSavings, 'הוצאה שהיא חיסכון', 'נספרת כהוצאה, כי הכסף יצא מהעו"ש, אבל נחשבת חיסכון באחוז החיסכון.')}
+    ${flag('catEditIsSavingsReduction', 'catEditCapitalRow', cat.isSavingsReduction, 'הכנסה הונית', 'פדיון חיסכון, דיבידנד או מכירת ניירות ערך. נספרת כהכנסה, אבל לא באחוז החיסכון.')}`
+  _onCatEditTypeChange()
+  document.getElementById('catEditModal').classList.add('open')
+  if (!id) document.getElementById('catEditName').focus()
+}
+
+function _onCatEditTypeChange() {
+  const type = document.getElementById('catEditType').value
+  document.getElementById('catEditSavingsRow').hidden = type !== 'expense'
+  document.getElementById('catEditCapitalRow').hidden = type !== 'income'
+}
+
+function closeCatEditModal() {
+  document.getElementById('catEditModal').classList.remove('open')
+  _catEditId = null
+}
+
+function saveCatEdit() {
   const cats = getCategories()
-  cats.push({
-    id:     genId(),
-    name,
-    type:   document.getElementById('catType').value,
-    icon:   document.getElementById('catIcon').value || 'ic:file',
-    color:  document.getElementById('catColor').value,
-    system: false,
+  let cat = cats.find(c => c.id === _catEditId)
+  const name = document.getElementById('catEditName').value.trim()
+  const type = cat?.system ? cat.type : document.getElementById('catEditType').value
+  if (!name) { toast('צריך שם לקטגוריה', { type: 'error' }); return }
+  if (cats.some(c => c !== cat && c.type === type && c.name === name)) { toast('כבר יש קטגוריה בשם הזה', { type: 'error' }); return }
+  if (!cat) cats.push(cat = { id: genId(), type, system: false })
+  // Its budgets follow, or they stay in the totals of the other side unseen.
+  if (type !== cat.type) saveBudgets(getBudgets().map(b => b.categoryId === cat.id ? { ...b, type } : b))
+  Object.assign(cat, {
+    name, type,
+    icon: document.getElementById('catEditIcon').value.trim() || 'ic:file',
+    color: document.getElementById('catEditColor').value,
+    isSavings: type === 'expense' && document.getElementById('catEditIsSavings').checked,
+    isSavingsReduction: type === 'income' && document.getElementById('catEditIsSavingsReduction').checked,
   })
   DB.set('finCategories', cats)
-  document.getElementById('catName').value = ''
-  toggleCatForm()
+  invalidateAllCaches()
+  closeCatEditModal()
   renderSettings()
+}
+
+async function deleteFromCatModal() {
+  const cat = getCategoryById(_catEditId)
+  if (!cat || cat.system) return
+  const usage = _categoryUsage(cat.id)
+  const remove = toId => {
+    const undo = undoable(CATEGORY_REF_KEYS, () => _deleteCategoryAndScrub(cat.id, toId))
+    closeCatEditModal()
+    renderSettings()
+    toast(`הקטגוריה "${cat.name}" נמחקה`, { type: 'success', action: { label: 'בטל', onClick: undo } })
+  }
+  if (!usage.length) {
+    if (await confirmDialog(`למחוק את הקטגוריה "${cat.name}"?`, { danger: true, confirmText: 'מחיקה' })) remove('')
+    return
+  }
+  const options = getCategoriesSorted().filter(c => c.type === cat.type && c.id !== cat.id)
+    .map(c => `<option value="${c.id}">${escHtml(c.name)}</option>`).join('')
+  const sheet = UK_sheet({
+    title: `מחיקת "${cat.name}"`,
+    content: `<p style="margin:0 0 1rem;line-height:1.6">בקטגוריה יש ${_joinHebrew(usage)}.</p>
+      <label class="form-label" for="catDeleteMoveTo">להעביר אל</label>
+      <select id="catDeleteMoveTo" class="form-input"><option value="">בלי קטגוריה. התקציב והכללים יימחקו</option>${options}</select>`,
+    actions: [
+      { label: 'ביטול' },
+      { label: 'מחיקת הקטגוריה', className: 'btn-danger', onClick: () => remove(sheet.body.querySelector('select').value) },
+    ],
+  })
 }
 
 // ===== DELETING A CATEGORY =====
@@ -826,288 +434,330 @@ function migrateDeletedCategoryRefs_v1() {
   localStorage.setItem('migration_deleted_cat_refs_v1', '1')
 }
 
-function renderCategoryList() {
-  const cats = getCategoriesSorted()
-  const expCats = cats.filter(c => c.type === 'expense')
-  const incCats = cats.filter(c => c.type === 'income')
-
-  document.getElementById('catList').innerHTML = [
-    ['הוצאות', expCats],
-    ['הכנסות', incCats],
-  ].map(([label, list]) => `
-    <div style="margin-bottom:1.5rem">
-      <div style="font-size:.82rem;color:var(--text-muted);margin-bottom:.6rem;font-weight:500">${label} (${list.length})</div>
-      <div class="cat-grid">
-        ${list.map(c => `
-          <div class="cat-chip" onclick="openCatEditModal('${c.id}')" style="cursor:pointer">
-            <div class="cat-chip-left">
-              <span class="cat-dot" style="background:${c.color}"></span>
-              ${catIconHTML(c)} ${escHtml(c.name)}${c.isSavings ? ` <span class="cat-savings-badge" title="חיסכון חבוי">${uiIcon('coins', 12)}</span>` : ''}${c.isSavingsReduction ? ` <span class="cat-savings-badge" title="הכנסה הונית">${uiIcon('trendingdown', 12)}</span>` : ''}
-            </div>
-            <span class="cat-chip-edit">${uiIcon('pencil', 13)}</span>
-          </div>`).join('')}
-      </div>
-    </div>`).join('')
-}
-
-// ===== CATEGORY EDIT MODAL =====
-let _catEditId = null
-function openCatEditModal(id) {
-  const cat = getCategoryById(id)
-  if (!cat) return
-  _catEditId = id
-  document.getElementById('catEditTitle').textContent = `עריכת קטגוריה – ${cat.name}`
-  document.getElementById('catEditDeleteBtn').style.display = cat.system ? 'none' : 'inline-flex'
-
-  const typeOptions = [
-    { v: 'expense', l: 'הוצאה' },
-    { v: 'income',  l: 'הכנסה' },
-  ].map(o => `<option value="${o.v}" ${cat.type===o.v?'selected':''}>${o.l}</option>`).join('')
-
-  const isSavingsRow = `
-    <div class="modal-row" id="catEditSavingsRow" style="display:${cat.type==='expense'?'block':'none'}">
-      <label style="display:flex;align-items:center;gap:.5rem;cursor:pointer">
-        <input type="checkbox" id="catEditIsSavings" ${cat.isSavings?'checked':''} style="width:auto;margin:0">
-        <span>הוצאה שהיא בעצם חיסכון</span>
-      </label>
-      <div style="font-size:.78rem;color:var(--text-muted);margin-top:.35rem;line-height:1.5">
-        עסקאות בקטגוריה זו ימשיכו להיספר כהוצאה (הכסף אכן יצא מהעו"ש),<br>
-        אבל יוצגו בנפרד בדשבורד ויתווספו לחישוב אחוז החיסכון המורחב בניתוח התזרים.
-      </div>
-    </div>`
-
-  const isCapitalRow = `
-    <div class="modal-row" id="catEditCapitalRow" style="display:${cat.type==='income'?'block':'none'}">
-      <label style="display:flex;align-items:center;gap:.5rem;cursor:pointer">
-        <input type="checkbox" id="catEditIsSavingsReduction" ${cat.isSavingsReduction?'checked':''} style="width:auto;margin:0">
-        <span>הכנסה הונית (שבירת חיסכון/דיבידנד/מכירת ני"ע)</span>
-      </label>
-      <div style="font-size:.78rem;color:var(--text-muted);margin-top:.35rem;line-height:1.5">
-        הכנסות בקטגוריה זו ימשיכו להיכלל בסך ההכנסות, אבל ינוטרלו<br>
-        מ"אחוז החיסכון האמיתי" בניתוח התזרים — כי אינן הכנסה טרייה אלא שבירת חיסכון.
-      </div>
-    </div>`
-
-  document.getElementById('catEditBody').innerHTML = `
-    <div class="modal-row"><label class="form-label">שם</label><input id="catEditName" value="${escAttr(cat.name)}"></div>
-    <div class="modal-row"><label class="form-label">אייקון</label>${iconPickerMarkup('catEditIcon', cat.icon || '')}</div>
-    <div class="modal-row"><label class="form-label">צבע</label><input type="color" id="catEditColor" value="${cat.color || '#64748b'}"></div>
-    <div class="modal-row"><label class="form-label">סוג</label><select id="catEditType" onchange="_onCatEditTypeChange()" ${cat.system?'disabled':''}>${typeOptions}</select></div>
-    ${isSavingsRow}
-    ${isCapitalRow}
-    <div style="font-size:.78rem;color:var(--text-muted);padding:.5rem .1rem 0">שינויים בשם/אייקון/צבע יחולו מיידית על כל העסקאות הקיימות והעתידיות בקטגוריה.</div>`
-  document.getElementById('catEditModal').classList.add('open')
-}
-
-function _onCatEditTypeChange() {
-  const t = document.getElementById('catEditType').value
-  document.getElementById('catEditSavingsRow').style.display = t === 'expense' ? 'block' : 'none'
-  const capRow = document.getElementById('catEditCapitalRow')
-  if (capRow) capRow.style.display = t === 'income' ? 'block' : 'none'
-}
-
-function closeCatEditModal() {
-  document.getElementById('catEditModal').classList.remove('open')
-  _catEditId = null
-}
-
-function saveCatEdit() {
-  if (!_catEditId) return
-  const cats = getCategories()
-  const idx  = cats.findIndex(c => c.id === _catEditId)
-  if (idx < 0) return
-  const name = document.getElementById('catEditName').value.trim()
-  if (!name) { toast('שם חובה', { type: 'error' }); return }
-  cats[idx].name  = name
-  cats[idx].icon  = document.getElementById('catEditIcon').value.trim() || 'ic:file'
-  cats[idx].color = document.getElementById('catEditColor').value
-  const type = cats[idx].system ? cats[idx].type : document.getElementById('catEditType').value
-  if (type !== cats[idx].type) {
-    // Its budgets follow, or they stay in the totals of the other side unseen.
-    saveBudgets(getBudgets().map(b => b.categoryId === _catEditId ? { ...b, type } : b))
-    cats[idx].type = type
+// ===== CATEGORY RULES =====
+function renderRulesList() {
+  const catLabel = id => {
+    const c = getCategoryById(id)
+    return c ? `${catIconHTML(c)} ${escHtml(c.name)}` : 'קטגוריה שנמחקה'
   }
-  const isSavingsInput = document.getElementById('catEditIsSavings')
-  cats[idx].isSavings = cats[idx].type === 'expense' && isSavingsInput && isSavingsInput.checked
-  const isCapitalInput = document.getElementById('catEditIsSavingsReduction')
-  cats[idx].isSavingsReduction = cats[idx].type === 'income' && isCapitalInput && isCapitalInput.checked
-  DB.set('finCategories', cats)
-  invalidateAllCaches()
-  closeCatEditModal()
-  renderSettings()
+  _fillList('rulesList', getCategoryRules().map(r => _setRow({
+    key: r.id, name: escHtml(r.pattern), end: catLabel(r.categoryId), open: `openRuleForm('${r.id}')`,
+  })).join(''), 'עוד אין כללים שלך. הכללים המובנים פועלים.')
+  _fillList('defaultRulesList', DEFAULT_CATEGORY_RULES.map(r =>
+    _setRow({ name: catLabel(r.categoryId), sub: escHtml(defaultRulePatternLabels(r).join(' · ')) })).join(''))
 }
 
-async function deleteFromCatModal() {
-  const cat = getCategoryById(_catEditId)
-  if (!cat || cat.system) return
-  const usage = _categoryUsage(cat.id)
-  const remove = toId => {
-    const undo = undoable(CATEGORY_REF_KEYS, () => _deleteCategoryAndScrub(cat.id, toId))
-    closeCatEditModal()
-    renderSettings()
-    toast(`הקטגוריה "${cat.name}" נמחקה`, { type: 'success', action: { label: 'בטל', onClick: undo } })
-  }
-  if (!usage.length) {
-    if (await confirmDialog(`למחוק את הקטגוריה "${cat.name}"?`, { danger: true, confirmText: 'מחק' })) remove('')
-    return
-  }
-  const options = getCategoriesSorted().filter(c => c.type === cat.type && c.id !== cat.id)
-    .map(c => `<option value="${c.id}">${escHtml(c.name)}</option>`).join('')
-  const sheet = UK_sheet({
-    title: `מחיקת "${cat.name}"`,
-    content: `<p style="margin:0 0 1rem;line-height:1.6">בקטגוריה יש ${_joinHebrew(usage)}.</p>
-      <label class="form-label" for="catDeleteMoveTo">להעביר אל</label>
-      <select id="catDeleteMoveTo" class="form-input"><option value="">בלי קטגוריה. התקציב והכללים יימחקו</option>${options}</select>`,
-    actions: [
-      { label: 'ביטול' },
-      { label: 'מחק קטגוריה', className: 'btn-danger', onClick: () => remove(sheet.body.querySelector('select').value) },
+async function openRuleForm(id) {
+  const rule = getCategoryRules().find(r => r.id === id) || {}
+  const v = await formDialog({
+    title: id ? 'עריכת כלל' : 'כלל חדש',
+    fields: [
+      { key: 'pattern', label: 'הטקסט שמופיע בעסקה', value: rule.pattern, placeholder: 'למשל: שופרסל' },
+      { key: 'categoryId', label: 'הקטגוריה', type: 'select', value: rule.categoryId, options: getCategoriesSorted().filter(c => c.type !== 'transfer').map(c => [c.id, c.name]) },
     ],
+    remove: id ? 'מחיקת הכלל' : '',
+    check: x => x.pattern ? '' : 'צריך טקסט לזיהוי',
   })
+  if (!v) return
+  let changed = 0
+  const undo = undoable(['finCategoryRules', 'finTransactions'], () => {
+    if (v.remove) { deleteCategoryRule(id); return }
+    if (id) saveCategoryRules(getCategoryRules().map(r => r.id === id ? { ...r, ...v } : r))
+    else addCategoryRule(v.pattern, v.categoryId)
+    changed = applyRulesToUncategorized()
+  })
+  renderRulesList()
+  toast(v.remove ? 'הכלל נמחק' : _joinHebrew(['הכלל נשמר', ...(changed ? [countOf(changed, 'עסקה אחת קיבלה קטגוריה', 'עסקאות קיבלו קטגוריה')] : [])]),
+    { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
-// ===== PROMPT =====
-function savePrompt() {
-  const val = document.getElementById('promptInput').value.trim()
-  if (!val) { toast('ההנחיות לא יכולות להיות ריקות', { type: 'error' }); return }
-  localStorage.setItem('geminiPrompt', val)
-  _onBackupKeyWrite('geminiPrompt')
-  document.getElementById('promptMsg').textContent = 'ההנחיות נשמרו'
-  document.getElementById('promptMsg').style.color = 'var(--income)'
-}
-async function resetPrompt() {
-  if (!await confirmDialog('לאפס את ההנחיות לברירת המחדל?', { confirmText: 'אפס' })) return
-  localStorage.removeItem('geminiPrompt')
-  _onBackupKeyWrite('geminiPrompt')
-  document.getElementById('promptInput').value = DEFAULT_PROMPT
-  document.getElementById('promptMsg').textContent = 'אופס לברירת מחדל'
-  document.getElementById('promptMsg').style.color = 'var(--income)'
-}
-
-// ===== DATA MANAGEMENT =====
-function renderImportBatches() {
+// Scan all uncategorized transactions and apply rules retroactively.
+function applyRulesToUncategorized() {
   const txs = getTransactions()
-  const batches = {}
+  let changed = 0
   txs.forEach(t => {
-    const key = t.importBatch || '_manual'
-    if (!batches[key]) batches[key] = { file: t.sourceFile || 'לא ידוע', importedAt: t.importedAt || t.createdAt, count: 0, total: 0 }
-    batches[key].count++
-    batches[key].total += t.amount || 0
+    if (t.categoryId) return
+    if (t.type === 'transfer') return
+    const cid = matchVendorToCategory(t.vendor, t.description)
+    if (cid) { t.categoryId = cid; t.categorySource = 'rule'; changed++ }
   })
-
-  const list = Object.entries(batches).sort((a, b) => (b[1].importedAt || 0) - (a[1].importedAt || 0))
-  const container = document.getElementById('importBatchList')
-
-  if (list.length === 0) {
-    container.innerHTML = '<p style="color:var(--text-muted);font-size:.85rem;text-align:center;padding:2rem">אין עסקאות במערכת</p>'
-    return
-  }
-
-  container.innerHTML = list.map(([batchId, b]) => {
-    const date = b.importedAt ? new Date(b.importedAt).toLocaleString('he-IL') : '—'
-    return `
-    <div class="list-item" style="flex-wrap:wrap;gap:.5rem">
-      <div style="flex:1;min-width:200px">
-        <div class="list-item-name">${escHtml(b.file)}</div>
-        <div class="list-item-sub">${date} · ${b.count} עסקאות · ${formatCurrency(b.total)}</div>
-      </div>
-      <button class="btn-danger" style="font-size:.8rem;padding:.35rem .75rem" onclick="deleteImportBatch('${batchId}')">מחק ייבוא</button>
-    </div>`
-  }).join('')
+  if (changed > 0) DB.set('finTransactions', txs)
+  return changed
 }
 
-async function deleteImportBatch(batchId) {
+// ===== NAMES TO CHECK =====
+// Bit/paybox payees whose name looks cut and whose original text was not kept,
+// so migrateBitNames_v1 could not repair them. Only the user knows who they are.
+let _namesToCheck = []
+
+function findNamesToCheck() {
+  const checked = new Set(DB.get('finCheckedNames', []))
+  const found = new Map()
+  for (const t of getTransactions()) {
+    const name = t.detectedRecipient
+    if (!name || !looksCutName(name) || t.vendor !== `${t.detectedProvider} ${name}` || checked.has(t.vendor)) continue
+    if (t.description && bitPayeeName(t.description) === name) continue   // that is what the statement says
+    const e = found.get(t.vendor) || { vendor: t.vendor, name, count: 0, last: t }
+    e.count++
+    if ((t.date || '') > (e.last.date || '')) e.last = t
+    found.set(t.vendor, e)
+  }
+  return [...found.values()].sort((a, b) => b.count - a.count)
+}
+
+function renderNamesToCheck() {
+  const card = document.getElementById('namesToCheckCard')
+  if (!card) return
+  _namesToCheck = findNamesToCheck()
+  card.hidden = !_namesToCheck.length
+  _fillList('namesToCheckList', _namesToCheck.map((e, i) => `
+    <div class="set-row name-fix">
+      <span class="set-row-text">
+        <span class="set-row-name">${escHtml(e.vendor)}</span>
+        <span class="set-row-sub">${countOf(e.count, 'עסקה אחת', 'עסקאות')} · האחרונה ${formatDate(e.last.date)}, ${formatCurrency(e.last.amount)}</span>
+      </span>
+      <input type="text" id="nameFix${i}" value="${escAttr(e.name)}" aria-label="השם המלא במקום ${escAttr(e.name)}"
+             onkeydown="if(event.key==='Enter')saveNameFix(${i})">
+      <button class="btn-primary btn-sm" onclick="saveNameFix(${i})">שמירה</button>
+      <button class="btn-ghost btn-sm" onclick="confirmNameFix(${i})">השם נכון</button>
+    </div>`).join(''))
+}
+
+function confirmNameFix(i) {
+  DB.set('finCheckedNames', [...DB.get('finCheckedNames', []), _namesToCheck[i].vendor])
+  renderNamesToCheck()
+}
+
+function saveNameFix(i) {
+  const { vendor, name } = _namesToCheck[i]
+  const fixed = document.getElementById('nameFix' + i).value.trim().replace(/\s+/g, ' ')
+  if (!fixed || fixed === name) { confirmNameFix(i); return }
   const txs = getTransactions()
-  const batchTxs = txs.filter(t => (t.importBatch || '_manual') === batchId)
-  const file = batchTxs[0]?.sourceFile || 'לא ידוע'
-  if (!await confirmDialog(`למחוק ${batchTxs.length} עסקאות מהקובץ "${file}"?`, { danger: true, confirmText: 'מחק' })) return
-  const undo = undoable(['finTransactions'], () => DB.set('finTransactions', txs.filter(t => (t.importBatch || '_manual') !== batchId)))
-  renderImportBatches()
-  toast(`${countOf(batchTxs.length, 'עסקה אחת נמחקה', 'עסקאות נמחקו')}`, { type: 'success', action: { label: 'בטל', onClick: undo } })
+  const renamed = new Map()
+  const rows = txs.filter(t => t.vendor === vendor)
+  rows.forEach(t => setBitPayee(t, fixed, renamed))
+  if (!DB.set('finTransactions', txs)) return
+  renamed.forEach((to, from) => to.forEach(n => carryVendorRename(from, n)))
+  toast(rows.length === 1 ? 'השם תוקן בעסקה אחת' : `השם תוקן ב-${rows.length} עסקאות`, { type: 'success' })
+  renderNamesToCheck()
+}
+
+// ===== VENDOR NAMES =====
+const ALIAS_REMOVED = 'האיחוד נמחק. השמות מוצגים שוב כמו בדוח'
+
+// `preset` fills a new one ({ displayName, patterns }). Resolves to the saved
+// name, or to null when nothing changed.
+async function openAliasForm(id, preset = {}) {
+  const a = id ? getVendorAliases().find(x => x.id === id) : preset
+  const v = await formDialog({
+    title: id ? 'עריכת איחוד ספקים' : 'איחוד ספקים',
+    fields: [
+      { key: 'displayName', label: 'השם שיוצג', value: a.displayName, placeholder: 'למשל: דמי שכירות' },
+      { key: 'patterns', label: 'הטקסטים שיזהו את הספק, אחד בכל שורה', type: 'lines', value: a.patterns,
+        hint: 'כל עסקה ששם הספק שלה כולל את אחד הטקסטים תוצג בשם שלמעלה, גם בייבוא הבא.' },
+      { key: 'amountMin', label: 'מסכום', type: 'number', value: a.amountMin, placeholder: 'לא חובה', half: true },
+      { key: 'amountMax', label: 'עד סכום', type: 'number', value: a.amountMax, placeholder: 'לא חובה', half: true },
+      { key: 'dayMin', label: 'מיום בחודש', type: 'number', value: a.dayMin, placeholder: 'לא חובה', half: true },
+      { key: 'dayMax', label: 'עד יום בחודש', type: 'number', value: a.dayMax, placeholder: 'לא חובה', half: true,
+        hint: 'סכום ויום מבדילים בין תשלומים שונים עם אותו טקסט, למשל שתי הוראות קבע.' },
+    ],
+    remove: id ? 'מחיקת האיחוד' : '',
+    check: x => !x.displayName ? 'צריך שם להצגה' : !x.patterns.length ? 'צריך לפחות טקסט אחד לזיהוי'
+      : [x.dayMin, x.dayMax].some(d => d !== null && (d < 1 || d > 31)) ? 'יום בחודש הוא מספר בין 1 ל-31'
+      : (x.amountMin !== null && x.amountMax !== null && x.amountMin > x.amountMax) || (x.dayMin !== null && x.dayMax !== null && x.dayMin > x.dayMax) ? 'ההתחלה גדולה מהסוף' : '',
+  })
+  if (!v) return null
+  if (v.remove) { removeAlias(id); return null }
+  if (id) updateVendorAlias(id, v.patterns, v.displayName, v.amountMin, v.amountMax, v.dayMin, v.dayMax)
+  else addVendorAlias(v.patterns, v.displayName, v.amountMin, v.amountMax, v.dayMin, v.dayMax)
+  renderAliasList()
+  toast('השם נשמר', { type: 'success' })
+  return v.displayName
+}
+
+function removeAlias(id) {
+  const undo = undoable(['finVendorAliases'], () => deleteVendorAlias(id))
+  renderAliasList()
+  toast(ALIAS_REMOVED, { type: 'success', action: { label: 'בטל', onClick: undo } })
+}
+
+function renderAliasList() {
+  renderNamesToCheck()
+  const limit = (min, max, what, show) => min == null && max == null ? ''
+    : min === max ? `רק ${what} ${show(min)}`
+    : [`רק ${what}`, min == null ? '' : `מ-${show(min)}`, max == null ? '' : `עד ${show(max)}`].filter(Boolean).join(' ')
+  const limits = a => [limit(a.amountMin, a.amountMax, 'סכום', formatCurrencyPlain), limit(a.dayMin, a.dayMax, 'יום', String)].filter(Boolean)
+  _fillList('aliasList', getVendorAliases().map(a => _setRow({
+    key: a.id, name: escHtml(a.displayName), sub: [...(a.patterns || []).map(escHtml), ...limits(a)].join(' · '), open: `openAliasForm('${a.id}')`,
+  })).join(''), 'עוד לא אוחדו ספקים.')
+}
+
+// ===== IMPORTED FILES =====
+let _batches = []
+// Rows from before each import had an id of its own go by the name of the file.
+function _batchKey(t) { return t.importBatch || (t.sourceFile ? 'file:' + t.sourceFile : '') }
+
+function _listBatches() {
+  const found = new Map()
+  getTransactions().forEach(t => {
+    const key = _batchKey(t)
+    const b = found.get(key) || { key, file: key ? t.sourceFile || 'קובץ ללא שם' : 'עסקאות שנוספו ידנית', at: key ? t.importedAt || t.createdAt || 0 : 0, count: 0, from: t.date, to: t.date, accounts: new Set() }
+    b.count++
+    b.accounts.add(t.accountId)
+    if (t.date < b.from) b.from = t.date
+    if (t.date > b.to) b.to = t.date
+    found.set(key, b)
+  })
+  return [...found.values()].sort((a, b) => b.at - a.at)
+}
+
+function renderImportBatches() {
+  _batches = _listBatches()
+  const names = new Map(getAccounts().map(a => [a.id, a.name]))
+  _fillList('importBatchList', _batches.map((b, i) => _setRow({
+    name: escHtml(b.file),
+    sub: [
+      [...b.accounts].map(id => names.get(id)).filter(Boolean).map(escHtml).join(', '),
+      countOf(b.count, 'עסקה אחת', 'עסקאות'),
+      b.from === b.to ? formatDate(b.from) : `${formatDate(b.from)} עד ${formatDate(b.to)}`,
+      b.at ? `יובא ${formatDateTime(b.at)}` : '',
+    ].filter(Boolean).join(' · '),
+    action: `<button class="btn-ghost btn-sm set-row-remove" onclick="deleteImportBatch(${i})">מחיקה</button>`,
+  })).join(''), 'אין עסקאות.')
+}
+
+// Files whose rows are all gone leave the log too, or importing one of them
+// again would answer "already imported".
+function _keepOnlyTransactions(keep) {
+  const all = getTransactions(), rest = all.filter(keep)
+  const stays = new Set(rest.map(t => t.srcDoc)), gone = new Set(all.map(t => t.srcDoc).filter(id => id && !stays.has(id)))
+  DB.set('finTransactions', rest)
+  saveSourceDocs(getSourceDocs().filter(d => !gone.has(d.id)))
+}
+
+async function deleteImportBatch(i) {
+  const { key, file, count } = _batches[i]
+  const what = countOf(count, 'העסקה האחת', 'העסקאות')
+  if (!await confirmDialog(key ? `למחוק את ${what} מהקובץ "${file}"?` : `למחוק את ${what} שנוספו ידנית?`, { danger: true, confirmText: 'מחיקה' })) return
+  _removeRows(t => _batchKey(t) !== key, count)
 }
 
 async function deleteAllTransactions() {
   const count = getTransactions().length
-  if (count === 0) { toast('אין עסקאות למחיקה', { type: 'info' }); return }
-  if (!await confirmDialog(`למחוק את כל ${count} העסקאות? מומלץ לגבות קודם. ניתן לבטל מיד לאחר המחיקה.`, { danger: true, confirmText: 'מחק הכל' })) return
-  const undo = undoable(['finTransactions'], () => DB.set('finTransactions', []))
+  if (!count) { toast('אין עסקאות למחיקה', { type: 'info' }); return }
+  if (!await confirmDialog(count === 1 ? 'למחוק את העסקה?' : `למחוק את כל ${countOf(count, '', 'העסקאות')}?`, { danger: true, confirmText: 'מחיקת הכול' })) return
+  _removeRows(() => false, count)
+}
+
+function _removeRows(keep, count) {
+  const undo = undoable(['finTransactions', 'finSourceDocs'], () => _keepOnlyTransactions(keep))
   renderImportBatches()
   toast(countOf(count, 'עסקה אחת נמחקה', 'עסקאות נמחקו'), { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
-// ===== API KEY =====
-function saveApiKey() {
-  const key = document.getElementById('apiKeyInput').value.trim()
-  if (!key) { toast('הזן מפתח API', { type: 'error' }); return }
-  localStorage.setItem('geminiApiKey', key)
-  document.getElementById('apiKeyMsg').textContent = 'מפתח נשמר בהצלחה'
-  document.getElementById('apiKeyMsg').style.color = 'var(--income)'
+// ===== KNOWN FILE LAYOUTS =====
+function renderTemplatesList() {
+  const names = new Map(getAccounts().map(a => [a.id, a.name]))
+  _fillList('templatesList', getTemplates().map(t => _setRow({
+    key: t.id,
+    name: escHtml(t.name),
+    sub: [escHtml(names.get(t.accountId) || ''), t.lastUsedAt ? `שימוש אחרון ${formatDate(_iso(new Date(t.lastUsedAt)))}` : '', t.txCount ? countOf(t.txCount, 'עסקה אחת', 'עסקאות') : ''].filter(Boolean).join(' · '),
+    open: `openTemplateForm('${t.id}')`,
+  })).join(''), 'עוד אין. המבנה הראשון נשמר בייבוא הראשון של קובץ אקסל או CSV.')
 }
 
-// ===== GEMINI MODELS CASCADE =====
-function loadGeminiModelsToUI() {
-  const ta = document.getElementById('modelsInput')
-  if (!ta) return
-  ta.value = getGeminiModels().join('\n')
-  const msg = document.getElementById('modelsMsg')
-  if (msg) msg.textContent = ''
-  const out = document.getElementById('modelsTestResult')
-  if (out) out.innerHTML = ''
+async function openTemplateForm(id) {
+  const t = getTemplates().find(x => x.id === id)
+  if (!t) return
+  const v = await formDialog({
+    title: 'מבנה קובץ',
+    fields: [{ key: 'name', label: 'שם', value: t.name, hint: t.headerPreview?.length ? `העמודות בקובץ: ${escHtml(t.headerPreview.filter(Boolean).join(' · '))}` : '' }],
+    remove: 'מחיקה',
+    check: x => x.name ? '' : 'צריך שם',
+  })
+  if (!v) return
+  const undo = undoable(['finImportTemplates'], () => v.remove ? deleteTemplate(id) : saveTemplates(getTemplates().map(x => x.id === id ? { ...x, name: v.name } : x)))
+  renderTemplatesList()
+  toast(v.remove ? 'המבנה נמחק. בייבוא הבא מאותו מקור בוחרים שוב מה יש בכל עמודה' : 'השם נשמר', { type: 'success', action: { label: 'בטל', onClick: undo } })
+}
+
+// ===== GEMINI =====
+function renderGeminiSettings() {
+  document.getElementById('apiKeyInput').value = getApiKey()
+  document.getElementById('modelsInput').value = getGeminiModels().join('\n')
+  document.getElementById('modelsTestResult').innerHTML = ''
+  document.getElementById('promptInput').value = getPrompt()
+  _settingsMsg('apiKeyMsg', getApiKey() ? '✓ יש מפתח שמור' : 'עוד אין מפתח')
+  _settingsMsg('modelsMsg', '')
+  _settingsMsg('promptMsg', '')
+}
+
+function saveApiKey() {
+  const key = document.getElementById('apiKeyInput').value.trim()
+  if (key) localStorage.setItem('geminiApiKey', key)
+  else localStorage.removeItem('geminiApiKey')
+  _settingsMsg('apiKeyMsg', key ? '✓ המפתח נשמר' : 'המפתח נמחק')
 }
 
 function _parseModelsInput() {
-  const raw = document.getElementById('modelsInput').value || ''
-  return raw.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
+  return document.getElementById('modelsInput').value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
 }
 
 function saveGeminiModelsFromUI() {
   const list = _parseModelsInput()
-  if (!list.length) { toast('צריך לפחות מודל אחד', { type: 'error' }); return }
+  if (!list.length) { _settingsMsg('modelsMsg', 'צריך לפחות מודל אחד', false); return }
   setGeminiModels(list)
-  const msg = document.getElementById('modelsMsg')
-  msg.textContent = `נשמרו ${list.length} מודלים`
-  msg.style.color = 'var(--income)'
+  _settingsMsg('modelsMsg', '✓ נשמר')
 }
 
 async function resetGeminiModelsFromUI() {
-  if (!await confirmDialog('לאפס את מפל המודלים לברירת המחדל?', { confirmText: 'אפס' })) return
+  if (!await confirmDialog('לחזור לרשימת המודלים המקורית?', { confirmText: 'חזרה לברירת המחדל' })) return
   localStorage.removeItem('geminiModels')
   _onBackupKeyWrite('geminiModels')
-  loadGeminiModelsToUI()
-  const msg = document.getElementById('modelsMsg')
-  msg.textContent = 'אופס לברירת מחדל'
-  msg.style.color = 'var(--income)'
+  document.getElementById('modelsInput').value = getGeminiModels().join('\n')
+  _settingsMsg('modelsMsg', '✓ נשמר')
 }
 
-function _escHtml(s) { return escHtml(s) }
-
+// Asks every model on the list, saved or not, one short question.
 async function runGeminiModelsTest() {
-  const key = getApiKey()
-  if (!key) { toast('שמור קודם מפתח API', { type: 'error' }); return }
-  const promptText = (document.getElementById('modelsTestPrompt').value || '').trim() || 'בדיקה'
-  const list = _parseModelsInput()
-  if (!list.length) { toast('הזן מודלים לבדיקה', { type: 'error' }); return }
-  const out = document.getElementById('modelsTestResult')
-  out.innerHTML = `<div style="color:var(--text-muted)">${uiIcon('clock', 13)} בודק ${list.length} מודלים...</div>`
-  const btn = document.getElementById('modelsTestBtn')
-  if (btn) btn.disabled = true
+  const list = _parseModelsInput(), btn = document.getElementById('modelsTestBtn')
+  if (!getApiKey()) { _settingsMsg('modelsMsg', 'צריך לשמור קודם מפתח', false); return }
+  if (!list.length) { _settingsMsg('modelsMsg', 'צריך לפחות מודל אחד', false); return }
+  btn.disabled = true
+  _settingsMsg('modelsMsg', 'בודק…')
   try {
-    const results = await testGeminiModels(key, promptText, list)
-    const okCount = results.filter(r => r.ok).length
-    out.innerHTML = `
-      <div style="font-size:.85rem;color:var(--text-muted);margin-bottom:.5rem">סיכום: ${okCount}/${results.length} עובדים</div>
-      ${results.map(r => {
-        if (r.ok) {
-          return `<div style="padding:.55rem .75rem;margin-bottom:.4rem;border-radius:6px;background:rgba(46,160,67,.12);border:1px solid rgba(46,160,67,.4)">
-            <div style="font-family:monospace;font-weight:600;color:var(--income)">${uiIcon('check', 13)} ${_escHtml(r.model)} <span style="font-weight:400;opacity:.7">· ${r.ms}ms</span></div>
-            <div style="font-size:.8rem;margin-top:.3rem;opacity:.85">${_escHtml(r.reply) || '<i>(תגובה ריקה)</i>'}</div>
-          </div>`
-        }
-        return `<div style="padding:.55rem .75rem;margin-bottom:.4rem;border-radius:6px;background:rgba(220,53,69,.1);border:1px solid rgba(220,53,69,.35)">
-          <div style="font-family:monospace;font-weight:600;color:var(--expense)">${uiIcon('xmark', 13)} ${_escHtml(r.model)} <span style="font-weight:400;opacity:.7">· ${r.ms}ms</span></div>
-          <div style="font-size:.8rem;margin-top:.3rem;opacity:.85">${_escHtml(r.error)}</div>
-        </div>`
-      }).join('')}`
+    const results = await testGeminiModels(getApiKey(), 'בדיקה', list)
+    _settingsMsg('modelsMsg', '')
+    _fillList('modelsTestResult', results.map(r => _setRow({
+      name: `<bdi dir="ltr">${escHtml(r.model)}</bdi>`,
+      sub: r.ok ? `ענה אחרי ${(r.ms / 1000).toFixed(1)} שניות` : `<bdi>${escHtml(r.error)}</bdi>`,
+      end: r.ok ? '<span class="rec-ok">✓ עונה</span>' : '<span class="rec-bad">לא עונה</span>',
+    })).join(''))
   } finally {
-    if (btn) btn.disabled = false
+    btn.disabled = false
   }
+}
+
+function savePrompt() {
+  const val = document.getElementById('promptInput').value.trim()
+  if (!val) { _settingsMsg('promptMsg', 'ההנחיות לא יכולות להיות ריקות', false); return }
+  localStorage.setItem('geminiPrompt', val)
+  _onBackupKeyWrite('geminiPrompt')
+  _settingsMsg('promptMsg', '✓ נשמר')
+}
+
+async function resetPrompt() {
+  if (!await confirmDialog('לחזור להנחיות המקוריות?', { confirmText: 'חזרה לברירת המחדל' })) return
+  localStorage.removeItem('geminiPrompt')
+  _onBackupKeyWrite('geminiPrompt')
+  document.getElementById('promptInput').value = DEFAULT_PROMPT
+  _settingsMsg('promptMsg', '✓ נשמר')
+}
+
+// ===== BACKUP AND EXPORT =====
+function renderBackupSettings() {
+  _renderDriveUI()
+  renderLocalSnapshots()
+  const { start, end } = getActivePeriod()
+  document.getElementById('reportPeriodNote').textContent = `סיכום, קטגוריות ורשימת העסקאות של התקופה שנבחרה בלוח הבקרה: ${formatDate(start)} עד ${formatDate(end)}.`
 }

@@ -548,7 +548,7 @@ function _pdAskLink(docId, m) {
         <div style="display:flex;flex-direction:column;gap:.7rem">
           <div style="font-size:.9rem;font-weight:600">${escHtml(_pdDisplayName(d))}</div>
           <div style="font-size:.8rem;color:var(--text-muted)">${bits}</div>
-          <div style="font-size:.8rem;color:var(--warning,#f59e0b)">${escHtml(PD_ASK_WHY[m.rule] || '')}${
+          <div style="font-size:.8rem;color:var(--warning)">${escHtml(PD_ASK_WHY[m.rule] || '')}${
             m.row ? ` (ודאות ${Math.round(m.confidence * 100)}%)` : ''}</div>
           <label class="form-row"><span class="form-label">תשלום מלוח התשלומים</span>
             <select class="form-input" id="pdAskPay">${opts}</select></label>

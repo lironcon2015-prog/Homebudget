@@ -4,25 +4,25 @@
 
 function _insEsc(s) { return escHtml(s) }
 
-function INS_uncategorizedCount() {
-  if (typeof getTransactions !== 'function') return 0
-  return getTransactions().filter(t => !t.categoryId && t.type !== 'transfer').length
+function INS_uncategorized() {
+  const detail = ccDetailByBill()
+  return getTransactions().filter(t => needsCategory(t, detail))
 }
 
+// The host is part of both layouts.
 function INS_renderDashboard() {
   const host = document.getElementById('dashInsights')
-  if (!host) return
-  host.innerHTML = _insInboxCard() + _insMoMChips() + _insUpcomingCard()
+  if (host) host.innerHTML = _insInboxCard() + _insChangeChips() + _insUpcomingCard()
 }
 
 // ===== Inbox card + quick-categorize flow =====
 function _insInboxCard() {
-  const n = INS_uncategorizedCount()
+  const n = INS_uncategorized().length
   if (!n) return ''
-  return `<div class="card ins-inbox" onclick="INS_openInbox()">
+  return `<div class="card ins-inbox">
     <div class="ins-inbox-ic">${uiIcon('folder', 20)}</div>
-    <div class="ins-inbox-txt"><strong>${n} עסקאות ללא קטגוריה</strong><span>סווג עכשיו לשיפור הדיוק בניתוח ובתקציב</span></div>
-    <button class="btn-primary" onclick="event.stopPropagation();INS_openInbox()">סווג מהר</button>
+    <div class="ins-inbox-txt"><strong>${countOf(n, 'עסקה אחת', 'עסקאות')} ללא קטגוריה</strong><span>הסיווג משפיע על הניתוח ועל התקציב</span></div>
+    <button class="btn-primary" onclick="INS_openInbox()">סיווג מהיר</button>
   </div>`
 }
 
@@ -30,8 +30,8 @@ let _insInboxQueue = []
 let _insInboxSheet = null
 
 function INS_openInbox() {
-  _insInboxQueue = getTransactions().filter(t => !t.categoryId && t.type !== 'transfer').map(t => t.id)
-  if (!_insInboxQueue.length) { if (typeof toast === 'function') toast('הכול מסווג!', { type: 'success' }); return }
+  _insInboxQueue = INS_uncategorized().map(t => t.id)
+  if (!_insInboxQueue.length) { toast('כל העסקאות מסווגות', { type: 'success' }); return }
   if (typeof UK_sheet !== 'function') { navigate('transactions'); return }
   _insInboxSheet = UK_sheet({
     title: 'סיווג מהיר',
@@ -90,37 +90,21 @@ function INS_inboxPick(id, catId) {
 
 function INS_inboxSkip() { _insInboxQueue.shift(); _insInboxStep() }
 
-// ===== Month-over-month chips =====
-function _insPrevPeriod(p) {
-  const n = (typeof monthsInPeriod === 'function') ? monthsInPeriod(p).length : 1
-  const [sy, sm] = p.start.split('-').map(Number)
-  const end = new Date(sy, sm - 2, 1)                       // month before the period start
-  const start = new Date(end.getFullYear(), end.getMonth() - (n - 1), 1)
-  const fmt = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`
-  return { start: fmt(start), end: fmt(end) }
-}
-
-function _insMoMChips() {
-  if (typeof getActivePeriod !== 'function' || typeof filterByEffectivePeriod !== 'function') return ''
+// ===== Change against the previous period =====
+function _insChangeChips() {
   const p = getActivePeriod()
-  const all = getTransactions()
-  const prev = _insPrevPeriod(p)
-  const cur = filterByEffectivePeriod(all, p)
-  const pre = filterByEffectivePeriod(all, prev)
-  const curExp = sumExpenses(cur), preExp = sumExpenses(pre)
-  const curInc = sumIncome(cur), preInc = sumIncome(pre)
-  const chip = (label, c, prv, expenseLike) => {
-    if (!prv) return ''
-    const pct = Math.round((c - prv) / prv * 100)
-    if (!isFinite(pct)) return ''
-    const up = pct >= 0
-    const good = expenseLike ? !up : up
-    return `<div class="ins-chip ${good ? 'ins-chip-good' : 'ins-chip-bad'}"><span class="ins-chip-label">${label}</span><span>${up ? '▲' : '▼'} ${Math.abs(pct)}%</span></div>`
+  const months = monthsInPeriod(p).length
+  const c = comparePeriods(getTransactions(), p, months)
+  if (!c || !c.prev.length) return ''
+  const chip = (label, sum, goodUp) => {
+    const pct = pctChange(sum(c.cur), sum(c.prev))
+    if (pct === null) return ''
+    const tone = pct === 0 ? '' : (pct > 0) === goodUp ? 'ins-chip-good' : 'ins-chip-bad'
+    return `<div class="ins-chip ${tone}"><span class="ins-chip-label">${label}</span><span>${pct === 0 ? 'ללא שינוי' : `${pct > 0 ? '▲' : '▼'} ${Math.abs(pct)}%`}</span></div>`
   }
-  const expChip = chip('הוצאות', curExp, preExp, true)
-  const incChip = chip('הכנסות', curInc, preInc, false)
-  if (!expChip && !incChip) return ''
-  return `<div class="ins-chips">${expChip}${incChip}<span class="ins-chips-note">מול התקופה הקודמת</span></div>`
+  const chips = chip('הוצאות', sumExpenses, false) + chip('הכנסות', sumIncome, true)
+  if (!chips) return ''
+  return `<div class="ins-chips">${chips}<span class="ins-chips-note">${comparisonLabel(c, months)}</span></div>`
 }
 
 // ===== Upcoming recurring bills (due this billing cycle, not yet charged) =====

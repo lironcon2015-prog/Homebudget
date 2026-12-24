@@ -23,6 +23,7 @@
 // Net is identical to what the old netting produced; only the two sides split.
 
 const PL_ACCOUNT_TYPES = new Set(['checking', 'cash'])
+const ACCOUNT_TYPE_NAMES = { checking: 'עו"ש', cash: 'מזומן', credit_card: 'כרטיס אשראי', savings: 'חיסכון', investment: 'השקעות' }
 
 let _plAcctIdsCache = null
 let _plAcctIdsCacheTs = 0
@@ -322,6 +323,16 @@ function _ccLumpCovered(t, cardId, detail) {
   return total > 0 && total >= Math.abs(t.amount) * CC_DETAIL_MIN_SHARE
 }
 
+// Waiting for a category. A card payment whose purchases are listed is not: the
+// purchases carry the categories.
+function needsCategory(t, detail = ccDetailByBill()) {
+  return !t.categoryId && t.type !== 'transfer' && !shouldDropCcLump(t, detail)
+}
+
+function monthPeriod(month) {
+  return { key: 'custom', label: formatMonth(month), start: `${month}-01`, end: `${month}-${_lastDayOf(month)}` }
+}
+
 function shouldDropCcLump(t, detail = ccDetailByBill()) {
   const target = ccLumpTargetForTx(t)
   if (!target) return false
@@ -389,27 +400,50 @@ function analysisExpenseSavingsInvestIds() {
 // "החזרים" bucket (dashboard, analysis, mobile, reports, budget). Same scope
 // guards as the expense breakdown so the two panels can't disagree.
 function refundBreakdownByCategory(txs) {
-  const savingsInvestIds = analysisExpenseSavingsInvestIds()
-  const detail = ccDetailByBill()
-  // Resolved from getCategories() rather than getCategoryById() so this stays
-  // inside core.js's dependency surface, and so a categoryId pointing at a
-  // deleted category falls into the same "לא מסווג" bucket the breakdown uses.
-  const byId = new Map(((typeof getCategories === 'function') ? getCategories() : []).map(c => [c.id, c]))
-  const byCat = {}
-  let total = 0
-  let count = 0
+  const accs = analysisExpenseSavingsInvestIds(), detail = ccDetailByBill()
+  return _byCategory(txs, t => analysisRefundAmount(t, accs, detail))
+}
+
+// What was bought, by category, cards included: the one split that every screen
+// and report shows.
+function expensesByCategory(txs) {
+  const accs = analysisExpenseSavingsInvestIds(), detail = ccDetailByBill()
+  return _byCategory(txs, t => analysisExpenseAmount(t, accs, detail))
+}
+
+function incomeByCategory(txs) {
+  return _byCategory(txs, t => isCountedIncome(t) ? t.amount : 0)
+}
+
+const NO_CATEGORY = 'ללא קטגוריה'
+
+// A category that was deleted falls in with the rows that have none.
+function _byCategory(txs, amountOf) {
+  const cats = new Map(getCategories().map(c => [c.id, c])), by = new Map()
+  let total = 0, count = 0
   for (const t of txs) {
-    const ra = analysisRefundAmount(t, savingsInvestIds, detail)
-    if (ra <= 0) continue
-    const cat = t.categoryId ? byId.get(t.categoryId) : null
-    const key = cat ? cat.id : ANALYSIS_EXCL_UNCATEGORIZED
-    if (!byCat[key]) byCat[key] = { catId: key, name: cat ? cat.name : 'לא מסווג', color: cat?.color || REFUND_BUCKET_COLOR, total: 0, count: 0 }
-    byCat[key].total += ra
-    byCat[key].count++
-    total += ra
-    count++
+    const amount = amountOf(t)
+    if (!(amount > 0)) continue
+    const cat = cats.get(t.categoryId), catId = cat ? cat.id : ANALYSIS_EXCL_UNCATEGORIZED
+    if (!by.has(catId)) by.set(catId, { catId, name: cat ? cat.name : NO_CATEGORY, color: cat?.color || '#64748b', total: 0, count: 0 })
+    const row = by.get(catId)
+    row.total += amount; row.count++
+    total += amount; count++
   }
-  return { total, count, rows: Object.values(byCat).sort((a, b) => b.total - a.total) }
+  return { total, count, rows: [...by.values()].sort((x, y) => y.total - x.total) }
+}
+
+// The totals of a set of rows and the one formula of the savings rate: capital
+// income (a dividend, money taken out of savings) leaves both sides, and
+// expenses marked as savings count as kept.
+function periodFigures(txs) {
+  const income = sumIncome(txs), expenses = sumExpenses(txs), refunds = sumRefunds(txs)
+  const hiddenSavings = sumHiddenSavings(txs), capitalIncome = sumCapitalIncome(txs)
+  const net = income - expenses + refunds, earned = income - capitalIncome
+  return {
+    income, expenses, refunds, net, hiddenSavings, capitalIncome,
+    savingsRate: earned > 0 ? (net + hiddenSavings - capitalIncome) / earned : 0,
+  }
 }
 
 // ===== ANALYSIS EXCLUSIONS ("what if I hadn't spent this?") =====
@@ -440,7 +474,7 @@ function analysisExcludedCatSet() { return new Set(getAnalysisExcludedCats()) }
 function _analysisCatIds() { return new Set(getCategories().map(c => c.id)) }
 
 // Bucket key for a transaction, matching how the expense breakdown groups it:
-// a categoryId left pointing at a deleted category renders there as "לא מסווג",
+// a categoryId left pointing at a deleted category renders there as "ללא קטגוריה",
 // so it has to neutralize together with the genuinely uncategorized rows —
 // otherwise its money would sit in a bucket no picker row can reach.
 function analysisCatKey(t, knownCatIds) {
@@ -571,7 +605,7 @@ function periodPresets() {
     { key: 'next_month',  label: 'חודש הבא',           start: _iso(nmS),                                       end: _iso(nmE) },
     { key: 'this_month',  label: 'חודש נוכחי',        start: _iso(som),                                       end: _iso(now) },
     { key: 'last_month',  label: 'חודש קודם',          start: _iso(lmS),                                       end: _iso(lmE) },
-    { key: 'last_3m',     label: '3 חודשים אחרונים',    start: _iso(new Date(now.getFullYear(), now.getMonth()-2, 1)), end: _iso(now) },
+    { key: 'last_3m',     label: '3 חודשים אחרונים', short: '3 חודשים', start: _iso(new Date(now.getFullYear(), now.getMonth()-2, 1)), end: _iso(now) },
     { key: 'last_6m',     label: '6 חודשים אחרונים',    start: _iso(new Date(now.getFullYear(), now.getMonth()-5, 1)), end: _iso(now) },
     { key: 'last_12m',    label: '12 חודשים אחרונים',   start: _iso(new Date(now.getFullYear(), now.getMonth()-11,1)), end: _iso(now) },
     { key: 'ytd',         label: 'מתחילת השנה',        start: _iso(new Date(now.getFullYear(), 0, 1)),          end: _iso(now) },
@@ -666,9 +700,91 @@ function getTxEffectiveMonth(tx) {
 // Like filterByPeriod but uses effective billing month instead of raw date.
 // Matches transactions whose getTxEffectiveMonth falls within the months
 // covered by the period. Used for dashboard/analysis/transactions views.
+// Months go by the month each row is assigned to; days go by the row's own date.
 function filterByEffectivePeriod(txs, p) {
+  if (isDayRange(p)) return filterByPeriod(txs, p)
   const months = new Set(monthsInPeriod(p))
   return txs.filter(t => t.date && months.has(getTxEffectiveMonth(t)))
+}
+
+function _lastDayOf(month) {
+  const [y, m] = month.split('-').map(Number)
+  return new Date(y, m, 0).getDate()
+}
+
+// A custom range that cuts a month is a question about days. It used to be
+// widened to whole months: 10/12 to 20/12 showed all of December.
+function isDayRange(p) {
+  return p.key === 'custom' && !(p.start.endsWith('-01') && Number(p.end.slice(8)) === _lastDayOf(p.end.slice(0, 7)))
+}
+
+function parseCustomPeriod(from, to) {
+  const start = _dmyToIso(from), end = _dmyToIso(to)
+  if (!start || !end) return { error: 'צריך שני תאריכים מלאים, למשל 01/12/2026' }
+  if (start > end) return { error: 'תאריך ההתחלה מאוחר מתאריך הסיום' }
+  const p = { key: 'custom', start, end }
+  const show = isDayRange(p) ? formatDate : formatMonth
+  p.label = show(start) === show(end) ? show(start) : `${show(start)} עד ${show(end)}`
+  return { period: p }
+}
+
+// The period's rows split by month, for the charts and the monthly tables.
+function txByMonth(all, p) {
+  const monthOf = isDayRange(p) ? t => t.date.slice(0, 7) : getTxEffectiveMonth
+  const rows = filterByEffectivePeriod(all, p)
+  return monthsInPeriod(p).map(month => ({ month, txs: rows.filter(t => monthOf(t) === month) }))
+}
+
+// One or two months are not a trend, so a short period shows the last `n` months
+// up to its end, without the empty ones before the data starts.
+function chartMonths(all, p, { min = 2, n = 12 } = {}) {
+  const last = p.end.slice(0, 7)
+  const months = txByMonth(all, monthsInPeriod(p).length < min
+    ? { key: 'chart', start: shiftMonth(last, 1 - n) + '-01', end: p.end } : p)
+  const first = months.findIndex(m => m.txs.length)
+  return first > 0 ? months.slice(Math.min(first, months.length - min)) : months
+}
+
+// The last day the bank accounts are known for.
+function _dataThrough(all) {
+  const today = _iso(new Date())
+  const ids = new Set(getAccounts().filter(a => PL_ACCOUNT_TYPES.has(a.type)).map(a => a.id))
+  return all.reduce((max, t) => ids.has(t.accountId) && t.date && t.date <= today && t.date > max ? t.date : max, '')
+}
+
+// The same date `n` months earlier. The end of a month stays the end of a month.
+function _monthsEarlier(date, n) {
+  const month = shiftMonth(date.slice(0, 7), -n), day = Number(date.slice(8)), last = _lastDayOf(month)
+  return `${month}-${String(day === _lastDayOf(date.slice(0, 7)) ? last : Math.min(day, last)).padStart(2, '0')}`
+}
+
+// The same period `monthsBack` months earlier. While the period is still running
+// both sides stop on the same day: next to a whole month, spending looked low
+// until the 31st. null when the period has nothing to compare yet.
+function comparePeriods(all, p, monthsBack) {
+  const byDay = isDayRange(p), rows = byDay ? filterByPeriod : filterByEffectivePeriod
+  const start = p.start, lastMonth = p.end.slice(0, 7)
+  const end = byDay ? p.end : `${lastMonth}-${_lastDayOf(lastMonth)}`
+  const known = _dataThrough(all)
+  if (known < start) return null
+  const partial = known < end
+  const prevPeriod = { key: p.key, start: _monthsEarlier(start, monthsBack), end: _monthsEarlier(partial ? known : end, monthsBack) }
+  const upTo = (list, day) => partial ? list.filter(t => t.date <= day) : list
+  return { cur: upTo(rows(all, p), known), prev: upTo(rows(all, prevPeriod), prevPeriod.end), prevPeriod, partial, byDay }
+}
+
+function comparisonLabel(c, monthsBack) {
+  const { start, end } = c.prevPeriod
+  if (c.partial) return `מול אותם ימים ${monthsBack === 1 ? 'בחודש הקודם' : monthsBack === 12 ? 'בשנה הקודמת' : 'בתקופה הקודמת'} (עד ${formatDate(end)})`
+  if (c.byDay) return `מול ${formatDate(start)} עד ${formatDate(end)}`
+  const [a, b] = [formatMonth(start), formatMonth(end)]
+  return `מול ${a === b ? a : `${a} עד ${b}`}`
+}
+
+// Change in percent, or null when a percentage would say nothing: no figure to
+// start from (it read "+100%"), or a move between plus and minus.
+function pctChange(cur, prev) {
+  return !prev || (cur < 0) !== (prev < 0) ? null : Math.round((cur - prev) / Math.abs(prev) * 100) || 0
 }
 
 function monthsInPeriod(p) {
@@ -683,13 +799,6 @@ function monthsInPeriod(p) {
   return out
 }
 
-function shiftPeriodByYear(p, years = 1) {
-  const shift = iso => {
-    const [y,m,d] = iso.split('-')
-    return `${+y - years}-${m}-${d}`
-  }
-  return { ...p, start: shift(p.start), end: shift(p.end), key: 'shifted', label: p.label + ' (שנה קודמת)' }
-}
 
 // ===== BALANCES =====
 // "Liquid" accounts are those whose balance represents immediate purchasing power
@@ -847,11 +956,13 @@ function renderPeriodSelector(containerId, onChange) {
         <button class="period-btn ${active.key==='custom'?'active':''}" data-key="custom">טווח מותאם</button>
       </div>
       <div class="period-custom" style="display:${active.key==='custom'?'flex':'none'}">
-        <label class="form-label" style="margin:0">מ:</label>
+        <label class="form-label" for="periodCustomStart">מתאריך</label>
         <input type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" id="periodCustomStart" value="${_isoToDmy(active.start||'')}" oninput="_onDateMaskInput(this)">
-        <label class="form-label" style="margin:0">עד:</label>
+        <label class="form-label" for="periodCustomEnd">עד תאריך</label>
         <input type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" id="periodCustomEnd" value="${_isoToDmy(active.end||'')}" oninput="_onDateMaskInput(this)">
-        <button class="btn-primary" id="periodCustomApply" style="padding:.4rem .9rem">החל</button>
+        <button class="btn-primary" id="periodCustomApply">הצגה</button>
+        <span class="error-msg" id="periodCustomError" role="alert"></span>
+        ${isDayRange(active) ? '<span class="period-note">לפי תאריך העסקה. חודש שלם מוצג לפי חודש החיוב.</span>' : ''}
       </div>
     </div>`
   el.querySelectorAll('.period-btn').forEach(b => b.addEventListener('click', () => {
@@ -865,14 +976,14 @@ function renderPeriodSelector(containerId, onChange) {
     const p = presets.find(x => x.key === key)
     if (p) { setActivePeriod(p); renderPeriodSelector(containerId, onChange); onChange?.(p) }
   }))
-  const applyBtn = el.querySelector('#periodCustomApply')
-  if (applyBtn) applyBtn.addEventListener('click', () => {
-    const s = _dmyToIso(el.querySelector('#periodCustomStart').value)
-    const e = _dmyToIso(el.querySelector('#periodCustomEnd').value)
-    if (!s || !e) return
-    const p = { key: 'custom', label: `${formatDate(s)} → ${formatDate(e)}`, start: s, end: e }
-    setActivePeriod(p); onChange?.(p)
-  })
+  const apply = () => {
+    const { period, error } = parseCustomPeriod(el.querySelector('#periodCustomStart').value, el.querySelector('#periodCustomEnd').value)
+    el.querySelector('#periodCustomError').textContent = error || ''
+    if (error) return
+    setActivePeriod(period); renderPeriodSelector(containerId, onChange); onChange?.(period)
+  }
+  el.querySelector('#periodCustomApply').addEventListener('click', apply)
+  el.querySelector('.period-custom').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); apply() } })
 }
 
 // ===== REFUND -> EXPENSE SUGGESTION =====
@@ -1398,56 +1509,3 @@ function deleteVendorAlias(id) {
   saveVendorAliases(getVendorAliases().filter(a => a.id !== id))
 }
 
-// "100-200" → {min:100,max:200}; "5000" → {min:5000,max:5000};
-// "100-" → {min:100,max:null}; "-200" → {min:null,max:200}; "" → both null.
-// Tolerant parser: strips commas/whitespace before parseFloat so "1,193" is
-// 1193, not parseFloat("1,193") which would silently truncate to 1.
-function parseAliasAmountRange(str) {
-  const s = String(str || '').trim()
-  if (!s) return { amountMin: null, amountMax: null }
-  // Leading '-' with no further dash = open-ended max ("-200" → up to 200).
-  // Amounts are matched by absolute value, so a negative bound is meaningless.
-  if (s[0] === '-' && s.indexOf('-', 1) < 0) {
-    const b = _normalizeAliasAmount(s.slice(1))
-    return { amountMin: null, amountMax: b }
-  }
-  if (s.includes('-')) {
-    // Don't split on a leading minus (negative bound) — we only want range
-    // separators. Find the first '-' that ISN'T at position 0.
-    const i = s.indexOf('-', 1)
-    if (i > 0) {
-      const a = _normalizeAliasAmount(s.slice(0, i))
-      const b = _normalizeAliasAmount(s.slice(i + 1))
-      if (a !== null && b !== null && a > b) return { amountMin: b, amountMax: a }
-      return { amountMin: a, amountMax: b }
-    }
-  }
-  const v = _normalizeAliasAmount(s)
-  return v === null ? { amountMin: null, amountMax: null } : { amountMin: v, amountMax: v }
-}
-
-function formatAliasAmountRange(amountMin, amountMax) {
-  const hasMin = typeof amountMin === 'number'
-  const hasMax = typeof amountMax === 'number'
-  if (!hasMin && !hasMax) return ''
-  if (hasMin && hasMax && amountMin === amountMax) return String(amountMin)
-  if (hasMin && hasMax) return `${amountMin}-${amountMax}`
-  if (hasMin) return `${amountMin}-`
-  return `-${amountMax}`
-}
-
-// Same shape as parseAliasAmountRange, but constrained to [1,31] integer days.
-function parseAliasDayRange(str) {
-  const { amountMin, amountMax } = parseAliasAmountRange(str)
-  return { dayMin: _normalizeAliasDay(amountMin), dayMax: _normalizeAliasDay(amountMax) }
-}
-
-function formatAliasDayRange(dayMin, dayMax) {
-  const hasMin = typeof dayMin === 'number'
-  const hasMax = typeof dayMax === 'number'
-  if (!hasMin && !hasMax) return ''
-  if (hasMin && hasMax && dayMin === dayMax) return String(dayMin)
-  if (hasMin && hasMax) return `${dayMin}-${dayMax}`
-  if (hasMin) return `${dayMin}-`
-  return `-${dayMax}`
-}

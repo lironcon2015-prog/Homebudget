@@ -116,8 +116,8 @@ function _silentDriveSignIn() {
 function _renderDriveUI() {
   const off = document.getElementById('driveNotSignedIn')
   const on = document.getElementById('driveSignedIn')
-  if (off) off.style.display = _driveToken ? 'none' : ''
-  if (on) on.style.display = _driveToken ? 'flex' : 'none'
+  if (off) off.hidden = !!_driveToken
+  if (on) on.hidden = !_driveToken
   if (_driveToken) _updateDriveLastInfo()
 }
 
@@ -346,16 +346,8 @@ function _setSyncStatus(s, detail) {
 
 function driveSyncBadgeClick() {
   if (_syncState === 'signed-out') driveSignIn()
-  else if (_syncState === 'idle') openBackupSettings()
+  else if (_syncState === 'idle') openSettingsTab('backup')
   else if (_syncState !== 'syncing') driveSync({ interactive: true })
-}
-
-function openBackupSettings() {
-  navigate('settings')
-  const btn = document.querySelector('.tab-btn[onclick*="backup"]')
-  if (typeof switchTab === 'function' && btn) switchTab('backup', btn)
-  const panel = document.getElementById('tab-backup')
-  if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 // Whether a localStorage key belongs in this app's backup payload.
@@ -473,7 +465,7 @@ async function _driveSyncOnce({ interactive, force }) {
 }
 
 function _driveRefreshScreen() {
-  if (typeof navigate === 'function') navigate((typeof _currentScreen !== 'undefined' && _currentScreen) || 'dashboard')
+  if (typeof _currentScreen !== 'undefined' && _currentScreen) refreshScreen()
 }
 
 // The only entry point. Returns the resulting state: 'idle' (both sides equal),

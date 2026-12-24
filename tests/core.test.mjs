@@ -375,17 +375,6 @@ test('resolveVendor: substring match, amount/day filters, specificity ordering',
   assert.equal(c.resolveVendor('מחיר ראשון בעמ', -300, 25), 'מחיר ראשון בעמ')
 })
 
-test('parseAliasAmountRange forms', () => {
-  const c = core()
-  deepEq(c.parseAliasAmountRange('100-200'), { amountMin: 100, amountMax: 200 })
-  deepEq(c.parseAliasAmountRange('5000'), { amountMin: 5000, amountMax: 5000 })
-  deepEq(c.parseAliasAmountRange('100-'), { amountMin: 100, amountMax: null })
-  deepEq(c.parseAliasAmountRange('-200'), { amountMin: null, amountMax: 200 })
-  deepEq(c.parseAliasAmountRange('200-100'), { amountMin: 100, amountMax: 200 })  // swapped bounds
-  deepEq(c.parseAliasAmountRange('1,193'), { amountMin: 1193, amountMax: 1193 })
-  deepEq(c.parseAliasAmountRange(''), { amountMin: null, amountMax: null })
-})
-
 // ===== date helpers =====
 test('_dmyToIso validates real calendar dates', () => {
   const c = core()
@@ -591,7 +580,7 @@ test('analysis exclusions round-trip through storage', () => {
   assert.equal(c.analysisExcludedCatSet().has('cat_food'), true)
 })
 
-test('a dangling categoryId neutralizes with "לא מסווג", as the breakdown groups it', () => {
+test('a dangling categoryId neutralizes with "ללא קטגוריה", as the breakdown groups it', () => {
   const c = core()
   const NONE = c._eval('ANALYSIS_EXCL_UNCATEGORIZED')
   const txs = [
@@ -599,7 +588,7 @@ test('a dangling categoryId neutralizes with "לא מסווג", as the breakdown
     { id: 'b', accountId: 'chk', amount: -300, type: 'expense' },
     { id: 'c', accountId: 'chk', amount: -100, type: 'expense', categoryId: 'cat_food' },
   ]
-  // The picker only ever offers real categories plus "לא מסווג", so the
+  // The picker only ever offers real categories plus "ללא קטגוריה", so the
   // deleted-category money must land in that bucket or be unreachable.
   assert.equal(c.analysisExcludableTotals(txs).get(NONE), 1000)
   deepEq(c.applyAnalysisExclusions(txs, new Set([NONE])).map(t => t.id), ['c'])

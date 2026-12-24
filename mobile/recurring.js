@@ -26,7 +26,7 @@ function M_renderRecurring() {
   const modeLabel = _recFlowMode === 'income' ? 'הכנסות' : 'הוצאות'
 
   host.innerHTML = `
-    ${M_topbar('קבועות')}
+    ${M_topbar(SCREEN_NAMES.recurring)}
     <div class="m-stat-grid m-stat-grid-3">
       <div class="m-stat"><div class="m-stat-label">הוצאות</div><div class="m-stat-val neg">${formatCurrency(totals.expense)}</div></div>
       <div class="m-stat"><div class="m-stat-label">הכנסות</div><div class="m-stat-val pos">${formatCurrency(totals.income)}</div></div>
@@ -53,7 +53,6 @@ function M_renderRecurring() {
   `
 
   M_wireRecSwipe()
-  if (typeof M_syncTabs === 'function') M_syncTabs('recurring')
   if (typeof M_repaintSync === 'function') M_repaintSync()
 }
 

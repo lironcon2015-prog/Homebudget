@@ -4,8 +4,8 @@
   "description": "ניהול תזרים, הוצאות והכנסות",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#0a0e1a",
-  "theme_color": "#0a0e1a",
+  "background_color": "#060608",
+  "theme_color": "#060608",
   "lang": "he",
   "dir": "rtl",
   "icons": [

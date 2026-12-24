@@ -113,6 +113,8 @@ function formatDate(str) {
   return d ? `${d}/${m}/${y}` : m ? `${m}/${y}` : ''
 }
 function formatMonth(str) { return formatDate(String(str || '').slice(0, 7)) }
+// '2026-12' → '12/26', for chart axes and chips.
+function monthShort(m) { return `${m.slice(5, 7)}/${m.slice(2, 4)}` }
 // A moment in time (backup, import) in the same dd/mm/yyyy as every date in the
 // app — toLocaleString('he-IL') writes it with dots.
 function formatDateTime(v) {
@@ -173,25 +175,41 @@ function hashTx(tx, accountId) {
 }
 
 // ===== NAVIGATION =====
-const SCREENS = ['dashboard', 'transactions', 'import', 'analysis', 'recurring', 'budget', 'property', 'invest', 'settings']
+// One name for each screen: menu, page title, phone, quick search and reports.
+const SCREEN_NAMES = {
+  dashboard: 'לוח בקרה', transactions: 'עסקאות', import: 'ייבוא דוחות', analysis: 'ניתוח', recurring: 'קבועות',
+  budget: 'תקציב', property: 'משכנתא ונכס', invest: 'השקעות ילדים', settings: 'הגדרות',
+}
+const SCREENS = Object.keys(SCREEN_NAMES)
 let _currentScreen = null
+let _currentPlace = ''   // what follows the slash in the address: the open settings panel
 
+// `target` is a screen, or a place inside one ('settings/backup').
 // `fromHash` is true when invoked by the hashchange listener — used to skip a
 // redundant re-render when the URL hash merely echoes the screen we just set.
-function navigate(screen, fromHash = false) {
-  if (!SCREENS.includes(screen)) screen = 'dashboard'
+function navigate(target, fromHash = false) {
+  let [screen, place = ''] = String(target).split('/')
+  if (!SCREENS.includes(screen)) { screen = 'dashboard'; place = '' }
   // The portfolio deliberately has no mobile shell here — on phones it is a
   // separate installed app. Catches a bookmarked or shared #invest link, which
   // would otherwise land on a screen with no mobile renderer behind it.
   if (screen === 'invest' && document.documentElement.classList.contains('m-ui')) screen = 'dashboard'
-  if (fromHash && screen === _currentScreen) return
+  const moved = screen !== _currentScreen || place !== _currentPlace
+  if (fromHash && !moved) return
   _currentScreen = screen
+  _currentPlace = place
+  // Keep the address in sync for deep links and back/forward. First of all: the
+  // browser keeps with the old address how far down that screen was.
+  const hash = place ? `${screen}/${place}` : screen
+  if (location.hash.slice(1) !== hash) location.hash = hash
 
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'))
-  document.querySelectorAll('.nav-link').forEach(l => l.classList.remove('active'))
+  document.querySelectorAll('.nav-link, .bnav-item').forEach(l => { l.classList.remove('active'); l.removeAttribute('aria-current') })
   const el = document.getElementById('screen-' + screen)
   if (el) el.classList.add('active')
-  document.querySelectorAll(`[data-screen="${screen}"]`).forEach(l => l.classList.add('active'))
+  document.querySelectorAll(`[data-screen="${screen}"]`).forEach(l => { l.classList.add('active'); l.setAttribute('aria-current', 'page') })
+  // On the phone, a screen without a tab of its own belongs to "עוד".
+  if (!document.querySelector('.bnav-item.active')) document.querySelector('.m-more-tab')?.classList.add('active')
   closeMobileMenu()
 
   if (screen === 'dashboard') renderDashboard()
@@ -204,14 +222,14 @@ function navigate(screen, fromHash = false) {
   if (screen === 'invest') mountInvest()
   if (screen === 'settings') renderSettings()
 
-  // Keep the URL hash in sync for deep-linking + browser back/forward.
-  if (location.hash.slice(1) !== screen) location.hash = screen
+  // A new screen starts at its top; it used to open wherever the last one was
+  // scrolled to. After "back" the browser restores the position itself.
+  if (moved && !fromHash) window.scrollTo(0, 0)
 }
 
-function _onHashChange() {
-  const s = location.hash.slice(1)
-  navigate(SCREENS.includes(s) ? s : 'dashboard', true)
-}
+function refreshScreen() { navigate(_currentPlace ? `${_currentScreen}/${_currentPlace}` : _currentScreen) }
+
+function _onHashChange() { navigate(location.hash.slice(1), true) }
 
 function toggleMobileMenu() {
   document.getElementById('sidebar').classList.toggle('open')
@@ -582,7 +600,7 @@ function exportData() {
   const blob = new Blob([JSON.stringify(collectBackupData(), null, 2)], { type: 'application/json' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = `כספים-גיבוי-${new Date().toLocaleDateString('he-IL').replace(/\//g, '-')}.json`
+  a.download = `כספים-גיבוי-${_iso(new Date())}.json`
   a.click()
 }
 function importData(input) {
@@ -592,13 +610,14 @@ function importData(input) {
   reader.onload = async e => {
     try {
       const data = JSON.parse(e.target.result)
-      if (!validateBackupData(data)) { toast('קובץ הגיבוי פגום או לא בפורמט הנכון', { type: 'error' }); return }
-      // The current state becomes a local snapshot before it's replaced.
+      if (!validateBackupData(data)) { toast('זה לא קובץ גיבוי של האפליקציה', { type: 'error' }); return }
+      const from = data.exportedAt ? ` מ-${formatDateTime(data.exportedAt)}` : ''
+      if (!await confirmDialog(`לשחזר את הגיבוי${from}? יש בו ${countOf((data.transactions || []).length, 'עסקה אחת', 'עסקאות')}. הוא יחליף את כל הנתונים במכשיר הזה, ולפני כן יישמר מהם עותק.`, { title: 'שחזור מקובץ', confirmText: 'שחזור', danger: true })) return
       if (typeof writeLocalSnapshot === 'function') await writeLocalSnapshot('pre-restore-local')
       if (!applyBackupData(data)) return   // DB.set already said why
-      toast('הנתונים יובאו בהצלחה', { type: 'success' })
-      renderSettings()
-    } catch { toast('שגיאה בקריאת הקובץ', { type: 'error' }) }
+      toast('הנתונים שוחזרו מהקובץ', { type: 'success' })
+      refreshScreen()
+    } catch { toast('לא ניתן לקרוא את הקובץ', { type: 'error' }) }
   }
   reader.readAsText(file)
   input.value = ''
@@ -654,7 +673,7 @@ function openEditModal(id) {
         .filter(Boolean).map(escHtml).join(' · ')
       heroEl.innerHTML = (typeof v2ModalHero === 'function') ? v2ModalHero({
         icon: catIconHTML(hCat, 20) || uiIcon('file', 20),
-        tileBg: hCat ? hCat.color + '22' : 'rgba(79,139,255,.13)',
+        tileBg: hCat ? hCat.color + '22' : 'var(--accent-dim)',
         name: escHtml(resolveVendor(tx.vendor, tx.amount, getTxAliasDay(tx)) || tx.vendor || '—'),
         meta: metaBits,
         amountHtml: formatCurrency(tx.amount),
@@ -1850,8 +1869,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (typeof driveUntracked === 'function') driveUntracked(boot)
   else boot()
   window.addEventListener('hashchange', _onHashChange)
-  const _initialScreen = location.hash.slice(1)
-  navigate(SCREENS.includes(_initialScreen) ? _initialScreen : 'dashboard', true)
+  navigate(location.hash.slice(1), true)
 
   initImportDrop()
   setTimeout(repairExcelDates, 1200)

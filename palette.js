@@ -2,11 +2,6 @@
 // Globals prefixed CP_. Loads after app.js (navigate/SCREENS), uikit.js (UK_sheet),
 // transactions.js (_drawTxTable/_txPage). Desktop-first; harmless on mobile.
 
-const CP_SCREEN_LABELS = {
-  dashboard: 'בית', transactions: 'עסקאות', import: 'ייבוא', analysis: 'ניתוח',
-  recurring: 'קבועות', budget: 'תקציב', property: 'נכס', settings: 'הגדרות',
-}
-
 let _cpSheet = null
 let _cpItems = []
 let _cpActive = 0
@@ -38,7 +33,7 @@ function CP_render(q) {
     { icon: uiIcon('eyeoff', 15), label: 'הסתר/הצג סכומים', run: () => { UK_togglePrivacy() } },
   ]
   if (typeof SCREENS !== 'undefined') {
-    SCREENS.forEach(s => actions.push({ icon: uiIcon('file', 15), label: 'מעבר: ' + (CP_SCREEN_LABELS[s] || s), run: () => { CP_close(); navigate(s) } }))
+    SCREENS.forEach(s => actions.push({ icon: uiIcon('file', 15), label: 'מעבר: ' + SCREEN_NAMES[s], run: () => { CP_close(); navigate(s) } }))
   }
   actions.forEach(a => { if (!q || a.label.toLowerCase().includes(ql)) items.push(a) })
 
@@ -92,20 +87,11 @@ function CP_onInputKey(e) {
   else if (e.key === 'Enter') { e.preventDefault(); CP_runIndex(_cpActive) }
 }
 
-function CP_gotoTxSearch(vn) {
-  navigate('transactions')
-  const s = document.getElementById('txSearch')
-  if (s) { s.value = vn; if (typeof _txPage !== 'undefined') _txPage = 0; if (typeof _drawTxTable === 'function') _drawTxTable() }
-}
-
-function CP_gotoCategory(catId) {
-  navigate('transactions')
-  const sel = document.getElementById('txCategoryFilter')
-  if (sel) { sel.value = catId; if (typeof _txPage !== 'undefined') _txPage = 0; if (typeof _drawTxTable === 'function') _drawTxTable() }
-}
+function CP_gotoTxSearch(vn) { openTransactions({ search: vn }) }
+function CP_gotoCategory(catId) { openTransactions({ category: catId }) }
 
 // ===== GLOBAL SHORTCUTS =====
-const CP_NAV_CHORD = { d: 'dashboard', t: 'transactions', b: 'budget', a: 'analysis', r: 'recurring', i: 'import', s: 'settings', p: 'property' }
+const CP_NAV_CHORD = { KeyD: 'dashboard', KeyT: 'transactions', KeyB: 'budget', KeyA: 'analysis', KeyR: 'recurring', KeyI: 'import', KeyS: 'settings', KeyP: 'property' }
 let _cpChord = false
 let _cpChordTimer = null
 
@@ -118,11 +104,18 @@ function _cpOverlayOpen() { return !!document.querySelector('.modal-overlay.open
 
 function CP_showHelp() {
   const rows = [
-    ['⌘K / Ctrl+K', 'פתח/סגור חיפוש מהיר'],
-    ['n', 'עסקה חדשה'],
-    ['/', 'מיקוד בשורת החיפוש'],
-    ['g ואז d/t/b/a/r/i/s/p', 'מעבר מהיר בין מסכים'],
-    ['?', 'מסך זה'],
+    ['Ctrl K', 'חיפוש מהיר (במק: ⌘ K)'],
+    ['N', 'עסקה חדשה'],
+    ['/', 'חיפוש בעסקאות'],
+    ['G ואז D', 'לוח בקרה'],
+    ['G ואז T', 'עסקאות'],
+    ['G ואז B', 'תקציב'],
+    ['G ואז A', 'ניתוח'],
+    ['G ואז R', 'קבועות'],
+    ['G ואז P', 'משכנתא ונכס'],
+    ['G ואז I', 'ייבוא דוחות'],
+    ['G ואז S', 'הגדרות'],
+    ['?', 'רשימת הקיצורים'],
   ]
   const html = `<div class="cp-help">${rows.map(r => `<div class="cp-help-row"><kbd>${_cpEsc(r[0])}</kbd><span>${_cpEsc(r[1])}</span></div>`).join('')}</div>`
   UK_sheet({ title: 'קיצורי מקלדת', content: html })
@@ -130,7 +123,8 @@ function CP_showHelp() {
 
 document.addEventListener('keydown', e => {
   // Cmd/Ctrl+K toggles the palette from anywhere.
-  if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
+  // By the place of the key, not its letter: on a Hebrew layout K types ל.
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && e.code === 'KeyK') {
     e.preventDefault()
     if (_cpSheet) CP_close(); else CP_open()
     return
@@ -140,12 +134,15 @@ document.addEventListener('keydown', e => {
 
   if (_cpChord) {
     _cpChord = false; clearTimeout(_cpChordTimer)
-    const scr = CP_NAV_CHORD[e.key]
+    const scr = CP_NAV_CHORD[e.code]
     if (scr) { e.preventDefault(); navigate(scr) }
     return
   }
-  if (e.key === 'g') { _cpChord = true; _cpChordTimer = setTimeout(() => { _cpChord = false }, 1200); return }
-  if (e.key === 'n') { e.preventDefault(); if (typeof addManualTransaction === 'function') addManualTransaction() }
-  else if (e.key === '/') { e.preventDefault(); navigate('transactions'); const s = document.getElementById('txSearch'); if (s) s.focus() }
-  else if (e.key === '?') { e.preventDefault(); CP_showHelp() }
+  if (e.code === 'KeyG') { _cpChord = true; _cpChordTimer = setTimeout(() => { _cpChord = false }, 1200); return }
+  if (e.code === 'KeyN') { e.preventDefault(); addManualTransaction() }
+  else if (e.code === 'Slash') {
+    e.preventDefault()
+    if (e.shiftKey) CP_showHelp()
+    else { navigate('transactions'); document.getElementById('txSearch')?.focus() }
+  }
 })

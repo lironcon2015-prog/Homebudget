@@ -116,7 +116,7 @@ test('the carried balance counts on both sides — plan and actual', async () =>
   assert.strictEqual(t.incActual, 8000, 'the money is already in the account — it is actual too')
   assert.strictEqual(t.expActual, 1000)
   assert.strictEqual(ctx.budgetCarryIn('2026-08'), 8000)
-  assert.strictEqual(ctx.budgetClosingBalance('2026-08'), 7000, 'net already contains the carried row')
+  assert.strictEqual(t.incActual - t.expActual, 7000, 'the net already contains the carried row')
 })
 
 test('a deficit row counts as actual on the expense side', async () => {
@@ -165,4 +165,22 @@ test('monthOverride moves a row to another month and out of the carryover', () =
   assert.strictEqual(ctx.getAccountBalance('a1', '2026-07-31'), 17000, 'the bank balance itself is untouched')
   assert.strictEqual(ctx.budgetPhysicalBalance('2026-07'), 8000, 'the early salary belongs to August')
   assert.strictEqual(ctx.budgetPhysicalBalance('2026-08'), 16000, 'by end of August it is in both views')
+})
+
+test('exactly on plan is not an overrun', () => {
+  const ctx = loadBudget([])
+  assert.strictEqual(ctx.budgetLevel(1000, 1000, false), 'budget-ok')
+  assert.strictEqual(ctx.budgetStatusText(1000, 1000, false), 'נוצל במלואו')
+  assert.strictEqual(ctx.budgetLevel(1000.01, 1000, false), 'budget-over')
+  assert.strictEqual(ctx.budgetLevel(950, 1000, false), 'budget-danger')
+  assert.strictEqual(ctx.budgetLevel(1000, 1000, true), 'budget-ok', 'income that reached its target')
+  assert.strictEqual(ctx.budgetLevel(500, 0, false), '', 'no plan, no judgement')
+})
+
+test('100% is shown only for exactly the whole budget', () => {
+  const ctx = loadBudget([])
+  assert.strictEqual(ctx.budgetPct(998, 1000), 99)
+  assert.strictEqual(ctx.budgetPct(1000, 1000), 100)
+  assert.strictEqual(ctx.budgetPct(1002, 1000), 101)
+  assert.strictEqual(ctx.budgetPct(5, 0), 0)
 })
