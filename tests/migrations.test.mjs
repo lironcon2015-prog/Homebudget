@@ -127,3 +127,17 @@ test('retired AI models leave a saved list, the user\'s own ones stay first', ()
   deepEq(list(['gemini-2.5-flash', 'gemini-2.5-flash-lite']), now)
   deepEq(list(['my-model', 'gemini-2.5-flash', 'gemini-3.6-flash']), ['my-model', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'])
 })
+
+test('a new version keeps a copy from before it changed anything, once', () => {
+  const a = app({ finTransactions: [bit('1', 'מיכ כהן', 'העברה בביט אל מיכאל כהן')], finAccounts: [{ id: 'chk', type: 'checking' }] })
+  const copies = []
+  a.writeLocalSnapshot = (reason, data) => copies.push([reason, data.transactions[0].vendor, data])
+  a._copyBeforeMigrations()
+  a.migrateBitNames_v1()
+  assert.equal(a.stored('finTransactions')[0].vendor, 'ביט מיכאל כהן')
+  deepEq(copies.map(c => c.slice(0, 2)), [['pre-update', 'ביט מיכ כהן']])
+  assert.equal(copies[0][2].transactions[0].vendor, 'ביט מיכ כהן', 'the copy is not the object the repair changed')
+  a._eval('MIGRATIONS').forEach(([key]) => a.localStorage.setItem(key, '1'))
+  a._copyBeforeMigrations()
+  assert.equal(copies.length, 1)
+})

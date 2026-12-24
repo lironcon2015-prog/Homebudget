@@ -1855,6 +1855,14 @@ const MIGRATIONS = [
   ['migration_gemini_models_v1',                  '',           () => migrateGeminiModels_v1()],
 ]
 
+// The first start of a new version rewrites stored data. How it was goes into the
+// copies on this device first. A real copy: the migrations change the objects in
+// memory, and the write to IndexedDB happens after them.
+function _copyBeforeMigrations() {
+  if (typeof writeLocalSnapshot !== 'function' || MIGRATIONS.every(([key]) => localStorage.getItem(key) !== null)) return
+  writeLocalSnapshot('pre-update', JSON.parse(JSON.stringify(collectBackupData())))
+}
+
 function runMigrations() {
   MIGRATIONS.forEach(([, , run]) => run())
   cleanupOrphanedStateKeys()
@@ -1885,7 +1893,7 @@ function _reopenMigrationsFor(data) {
 document.addEventListener('DOMContentLoaded', () => {
   // Every device seeds and migrates for itself, so none of this is a change
   // that has to reach the other ones.
-  const boot = () => { initDefaultData(); runMigrations() }
+  const boot = () => { _copyBeforeMigrations(); initDefaultData(); runMigrations() }
   if (typeof driveUntracked === 'function') driveUntracked(boot)
   else boot()
   window.addEventListener('hashchange', _onHashChange)
