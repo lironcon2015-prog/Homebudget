@@ -9,7 +9,9 @@
 // safety floor — the 2 newest snapshots survive regardless of age, so a
 // dormant install always has something to restore from. Inside the window:
 // the newest SNAP_KEEP_RECENT, the first snapshot of each day, and every
-// 'pre-restore' snapshot (the "undo my restore" lifeline).
+// snapshot taken because a person chose to replace data (the "undo my restore"
+// lifeline). 'pre-pull' — an ordinary sync download — is not one of those: with
+// two devices in daily use it would keep a full copy per download.
 //
 // Storage layout: two stores so listing stays cheap —
 //   meta:    { id, createdAt, reason, txCount, accCount, bytes }
@@ -22,7 +24,6 @@ const SNAP_SAFETY_FLOOR = 2
 const SNAP_DEBOUNCE_MS = 30000
 
 let _snapDebounceTimer = null
-let _snapWriting = false
 
 function _snapOpenDb() {
   return new Promise((resolve, reject) => {
@@ -63,13 +64,23 @@ async function listLocalSnapshots() {
   } finally { db.close() }
 }
 
-// reason: 'auto' | 'pre-restore-drive' | 'pre-restore-local' | 'manual' | 'exit'
-async function writeLocalSnapshot(reason = 'auto') {
-  if (_snapWriting) return null
-  if (typeof collectBackupData !== 'function') return null
-  _snapWriting = true
+// reason: one of the keys of _SNAP_REASON_LABEL.
+// `payload` stores something other than the current state — the cloud version a
+// sync is about to replace.
+//
+// Snapshots queue behind each other: one that was already being written used to
+// make the next call a silent no-op, and the next call is sometimes the one
+// standing between a restore and the data it replaces.
+let _snapQueue = Promise.resolve()
+function writeLocalSnapshot(reason = 'auto', payload = null) {
+  if (typeof collectBackupData !== 'function') return Promise.resolve(null)
+  const run = _snapQueue.then(() => _snapWrite(reason, payload || collectBackupData()))
+  _snapQueue = run
+  return run
+}
+
+async function _snapWrite(reason, data) {
   try {
-    const data = collectBackupData()
     // Nothing worth snapshotting on a completely empty install.
     if (!(data.transactions?.length || data.accounts?.length)) return null
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
@@ -90,7 +101,7 @@ async function writeLocalSnapshot(reason = 'auto') {
   } catch (e) {
     console.error('local snapshot failed:', e)
     return null
-  } finally { _snapWriting = false }
+  }
 }
 
 async function _snapPrune(db) {
@@ -103,7 +114,7 @@ async function _snapPrune(db) {
   inWindow.slice(0, SNAP_KEEP_RECENT).forEach(m => keep.add(m.id))
   const seenDays = new Set()
   for (const m of inWindow) {
-    if (String(m.reason || '').startsWith('pre-restore')) { keep.add(m.id); continue }
+    if (/^(pre-restore|cloud-replaced)/.test(String(m.reason || ''))) { keep.add(m.id); continue }
     const day = new Date(m.createdAt).toDateString()
     if (!seenDays.has(day)) { seenDays.add(day); keep.add(m.id) }
   }
@@ -130,19 +141,19 @@ function _onLocalSnapshotKeyWrite(key) {
 async function restoreLocalSnapshot(id) {
   const metas = await listLocalSnapshots()
   const meta = metas.find(m => m.id === id)
-  if (!meta) { toast('ה-snapshot לא נמצא', { type: 'error' }); return }
-  const when = new Date(meta.createdAt).toLocaleString('he-IL')
+  if (!meta) { toast('הגיבוי לא נמצא', { type: 'error' }); return }
+  const when = formatDateTime(meta.createdAt)
   const ok = await confirmDialog(
-    `לשחזר את הנתונים מגיבוי מקומי מ-${when} (${meta.txCount} עסקאות)?\nהמצב הנוכחי יישמר כ-snapshot נוסף לפני השחזור.`,
+    `לשחזר את הנתונים מגיבוי מקומי מ-${when} (${meta.txCount} עסקאות)?\nהמצב הנוכחי יישמר כגיבוי נוסף לפני השחזור.`,
     { danger: true, confirmText: 'שחזר', title: 'שחזור מגיבוי מקומי' })
   if (!ok) return
   const data = await _snapGetPayload(id)
   if (typeof validateBackupData === 'function' && !validateBackupData(data)) {
-    toast('ה-snapshot פגום — לא בוצע שחזור', { type: 'error' }); return
+    toast('הגיבוי הזה פגום — לא בוצע שחזור', { type: 'error' }); return
   }
   // Safety net: the current state becomes a snapshot BEFORE it's replaced.
   await writeLocalSnapshot('pre-restore-local')
-  applyBackupData(data)
+  if (!applyBackupData(data)) return
   toast('שוחזר מגיבוי מקומי — מרענן…', { type: 'success' })
   setTimeout(() => location.reload(), 1200)
 }
@@ -150,7 +161,9 @@ async function restoreLocalSnapshot(id) {
 // ===== SETTINGS UI =====
 const _SNAP_REASON_LABEL = {
   'auto': 'אוטומטי', 'manual': 'ידני', 'exit': 'ביציאה',
-  'pre-restore-drive': 'לפני שחזור Drive', 'pre-restore-local': 'לפני שחזור מקומי',
+  'pre-restore-drive': 'לפני שחזור מהענן', 'pre-restore-local': 'לפני שחזור מקובץ או מגיבוי מקומי',
+  'pre-pull': 'לפני עדכון מהענן', 'cloud-replaced': 'הגרסה שהוחלפה בענן',
+  'pre-billing-month-migration': 'לפני עדכון מבנה הנתונים',
 }
 
 async function renderLocalSnapshots() {
@@ -171,7 +184,7 @@ async function renderLocalSnapshots() {
   el.innerHTML = metas.map(m => `
     <div class="list-item" style="gap:.5rem;flex-wrap:wrap">
       <div style="flex:1;min-width:180px">
-        <div class="list-item-name">${new Date(m.createdAt).toLocaleString('he-IL')}</div>
+        <div class="list-item-name">${formatDateTime(m.createdAt)}</div>
         <div class="list-item-sub">${_SNAP_REASON_LABEL[m.reason] || escHtml(m.reason || '')} · ${m.txCount} עסקאות · ${fmtKb(m.bytes || 0)}</div>
       </div>
       <button class="btn-ghost" style="font-size:.8rem;padding:.35rem .75rem" onclick="restoreLocalSnapshot('${m.id}')">↩ שחזר</button>
@@ -204,9 +217,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Leaving the page: flush a pending Drive push (best-effort — the browser
   // may kill it) and capture a final local snapshot if writes are pending.
   const flush = () => {
-    if (typeof _driveDirty !== 'undefined' && _driveDirty && typeof _drivePush === 'function') {
-      try { _drivePush() } catch (e) {}
-    }
+    if (typeof _driveDirty !== 'undefined' && _driveDirty && _driveToken) driveSync().catch(() => {})
     if (_snapDebounceTimer) {
       clearTimeout(_snapDebounceTimer)
       _snapDebounceTimer = null

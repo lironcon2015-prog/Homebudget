@@ -268,14 +268,18 @@ function _UK_fabAct(which) {
   else if (which === 'privacy') UK_togglePrivacy()
 }
 
-// Pull-to-refresh action: backup to Drive when signed in, else just re-render.
+// Pull-to-refresh: "get me up to date". It used to upload — so pulling down on a
+// phone left open since yesterday replaced everything done on the computer.
 async function _UK_pullRefresh() {
-  if (typeof driveBackup === 'function' && typeof _driveToken !== 'undefined' && _driveToken) {
-    await driveBackup()
-  } else {
-    UK_rerenderActiveScreen()
-    if (typeof toast === 'function') toast('רוענן', { type: 'info', duration: 1500 })
+  if (typeof driveSync === 'function' && driveAutoSyncEnabled()) {
+    const state = await driveSync({ interactive: true })
+    if (state === 'idle') { toast('הנתונים מעודכנים', { type: 'success', duration: 1500 }); return }
+    if (state === 'conflict') return
+    toast(state === 'signed-out' ? 'צריך להתחבר מחדש ל-Google Drive' : (_syncDetail || _SYNC_STATES[state].txt), { type: 'info' })
+    return
   }
+  UK_rerenderActiveScreen()
+  if (typeof toast === 'function') toast('רוענן', { type: 'info', duration: 1500 })
 }
 
 // Wire mobile gestures once the DOM is ready (touch devices only).

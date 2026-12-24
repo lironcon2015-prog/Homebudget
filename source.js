@@ -48,8 +48,10 @@ function findSourceDocByHash(contentHash) {
 function recordSourceDoc(doc) {
   const docs = getSourceDocs()
   const existing = docs.findIndex(d => d.contentHash === doc.contentHash)
-  const rec = { id: doc.id || genId(), importedAt: Date.now(), ...doc }
-  if (existing >= 0) docs[existing] = { ...docs[existing], ...rec, id: docs[existing].id }
+  let rec = { id: doc.id || genId(), importedAt: Date.now(), ...doc }
+  // The same file again keeps its first id — and the caller must be told that
+  // id: the rows it saves next point at it.
+  if (existing >= 0) rec = docs[existing] = { ...docs[existing], ...rec, id: docs[existing].id }
   else docs.push(rec)
   // Keep the log bounded; oldest first.
   docs.sort((a, b) => (a.importedAt || 0) - (b.importedAt || 0))

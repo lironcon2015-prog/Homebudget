@@ -19,20 +19,28 @@ const DB = {
     return val
   },
   set: (key, val) => {
+    let changed = true
     try {
-      localStorage.setItem(key, JSON.stringify(val))
+      const next = JSON.stringify(val)
+      // Screens re-save lists they merely re-derived. An identical write is not
+      // a change the user made, so it must not mark the device "not synced".
+      changed = localStorage.getItem(key) !== next
+      if (changed) localStorage.setItem(key, next)
     } catch (e) {
       console.error('DB.set failed', key, e)
       // Storage now diverges from in-memory state — drop the cache so the
       // next read reflects what actually persisted.
       _dbCache.delete(key)
+      _dbRev[key] = (_dbRev[key] || 0) + 1
       if (typeof toast === 'function') toast('השמירה נכשלה — ייתכן שנגמר מקום האחסון', { type: 'error', duration: 6000 })
       return false
     }
     if (_DB_CACHED_KEYS.has(key)) _dbCache.set(key, val)
     _dbRev[key] = (_dbRev[key] || 0) + 1
-    if (typeof _onBackupKeyWrite === 'function') _onBackupKeyWrite(key)
-    if (typeof _onLocalSnapshotKeyWrite === 'function') _onLocalSnapshotKeyWrite(key)
+    if (changed) {
+      if (typeof _onBackupKeyWrite === 'function') _onBackupKeyWrite(key)
+      if (typeof _onLocalSnapshotKeyWrite === 'function') _onLocalSnapshotKeyWrite(key)
+    }
     return true
   },
   getObj: (key, def = {}) => { try { return JSON.parse(localStorage.getItem(key)) ?? def } catch { return def } },
@@ -53,6 +61,14 @@ function formatDate(str) {
   if (!str) return ''
   const [y, m, d] = str.split('-')
   return `${d}/${m}/${y}`
+}
+// A moment in time (backup, import) in the same dd/mm/yyyy as every date in the
+// app — toLocaleString('he-IL') writes it with dots.
+function formatDateTime(v) {
+  const d = new Date(v)
+  if (v == null || v === '' || isNaN(d)) return ''
+  const p = n => String(n).padStart(2, '0')
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}, ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 function genId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6) }
 
@@ -261,6 +277,7 @@ function getGeminiModels() {
 }
 function setGeminiModels(list) {
   localStorage.setItem('geminiModels', JSON.stringify(list))
+  if (typeof _onBackupKeyWrite === 'function') _onBackupKeyWrite('geminiModels')
 }
 
 // Cascade tuning. A freshly released model answers 503 "currently experiencing
@@ -388,37 +405,52 @@ async function testGeminiModels(apiKey, promptText, modelsList) {
 }
 
 // ===== EXPORT / IMPORT =====
-// Single source of truth for the backup payload — used by the JSON export,
-// JSON import, AND the Google Drive backup/restore (drive.js). Keep all three
-// in sync by editing only these two functions.
+// Single source of truth for the backup payload — used by the JSON export, the
+// JSON import, the local snapshots AND the Google Drive sync (drive.js).
+//
+// One table for both directions and for "which writes need syncing": the three
+// used to be separate lists, and a field present in one and missing from
+// another was either lost on restore or never uploaded.
+//   [field in the payload, storage key, value when never saved]
+// Property docs are METADATA only — blobs live in IndexedDB + the Drive docs folder.
+const BACKUP_FIELDS = [
+  ['transactions',             'finTransactions',              []],
+  ['accounts',                 'finAccounts',                  []],
+  ['categories',               'finCategories',                DEFAULT_CATEGORIES],
+  ['budgets',                  'finBudgets',                   []],
+  ['rules',                    'finCategoryRules',             []],
+  ['templates',                'finImportTemplates',           []],
+  ['aliases',                  'finVendorAliases',             []],
+  ['recurringGroups',          'finManualRecurringGroups',     []],
+  ['recurringHidden',          'finRecurringHidden',           []],
+  ['recurringIgnoreOut',       'finRecurringIgnoreOutliers',   []],
+  ['recurringAmountOverride',  'finRecurringAmountOverride',   {}],
+  ['recurringCadenceOverride', 'finRecurringCadenceOverride',  {}],
+  ['hiddenTopVendors',         'finHiddenTopVendors',          []],
+  ['property',                 'finProperty',                  null],
+  ['propertyPayments',         'finPropertyPayments',          []],
+  ['propertyManualMortgage',   'finPropertyManualMortgage',    []],
+  ['propertyDocs',             'finPropertyDocs',              []],
+  ['propertyDocCats',          'finPropertyDocCats',           []],
+  ['gmailDocSeen',             'finGmailDocSeen',              []],
+  ['gmailDocDeleted',          'finGmailDocDeleted',           []],
+  ['feedback',                 'finFeedback',                  []],
+  ['reconciliation',           'finReconciliation',            {}],
+  ['sourceDocs',               'finSourceDocs',                []],
+  ['anomVendorMutes',          'finAnomVendorMutes',           {}],
+  ['dismissedAnomalies',       'finDismissedAnomalies',        []],
+]
+// Stored raw rather than through DB: empty means "the app's default".
+const BACKUP_RAW_FIELDS = [['geminiPrompt', 'geminiPrompt'], ['geminiModels', 'geminiModels']]
+
 function collectBackupData() {
-  return {
-    transactions:        getTransactions(),
-    accounts:            getAccounts(),
-    categories:          getCategories(),
-    budgets:             getBudgets(),
-    rules:               getCategoryRules(),
-    templates:           getTemplates(),
-    aliases:             getVendorAliases(),
-    recurringGroups:     DB.get('finManualRecurringGroups', []),
-    recurringHidden:     DB.get('finRecurringHidden', []),
-    recurringIgnoreOut:  DB.get('finRecurringIgnoreOutliers', []),
-    recurringAmountOverride: DB.get('finRecurringAmountOverride', {}),
-    recurringCadenceOverride: DB.get('finRecurringCadenceOverride', {}),
-    hiddenTopVendors:    DB.get('finHiddenTopVendors', []),
-    property:            DB.get('finProperty', null),
-    propertyPayments:    DB.get('finPropertyPayments', []),
-    propertyManualMortgage: DB.get('finPropertyManualMortgage', []),
-    // Doc METADATA only — blobs live in IndexedDB + the Drive docs folder.
-    propertyDocs:        DB.get('finPropertyDocs', []),
-    propertyDocCats:     DB.get('finPropertyDocCats', []),
-    gmailDocSeen:        DB.get('finGmailDocSeen', []),
-    gmailDocDeleted:     DB.get('finGmailDocDeleted', []),
-    feedback:            DB.get('finFeedback', []),
-    reconciliation:      DB.getObj('finReconciliation', {}),
-    dismissedAnomalies:  DB.get('finDismissedAnomalies', []),
-    exportedAt:          new Date().toISOString(),
-  }
+  const data = {}
+  BACKUP_FIELDS.forEach(([field, key, def]) => { data[field] = DB.get(key, def) })
+  BACKUP_RAW_FIELDS.forEach(([field, key]) => { data[field] = localStorage.getItem(key) || '' })
+  data.appVersion = APP_VERSION
+  data.migrations = _migrationFlags()
+  data.exportedAt = new Date().toISOString()
+  return data
 }
 
 // ===== PORTFOLIO (/invest/) =====
@@ -456,42 +488,41 @@ function validateBackupData(data) {
   return true
 }
 
+// Replaces this device's data with `data`. Returns false — with everything put
+// back as it was — when the browser has no room for it: half of one dataset
+// next to half of another is worse than either.
 function applyBackupData(data) {
-  if (!data || typeof data !== 'object') return
-  if (data.transactions)       DB.set('finTransactions',            data.transactions)
-  if (data.accounts)           DB.set('finAccounts',                data.accounts)
-  if (data.categories)         DB.set('finCategories',              data.categories)
-  if (data.budgets)            DB.set('finBudgets',                 data.budgets)
-  if (data.rules)              DB.set('finCategoryRules',           data.rules)
-  if (data.templates)          DB.set('finImportTemplates',         data.templates)
-  if (data.aliases)            DB.set('finVendorAliases',           data.aliases)
-  if (data.recurringGroups)    DB.set('finManualRecurringGroups',   data.recurringGroups)
-  if (data.recurringHidden)    DB.set('finRecurringHidden',         data.recurringHidden)
-  if (data.recurringIgnoreOut) DB.set('finRecurringIgnoreOutliers', data.recurringIgnoreOut)
-  if (data.recurringAmountOverride) DB.set('finRecurringAmountOverride', data.recurringAmountOverride)
-  if (data.recurringCadenceOverride) DB.set('finRecurringCadenceOverride', data.recurringCadenceOverride)
-  if (data.hiddenTopVendors)   DB.set('finHiddenTopVendors',        data.hiddenTopVendors)
-  if (data.property)           DB.set('finProperty',                data.property)
-  if (data.propertyPayments)   DB.set('finPropertyPayments',        data.propertyPayments)
-  if (data.propertyManualMortgage) DB.set('finPropertyManualMortgage', data.propertyManualMortgage)
-  if (data.propertyDocs)       DB.set('finPropertyDocs',            data.propertyDocs)
-  if (data.propertyDocCats)    DB.set('finPropertyDocCats',         data.propertyDocCats)
-  if (data.gmailDocSeen)       DB.set('finGmailDocSeen',            data.gmailDocSeen)
-  if (data.gmailDocDeleted)    DB.set('finGmailDocDeleted',         data.gmailDocDeleted)
-  if (data.feedback)           DB.set('finFeedback',                data.feedback)
-  if (data.reconciliation)     DB.set('finReconciliation',          data.reconciliation)
-  // Dismissed anomalies are monotonic (once marked OK, stays OK) — UNION with
-  // local instead of replacing, so a sync from a device that hadn't marked them
-  // (dismissedAnomalies: []) can't wipe marks made here. Fixes "review items keep
-  // coming back after refresh/sync".
-  if (Array.isArray(data.dismissedAnomalies)) {
-    const merged = new Set([...DB.get('finDismissedAnomalies', []), ...data.dismissedAnomalies])
-    DB.set('finDismissedAnomalies', [...merged])
+  if (!data || typeof data !== 'object') return false
+  const keys = [...BACKUP_FIELDS, ...BACKUP_RAW_FIELDS].map(f => f[1])
+  const before = keys.map(k => [k, localStorage.getItem(k)])
+  const ok = BACKUP_FIELDS.every(([field, key]) => {
+    if (!data[field]) return true
+    // Dismissed anomalies are monotonic (once marked OK, stays OK) — UNION with
+    // local instead of replacing, so a sync from a device that hadn't marked them
+    // (dismissedAnomalies: []) can't wipe marks made here. Fixes "review items keep
+    // coming back after refresh/sync".
+    if (field === 'dismissedAnomalies') {
+      return !Array.isArray(data[field]) || DB.set(key, [...new Set([...DB.get(key, []), ...data[field]])])
+    }
+    return DB.set(key, data[field])
+  })
+  if (!ok) {
+    before.forEach(([k]) => localStorage.removeItem(k))
+    before.forEach(([k, v]) => { if (v !== null) localStorage.setItem(k, v) })
+    keys.forEach(k => { _dbCache.delete(k); _dbRev[k] = (_dbRev[k] || 0) + 1 })
+  } else {
+    BACKUP_RAW_FIELDS.forEach(([field, key]) => {
+      if (typeof data[field] !== 'string') return    // backup from before the field existed
+      if (data[field]) localStorage.setItem(key, data[field])
+      else localStorage.removeItem(key)
+    })
   }
   if (typeof invalidatePLCache === 'function')            invalidatePLCache()
   if (typeof invalidateSavingsCache === 'function')       invalidateSavingsCache()
   if (typeof invalidateCapitalIncomeCache === 'function') invalidateCapitalIncomeCache()
   if (typeof invalidateVendorAliasCache === 'function')   invalidateVendorAliasCache()
+  if (ok && _reopenMigrationsFor(data)) runMigrations()
+  return ok
 }
 
 function exportData() {
@@ -511,7 +542,7 @@ function importData(input) {
       if (!validateBackupData(data)) { toast('קובץ הגיבוי פגום או לא בפורמט הנכון', { type: 'error' }); return }
       // The current state becomes a local snapshot before it's replaced.
       if (typeof writeLocalSnapshot === 'function') await writeLocalSnapshot('pre-restore-local')
-      applyBackupData(data)
+      if (!applyBackupData(data)) return   // DB.set already said why
       toast('הנתונים יובאו בהצלחה', { type: 'success' })
       renderSettings()
     } catch { toast('שגיאה בקריאת הקובץ', { type: 'error' }) }
@@ -1546,30 +1577,68 @@ function migrateRelinkCcLumps_v1() {
   if (n > 0) console.log(`Migration relink_cc_lumps_v1: ${n} rows linked to their destination account`)
 }
 
+// ===== MIGRATION ORDER =====
+// Every one-time migration, in the order it runs, with the day it was first
+// released. The flag says this device's data has been through it; the date
+// answers the same question for a backup file written before backups carried
+// their own flags. Without that a restored old backup kept its old shape for
+// good — the flags on this device already said "done".
+const MIGRATIONS = [
+  ['migration_cc_transfers',                      '2026-04-13', () => migrateCreditCardTransfers()],
+  ['migration_transfer_v2',                       '2026-04-17', () => migrateTransferLinking_v2()],
+  ['migration_revert_auto_cc_v1',                 '2026-04-17', () => migrateRevertAutoCc_v1()],
+  ['migration_relink_auto_transfers_v3',          '2026-04-18', () => migrateRelinkAutoTransfers_v3()],
+  ['migration_orphaned_v4',                       '2026-04-18', () => migrateOrphanedTransfers_v4()],
+  ['migration_recurring_criteria_to_aliases_v1',  '2026-05-02', () => migrateRecurringCriteriaToAliases_v1()],
+  ['migration_detect_fields_v1',                  '2026-05-28', () => migrateDetectFields_v1()],
+  ['migration_recipient_notes_v1',                '2026-06-07', () => migrateRecipientNotes_v1()],
+  ['migration_installment_dates_v1',              '2026-05-28', () => migrateInstallmentDates_v1()],
+  ['migration_installment_dates_v2',              '2026-05-28', () => migrateInstallmentDates_v2()],
+  ['migration_installment_final_month_v3',        '2026-06-07', () => migrateInstallmentFinalMonth_v3()],
+  ['migration_billing_month_v1',                  '2026-07-27', () => migrateBillingMonth_v1()],
+  ['migration_billing_month_cycle_v2',            '2026-07-27', () => migrateBillingMonthCycle_v2()],
+  ['migration_budget_type_v1',                    '2026-04-19', () => migrateBudgetType_v1()],
+  ['migration_budget_monthly_v2',                 '2026-04-21', () => migrateBudgetMonthly_v2()],
+  ['migration_exclude_from_budget_v1',            '2026-05-18', () => migrateExcludeFromUnforeseen_v1()],
+  ['migration_manual_group_vendor_keys_v1',       '2026-04-27', () => migrateManualGroupVendorKeys_v1()],
+  ['migration_cat_icons_svg_v1',                  '2026-05-25', () => migrateCategoryIconsToSvg_v1()],
+  ['migration_cat_icon_rename_v1',                '2026-07-28', () => migrateRenamedCatIcons_v1()],
+  ['migration_relink_cc_lumps_v1',                '2026-09-14', () => migrateRelinkCcLumps_v1()],
+]
+
+function runMigrations() {
+  MIGRATIONS.forEach(([, , run]) => run())
+  cleanupOrphanedStateKeys()
+}
+
+function _migrationFlags() {
+  const flags = {}
+  MIGRATIONS.forEach(([key]) => { const v = localStorage.getItem(key); if (v !== null) flags[key] = v })
+  return flags
+}
+
+// Clears the flag of every migration the restored data has not been through.
+// Returns whether there is anything to run.
+function _reopenMigrationsFor(data) {
+  let reopened = false
+  MIGRATIONS.forEach(([key, since]) => {
+    const done = data.migrations
+      ? data.migrations[key] !== undefined
+      : !data.exportedAt || String(data.exportedAt).slice(0, 10) > since
+    if (done || localStorage.getItem(key) === null) return
+    localStorage.removeItem(key)
+    reopened = true
+  })
+  return reopened
+}
+
 // ===== INIT =====
 document.addEventListener('DOMContentLoaded', () => {
-  initDefaultData()
-  migrateCreditCardTransfers()
-  migrateTransferLinking_v2()
-  migrateRevertAutoCc_v1()
-  migrateRelinkAutoTransfers_v3()
-  migrateOrphanedTransfers_v4()
-  migrateRecurringCriteriaToAliases_v1()
-  migrateDetectFields_v1()
-  if (typeof migrateRecipientNotes_v1 === 'function') migrateRecipientNotes_v1()
-  migrateInstallmentDates_v1()
-  migrateInstallmentDates_v2()
-  if (typeof migrateInstallmentFinalMonth_v3 === 'function') migrateInstallmentFinalMonth_v3()
-  if (typeof migrateBillingMonth_v1 === 'function') migrateBillingMonth_v1()
-  if (typeof migrateBillingMonthCycle_v2 === 'function') migrateBillingMonthCycle_v2()
-  migrateBudgetType_v1()
-  migrateBudgetMonthly_v2()
-  if (typeof migrateExcludeFromUnforeseen_v1 === 'function') migrateExcludeFromUnforeseen_v1()
-  if (typeof migrateManualGroupVendorKeys_v1 === 'function') migrateManualGroupVendorKeys_v1()
-  if (typeof migrateCategoryIconsToSvg_v1 === 'function') migrateCategoryIconsToSvg_v1()
-  if (typeof migrateRenamedCatIcons_v1 === 'function') migrateRenamedCatIcons_v1()
-  if (typeof migrateRelinkCcLumps_v1 === 'function') migrateRelinkCcLumps_v1()
-  cleanupOrphanedStateKeys()
+  // Every device seeds and migrates for itself, so none of this is a change
+  // that has to reach the other ones.
+  const boot = () => { initDefaultData(); runMigrations() }
+  if (typeof driveUntracked === 'function') driveUntracked(boot)
+  else boot()
   window.addEventListener('hashchange', _onHashChange)
   const _initialScreen = location.hash.slice(1)
   navigate(SCREENS.includes(_initialScreen) ? _initialScreen : 'dashboard', true)

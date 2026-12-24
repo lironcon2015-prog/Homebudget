@@ -829,12 +829,14 @@ function savePrompt() {
   const val = document.getElementById('promptInput').value.trim()
   if (!val) { toast('ההנחיות לא יכולות להיות ריקות', { type: 'error' }); return }
   localStorage.setItem('geminiPrompt', val)
+  _onBackupKeyWrite('geminiPrompt')
   document.getElementById('promptMsg').textContent = 'ההנחיות נשמרו'
   document.getElementById('promptMsg').style.color = 'var(--income)'
 }
 async function resetPrompt() {
   if (!await confirmDialog('לאפס את ההנחיות לברירת המחדל?', { confirmText: 'אפס' })) return
   localStorage.removeItem('geminiPrompt')
+  _onBackupKeyWrite('geminiPrompt')
   document.getElementById('promptInput').value = DEFAULT_PROMPT
   document.getElementById('promptMsg').textContent = 'אופס לברירת מחדל'
   document.getElementById('promptMsg').style.color = 'var(--income)'
@@ -892,7 +894,6 @@ async function deleteAllTransactions() {
   if (!await confirmDialog(`למחוק את כל ${count} העסקאות? מומלץ לגבות קודם. ניתן לבטל מיד לאחר המחיקה.`, { danger: true, confirmText: 'מחק הכל' })) return
   const snapshot = getTransactions().slice()
   DB.set('finTransactions', [])
-  localStorage.removeItem('migration_cc_transfers')
   renderImportBatches()
   toast(`${count} עסקאות נמחקו`, {
     type: 'success',
@@ -937,6 +938,7 @@ function saveGeminiModelsFromUI() {
 async function resetGeminiModelsFromUI() {
   if (!await confirmDialog('לאפס את מפל המודלים לברירת המחדל?', { confirmText: 'אפס' })) return
   localStorage.removeItem('geminiModels')
+  _onBackupKeyWrite('geminiModels')
   loadGeminiModelsToUI()
   const msg = document.getElementById('modelsMsg')
   msg.textContent = 'אופס לברירת מחדל'

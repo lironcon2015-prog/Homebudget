@@ -140,6 +140,82 @@ function confirmDialog(message, opts = {}) {
   })
 }
 
+// ===== CHOICE DIALOG =====
+// For a question whose answers are all consequential, so none of them may be
+// the thing that happens when the user backs out. Resolves the chosen `value`,
+// or null for cancel / ESC / backdrop — null always means "nothing decided".
+// (With confirmDialog, ESC meant "overwrite the cloud".)
+//   choices: [{ value, label, hint }]
+function choiceDialog(message, { title = '', choices = [], cancelText = 'ביטול', icon = '' } = {}) {
+  return new Promise(resolve => {
+    const lastFocused = document.activeElement
+    const overlay = document.createElement('div')
+    overlay.className = 'modal-overlay open'
+    overlay.style.zIndex = '1200'
+
+    const box = document.createElement('div')
+    box.className = 'modal-box confirm2 choice2'
+    box.setAttribute('role', 'alertdialog')
+    box.setAttribute('aria-modal', 'true')
+
+    const ico = document.createElement('div')
+    ico.className = 'confirm2-ico'
+    ico.innerHTML = icon || uiIcon('alert', 24)
+    const h3 = document.createElement('h3')
+    h3.className = 'confirm2-title'
+    h3.id = 'choiceDlgTitle' + Date.now()
+    h3.textContent = title
+    box.setAttribute('aria-labelledby', h3.id)
+    const body = document.createElement('div')
+    body.className = 'confirm2-body'
+    body.textContent = message
+    box.append(ico, h3, body)
+
+    const close = val => {
+      document.removeEventListener('keydown', onKey)
+      overlay.remove()
+      if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus()
+      resolve(val)
+    }
+    const list = document.createElement('div')
+    list.className = 'choice2-list'
+    choices.forEach(c => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'choice2-btn'
+      const label = document.createElement('span')
+      label.className = 'choice2-label'
+      label.textContent = c.label
+      btn.appendChild(label)
+      if (c.hint) {
+        const hint = document.createElement('span')
+        hint.className = 'choice2-hint'
+        hint.textContent = c.hint
+        btn.appendChild(hint)
+      }
+      btn.onclick = () => close(c.value)
+      list.appendChild(btn)
+    })
+    const cancelBtn = document.createElement('button')
+    cancelBtn.type = 'button'
+    cancelBtn.className = 'btn-ghost choice2-cancel'
+    cancelBtn.textContent = cancelText
+    cancelBtn.onclick = () => close(null)
+    box.append(list, cancelBtn)
+    overlay.appendChild(box)
+
+    const onKey = e => {
+      if (e.key === 'Escape') close(null)
+      else if (e.key === 'Tab') _trapFocus(e, box)
+    }
+    overlay.addEventListener('click', e => { if (e.target === overlay) close(null) })
+    document.addEventListener('keydown', onKey)
+    document.body.appendChild(overlay)
+    // Focus the harmless answer: a stray Enter must not pick a version.
+    cancelBtn.focus()
+  })
+}
+
 // ===== V2 MODAL HERO =====
 // Shared header band for drill/edit modals: icon tile · name + meta · big
 // number. Pass amountHtml pre-formatted (formatCurrency output is HTML).

@@ -45,11 +45,7 @@ function M_navMore(screen) {
 // Jump straight to Settings → Backup (Drive sign-in / sync) from the More sheet.
 function M_openDriveBackup() {
   if (MOBILE.moreSheet) { MOBILE.moreSheet.close(); MOBILE.moreSheet = null }
-  navigate('settings')
-  const btn = document.querySelector('.tab-btn[onclick*="backup"]')
-  if (typeof switchTab === 'function' && btn) switchTab('backup', btn)
-  const panel = document.getElementById('tab-backup')
-  if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  openBackupSettings()
 }
 
 // Mark the active bottom-tab. "More" screens highlight the עוד tab.
@@ -66,17 +62,16 @@ function M_syncTabs(screen) {
 }
 
 // ===== SHARED MARKUP HELPERS =====
-// Drive sync indicator — same .sync-status element the desktop navbar used, so
-// _setSyncStatus() (which targets ALL .sync-status) updates it automatically and
-// makes it clickable to connect when signed-out. Clicking otherwise jumps to
-// Settings → Backup.
+// Drive sync indicator — same .sync-status element the desktop navbar uses, so
+// _setSyncStatus() (which targets ALL .sync-status) fills it in and wires its
+// click to whatever the current state calls for.
 function M_syncBadge() {
-  return `<span class="sync-status m-sync" style="display:none" onclick="if(this.classList.contains('sync-warn'))driveSignIn();else M_openDriveBackup()"></span>`
+  return `<button type="button" class="sync-status m-sync" style="display:none"></button>`
 }
 
 // Repaint a freshly-rendered badge from the last known sync state.
 function M_repaintSync() {
-  if (typeof _setSyncStatus === 'function' && typeof _syncState !== 'undefined') _setSyncStatus(_syncState)
+  if (typeof _setSyncStatus === 'function' && typeof _syncState !== 'undefined') _setSyncStatus(_syncState, _syncDetail)
 }
 
 // Sticky top bar for a mobile screen: title + sync badge + right-side actions.
