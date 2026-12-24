@@ -238,7 +238,67 @@ function openMonthInTransactions(accountId, ym) {
 }
 
 // ===== VENDOR ALIASES =====
+// ===== NAMES TO CHECK =====
+// Bit/paybox payees whose name looks cut and whose original text was not kept,
+// so migrateBitNames_v1 could not repair them. Only the user knows who they are.
+let _namesToCheck = []
+
+function findNamesToCheck() {
+  const checked = new Set(DB.get('finCheckedNames', []))
+  const found = new Map()
+  for (const t of getTransactions()) {
+    const name = t.detectedRecipient
+    if (!name || !looksCutName(name) || t.vendor !== `${t.detectedProvider} ${name}` || checked.has(t.vendor)) continue
+    if (t.description && bitPayeeName(t.description) === name) continue   // that is what the statement says
+    const e = found.get(t.vendor) || { vendor: t.vendor, name, count: 0, last: t }
+    e.count++
+    if ((t.date || '') > (e.last.date || '')) e.last = t
+    found.set(t.vendor, e)
+  }
+  return [...found.values()].sort((a, b) => b.count - a.count)
+}
+
+function renderNamesToCheck() {
+  const card = document.getElementById('namesToCheckCard')
+  if (!card) return
+  _namesToCheck = findNamesToCheck()
+  card.style.display = _namesToCheck.length ? '' : 'none'
+  document.getElementById('namesToCheckList').innerHTML = _namesToCheck.map((e, i) => `
+    <div class="rules-row" style="grid-template-columns:1fr 1.2fr auto">
+      <div>
+        <div class="rules-pattern">${escHtml(e.vendor)}</div>
+        <div class="rules-cat">${e.count === 1 ? 'עסקה אחת' : e.count + ' עסקאות'} · האחרונה ${formatDate(e.last.date)}, ${formatCurrency(e.last.amount)}</div>
+      </div>
+      <input type="text" id="nameFix${i}" value="${escHtml(e.name)}" aria-label="השם המלא במקום ${escHtml(e.name)}"
+             onkeydown="if(event.key==='Enter')saveNameFix(${i})">
+      <div style="display:flex;gap:.4rem">
+        <button class="btn-primary" onclick="saveNameFix(${i})">שמור</button>
+        <button class="btn-ghost" onclick="confirmNameFix(${i})">השם נכון</button>
+      </div>
+    </div>`).join('')
+}
+
+function confirmNameFix(i) {
+  DB.set('finCheckedNames', [...DB.get('finCheckedNames', []), _namesToCheck[i].vendor])
+  renderNamesToCheck()
+}
+
+function saveNameFix(i) {
+  const { vendor, name } = _namesToCheck[i]
+  const fixed = document.getElementById('nameFix' + i).value.trim().replace(/\s+/g, ' ')
+  if (!fixed || fixed === name) { confirmNameFix(i); return }
+  const txs = getTransactions()
+  const renamed = new Map()
+  const rows = txs.filter(t => t.vendor === vendor)
+  rows.forEach(t => setBitPayee(t, fixed, renamed))
+  if (!DB.set('finTransactions', txs)) return
+  renamed.forEach((to, from) => to.forEach(n => carryVendorRename(from, n)))
+  toast(rows.length === 1 ? 'השם תוקן בעסקה אחת' : `השם תוקן ב-${rows.length} עסקאות`, { type: 'success' })
+  renderNamesToCheck()
+}
+
 function renderAliasList() {
+  renderNamesToCheck()
   const el = document.getElementById('aliasList')
   if (!el) return
   const aliases = getVendorAliases()

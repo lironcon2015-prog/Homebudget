@@ -427,6 +427,7 @@ const BACKUP_FIELDS = [
   ['recurringAmountOverride',  'finRecurringAmountOverride',   {}],
   ['recurringCadenceOverride', 'finRecurringCadenceOverride',  {}],
   ['hiddenTopVendors',         'finHiddenTopVendors',          []],
+  ['checkedNames',             'finCheckedNames',              []],
   ['property',                 'finProperty',                  null],
   ['propertyPayments',         'finPropertyPayments',          []],
   ['propertyManualMortgage',   'finPropertyManualMortgage',    []],
@@ -1577,6 +1578,70 @@ function migrateRelinkCcLumps_v1() {
   if (n > 0) console.log(`Migration relink_cc_lumps_v1: ${n} rows linked to their destination account`)
 }
 
+// Undoes the links the substring matching wrote: "מיכאל" contains כאל, so a
+// transfer to him was stored as a payment to that card, and stayed out of the
+// list and the totals. Only links with exactly that signature are removed — the
+// brand is in the text but not as a word, and nothing else ties the row to the
+// card. A link the user set by hand is never touched.
+function migrateFalseCardLinks_v1() {
+  if (localStorage.getItem('migration_false_card_links_v1') === '1') return
+  invalidateCcLumpDetectCache()
+  const det = _getCcLumpDetect()
+  const byId = new Map(det.ccAccPatterns.map(a => [a.id, a]))
+  const names = new Map(getAccounts().map(a => [a.id, ((a.name || '') + ' ' + (a.institution || '')).toLowerCase()]))
+  const txs = getTransactions()
+  let changed = 0
+  for (const t of txs) {
+    const card = byId.get(t.ccPaymentForAccountId)
+    if (!card || t.ccLinkManual || t.type === 'transfer') continue
+    const text = ((t.vendor || '') + ' ' + (t.description || '')).toLowerCase()
+    if (ccResolveCardFromText(text, det) !== null) continue
+    if (!det.keywords.some(k => text.includes(k) && names.get(card.id).includes(k))) continue
+    delete t.ccPaymentForAccountId
+    changed++
+  }
+  if (changed > 0) DB.set('finTransactions', txs)
+  localStorage.setItem('migration_false_card_links_v1', '1')
+}
+
+// Reads again the bit/paybox names the old detector damaged ("מיכ כהן" for
+// מיכאל כהן). The original text is still in `description`, so most of them come
+// back; what has no description is listed in the settings for the user to fix
+// (renderNamesToCheck). A row is touched only when its stored name really is
+// what was left of the one read now, and a vendor the user typed stays.
+function migrateBitNames_v1() {
+  if (localStorage.getItem('migration_bit_names_v1') === '1') return
+  const txs = getTransactions()
+  const renamed = new Map()
+  let changed = 0
+  for (const t of txs) {
+    const old = t.detectedRecipient
+    if (!t.detectedProvider || !old || !t.description) continue
+    const name = bitPayeeName(t.description)
+    if (name === old || !isCutFrom(old, name)) continue
+    setBitPayee(t, name, renamed)
+    changed++
+  }
+  if (changed > 0) {
+    DB.set('finTransactions', txs)
+    renamed.forEach((to, from) => to.forEach(name => carryVendorRename(from, name)))
+  }
+  localStorage.setItem('migration_bit_names_v1', '1')
+}
+
+// Gives a bit/paybox row its payee's real name, in every field that shows it.
+// `renamed` collects vendor → new names, for carryVendorRename.
+function setBitPayee(t, name, renamed) {
+  const from = `${t.detectedProvider} ${t.detectedRecipient}`, to = `${t.detectedProvider} ${name}`
+  if (t.vendor === from) {
+    t.vendor = to
+    if (!renamed.has(from)) renamed.set(from, new Set())
+    renamed.get(from).add(to)
+  }
+  if (t.notes) t.notes = t.notes.split(' · ').map(s => s === `נמען: ${t.detectedRecipient}` ? `נמען: ${name}` : s).join(' · ')
+  t.detectedRecipient = name
+}
+
 // ===== MIGRATION ORDER =====
 // Every one-time migration, in the order it runs, with the day it was first
 // released. The flag says this device's data has been through it; the date
@@ -1604,6 +1669,8 @@ const MIGRATIONS = [
   ['migration_cat_icons_svg_v1',                  '2026-05-25', () => migrateCategoryIconsToSvg_v1()],
   ['migration_cat_icon_rename_v1',                '2026-07-28', () => migrateRenamedCatIcons_v1()],
   ['migration_relink_cc_lumps_v1',                '2026-09-14', () => migrateRelinkCcLumps_v1()],
+  ['migration_false_card_links_v1',               '2026-12-24', () => migrateFalseCardLinks_v1()],
+  ['migration_bit_names_v1',                      '2026-12-24', () => migrateBitNames_v1()],
 ]
 
 function runMigrations() {

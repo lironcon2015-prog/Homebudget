@@ -1267,6 +1267,48 @@ function resolveVendor(rawVendor, amount, day) {
   return rawVendor
 }
 
+// A vendor's raw name changed on its transactions. Everything that finds it by
+// that text has to follow, or the rename quietly undoes the user's work: united
+// names, category rules, recurring settings. The old name keeps its entries —
+// rows whose name could not be repaired still carry it.
+function carryVendorRename(oldName, newName) {
+  const was = String(oldName).toLowerCase(), now = String(newName).toLowerCase()
+  if (!was || !now || was === now) return
+  const hits = (p, text) => { const n = String(p || '').toLowerCase().trim(); return !!n && text.includes(n) }
+  const oldKey = normalizeVendorForAutocat(resolveVendor(oldName)), newKey = normalizeVendorForAutocat(newName)
+
+  const aliases = getVendorAliases()
+  const follow = aliases.filter(a => (a.patterns || []).some(p => hits(p, was)) && !a.patterns.some(p => hits(p, now)))
+  if (follow.length) { follow.forEach(a => a.patterns.push(String(newName))); saveVendorAliases(aliases) }
+
+  const rules = getCategoryRules()
+  const rule = rules.find(r => hits(r.pattern, was))
+  if (rule && !rules.some(r => hits(r.pattern, now))) {
+    rules.splice(rules.indexOf(rule) + 1, 0, { ...rule, id: genId(), pattern: String(newName) })
+    saveCategoryRules(rules)
+  }
+
+  // Everything below is keyed by the name AFTER uniting. A united vendor still
+  // resolves to the same display name, so its keys did not move.
+  if (normalizeVendorForAutocat(resolveVendor(newName)) === oldKey) return
+  const pairs = ['', 'mflag:', 'installment:'].map(p => [p + oldKey, p + newKey])
+  for (const store of ['finRecurringHidden', 'finRecurringIgnoreOutliers']) {
+    const list = DB.get(store, [])
+    const add = pairs.filter(([o, n]) => list.includes(o) && !list.includes(n)).map(([, n]) => n)
+    if (add.length) DB.set(store, [...list, ...add])
+  }
+  for (const store of ['finRecurringAmountOverride', 'finRecurringCadenceOverride']) {
+    const map = DB.get(store, {})
+    const add = pairs.filter(([o, n]) => o in map && !(n in map))
+    if (add.length) { add.forEach(([o, n]) => { map[n] = map[o] }); DB.set(store, map) }
+  }
+  const groups = DB.get('finManualRecurringGroups', [])
+  const grown = groups.filter(g => (g.vendorKeys || []).includes(oldKey) && !g.vendorKeys.includes(newKey))
+  if (grown.length) { grown.forEach(g => g.vendorKeys.push(newKey)); DB.set('finManualRecurringGroups', groups) }
+  const hiddenTop = DB.get('finHiddenTopVendors', [])
+  if (hiddenTop.includes(oldName) && !hiddenTop.includes(newName)) DB.set('finHiddenTopVendors', [...hiddenTop, newName])
+}
+
 // Robust numeric parse: accepts strings with whitespace, thousands separators
 // (comma), or stray non-numeric chars. Returns null on empty / unparseable so
 // callers can distinguish "user left blank" from "user typed 0".

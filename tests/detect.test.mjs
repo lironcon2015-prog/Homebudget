@@ -28,6 +28,24 @@ test('detectBitPayboxRecipient extracts payee, excludes ביטוח', () => {
   assert.equal(p.provider, 'פייבוקס')
 })
 
+// Connecting words used to be removed as letters, wherever they stood.
+test('a payee name is kept whole', () => {
+  const name = text => d.detectBitPayboxRecipient('BIT', text)?.recipient
+  const cases = {
+    'העברה בביט אל מיכאל כהן': 'מיכאל כהן', 'העברת ביט דניאל לוי': 'דניאל לוי', 'ביט משה ביטון': 'משה ביטון',
+    'העברה אלי גבאי': 'אלי גבאי', 'תשלום דנה בר אל': 'דנה בר אל', 'זיכוי מאת ישראל ישראלי': 'ישראל ישראלי',
+    'העברה ל דנה': 'דנה', 'העברה לאה כהן': 'לאה כהן', "חיוב ג'וני אלון": "ג'וני אלון",
+    'פיי בוקס רפאל': 'רפאל', 'תשלום 2 מתוך 6 אלעד': 'אלעד', 'DANA COHEN': 'Dana Cohen',
+  }
+  for (const [text, want] of Object.entries(cases)) assert.equal(name(text), want, text)
+  for (const text of ['העברה', 'ביט', 'העברה בביט אל', '054-1234567']) assert.equal(name(text), undefined, text)
+})
+
+test('a cut name is recognised by its pieces, a whole one is not', () => {
+  for (const n of ['מיכ כהן', 'ישר ישראלי', 'משה ון', 'י גבאי', 'נתנ', 'רפ לוי', 'דנה כס']) assert.equal(d.looksCutName(n), true, n)
+  for (const n of ['מיכאל כהן', 'דני לוי', 'משה ביטון', 'אלון', 'פיליפ כהן', 'דנה', "ג'וני", 'Dana Cohen']) assert.equal(d.looksCutName(n), false, n)
+})
+
 test('enrichDetectedFields rewrites bit vendor and is idempotent', () => {
   const t = { vendor: 'BIT', description: 'העברה ביט אל דנה כהן' }
   const e1 = d.enrichDetectedFields(t)

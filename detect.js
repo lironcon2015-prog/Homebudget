@@ -93,30 +93,56 @@ function detectBitPayboxRecipient(vendor, description) {
   if (_PAYBOX_PATTERNS.some(p => p.test(all))) provider = 'פייבוקס'
   else if (_BIT_PATTERNS.some(p => p.test(all))) provider = 'ביט'
   if (!provider) return null
-  // Strip the provider word + connective stop-words from description; what
-  // remains is the payee name. Description is preferred over vendor because
-  // the vendor cell on a bit/paybox CC line is almost always just "BIT" /
-  // "PAYBOX". Installment markers ("תשלום X מתוך Y") and CC-bill
-  // boilerplate are stripped too so they don't leak into the recipient.
-  let raw = _stripDiacritics(d || v)
-  raw = raw
+  // Description is preferred over vendor because the vendor cell on a bit/paybox
+  // CC line is almost always just "BIT" / "PAYBOX".
+  const recipient = bitPayeeName(d || v)
+  // Drop very short or numeric-only leftovers — they're not a real name.
+  if (recipient.length < 2) return null
+  return { provider, recipient }
+}
+
+// The words around the payee on a bit/paybox line. Dropped as WHOLE words:
+// removing the letters wherever they appeared cut אל out of מיכאל and ביט out of
+// ביטון, and the damaged name became the merchant's name.
+// A single letter is a preposition standing alone ("ל דנה"); glued to a name
+// ("לאה") it is part of it.
+const _BP_NOISE = /^(?:bit|paybox|[בלמהו]?(?:ביט|פייבוקס|העבר(?:ה|ת|תי|ות)?|תשלום|זיכוי|חיוב)|ל?מקבל|מאת|לטובת|מתוך|[למבה])$/i
+
+// What is left of a bit/paybox line once everything but the payee is gone.
+function bitPayeeName(text) {
+  const words = _stripDiacritics(String(text || ''))
+    // Installment markers and CC-bill boilerplate must not leak into the name.
     .replace(/תשלום\s*\d+\s*(?:מתוך|מ-|\/|of)\s*\d+/gi, ' ')
     .replace(/\d+\s*מתוך\s*\d+/g, ' ')
-    .replace(/\b(bit|paybox)\b/gi, ' ')
-    .replace(/(פייבוקס|פיי\s*בוקס|ביט)/g, ' ')
-    .replace(/(העבר[התי]?|תשלום|זיכוי|חיוב|מקבל|למקבל|מאת|אל|לטובת|מתוך|הוראת\s*קבע)/g, ' ')
-    // Drop standalone single-letter Hebrew prepositions ("ל דנה" → "דנה").
-    // Only when space-flanked, so prefixes glued to a name ("לאה") survive.
-    .replace(/(?:^|\s)[למבה](?=\s)/g, ' ')
     .replace(/[^א-תA-Za-z\s'"]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  // Drop very short or numeric-only leftovers — they're not a real name.
-  if (!raw || raw.length < 2) return null
-  // Capitalize-ish: keep Hebrew as-is; latin words → title case.
-  raw = raw.split(' ').map(w => /[a-z]/i.test(w) ? (w[0].toUpperCase() + w.slice(1).toLowerCase()) : w).join(' ')
-  return { provider, recipient: raw }
+    .replace(/(^|\s)(?:פיי\s+בוקס|הוראת\s+קבע)(?=\s|$)/g, ' ')
+    .split(/\s+/).filter(Boolean)
+  const name = []
+  words.forEach((w, i) => {
+    if (_BP_NOISE.test(w.replace(/^['"]+|['"]+$/g, ''))) return
+    // "אל דנה" is "to Dana", but in "דנה בר אל" it is her surname.
+    const prev = name[name.length - 1]
+    if (w === 'אל' && !(prev && (i === words.length - 1 || /^(?:בר|בן|בת)$/.test(prev)))) return
+    // Hebrew as it is; Latin in title case.
+    name.push(/[a-z]/i.test(w) ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w)
+  })
+  return name.join(' ')
 }
+
+// Is `rest` what remains of `name` after letters were cut out of it?
+function isCutFrom(rest, name) {
+  const letters = String(rest).replace(/\s/g, '')
+  let i = 0
+  for (const c of String(name)) if (c === letters[i]) i++
+  return letters.length > 0 && i === letters.length
+}
+
+// Does this look like what the old detector left of a name? These are pieces that
+// are never a name of their own: מיכ(אל), ישר(אל), (אל)ון, (ביט)ון, י from אלי.
+// דניאל became דני, which can't be told apart — only the original text can.
+const _CUT_NAME = new RegExp('(?:^|\\s)(?:י|ון|עד|רפ|בז|ישר|שמו|גברי|עמנו|יחי|יהו|מוג|יאור|ינור|מליח'
+  + '|כס(?:נדרה?|יי|י)?|[ךםןףץ][א-ת]*|[א-ת]+[כמנצ])(?=\\s|$)')
+function looksCutName(name) { return _CUT_NAME.test(String(name || '')) }
 
 // Mutates a copy of `t` with whatever the detectors find. Idempotent — if the
 // vendor was already rewritten on a previous pass (because the input was a
