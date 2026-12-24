@@ -151,17 +151,15 @@ git checkout origin/main -- invest/dist invest/version.json
   מודל וסיבתו במקום "כל המודלים עמוסים". טסטים: `tests/gemini.test.mjs`.
 
 ### Cache invalidation
-יש caches עם TTL 500ms ב-`core.js`: `_plAcctIdsCache`, `_savingsCatCache`, `_capitalIncomeCatCache`, `_vendorAliasIdx`. אחרי שינוי מקור (חשבונות/קטגוריות/aliases) חובה לקרוא ל-`invalidate*Cache` המתאים, אחרת הטבלאות ב-UI מסתכנות בסטייל במשך חצי שנייה.
+יש caches עם TTL 500ms ב-`core.js` (חשבונות P&L, קטגוריות חיסכון והון, aliases, ועוד). אחרי כתיבה של חשבונות/קטגוריות/כללים/aliases חובה לקרוא ל-`invalidateAllCaches()`, אחרת הטבלאות ב-UI מסתכנות בסטייל במשך חצי שנייה.
 
 ### V2 design language (מאז 1.37.0)
-"מאט כהה · אקסנט אחד · מספרים קודם". שמות הטוקנים ב-`style.css` לא השתנו — רק
-הערכים: משטחים אטומים (`--bg-surface:#0c0d11`, `--bg-elevated:#12131a`, בלי
-backdrop-blur על כרטיסים), אקסנט `#4f8bff→#8b5cf6` שמור ל-CTA ראשי ול-active
-בלבד, `--income:#2dd4a0`, `--expense:#fb6a86`, רדיוסים 14/22/24. ה-sidebar הוא
-rail אייקונים 96px בדסקטופ (`--sidebar-w`) שחוזר להיות drawer שורות ב-≤900px.
-`--bg-elev` הוא alias ל-`--bg-elevated`. `body` עם `tabular-nums` גלובלי.
-מודאלים: פאנל `--bg-elevated` אטום + overlay מטושטש. מסמכי העיצוב:
-`mockups/premium-v2-desktop.html` (כולל טאב "שפה") ו-`premium-v2-mobile.html`.
+"מאט כהה · אקסנט אחד · מספרים קודם". הטוקנים מוגדרים בראש `style.css`, לשני המראים: משטחים אטומים
+(`--bg-surface`, `--bg-elevated`, בלי blur ובלי הילות על כרטיסים), הגרדיאנט שמור ל-CTA הראשי ול-active
+בלבד, רדיוסים 14/22/24. ה-sidebar הוא rail אייקונים 96px בדסקטופ (`--sidebar-w`) שחוזר להיות drawer שורות
+ב-≤900px. `--bg-elev` הוא alias ל-`--bg-elevated`. `body` עם `tabular-nums` גלובלי. מודאלים: פאנל אטום +
+overlay מטושטש. **צבע חדש הוא טוקן לשני המראים, וטקסט עומד ב-4.5:1** — הכללים ב-`docs/dev/ui.md`.
+מסמכי העיצוב: `mockups/premium-v2-desktop.html` (כולל טאב "שפה") ו-`premium-v2-mobile.html`.
 
 ### אין אימוג׳ים במערכת (מאז 1.44.0)
 **כלל מוחלט: לא מוסיפים אימוג׳י לשום פלט שהמשתמש רואה** — כפתורים, כותרות,
@@ -176,7 +174,7 @@ rail אייקונים 96px בדסקטופ (`--sidebar-w`) שחוזר להיות 
   יישאר רשימת **קטגוריות**. פלט: `<span class="ui-ic">` עם SVG מונוכרום 24×24
   שיורש `color`.
 - **חומרה = צבע, לא פיקטוגרמה** — `.sev-dot` + `.sev-high/med/low`.
-- **טיפוגרפיה נשארת:** `✕ › ‹ → ← ↗ ▲ ▼ ✓ ⇄ ⌘ ═ ─`. אלה תווי טקסט מונוכרומיים
+- **טיפוגרפיה נשארת:** `✕ › ‹ → ← ↗ ▲ ▼ ▾ ✓ ⇄ ⌘ ↻ ↺ ≠ − ═ ─`. אלה תווי טקסט מונוכרומיים
   שיורשים גופן וצבע, לא אימוג׳י.
 - **אייקונוגרפיה מותאמת לקהל שומר מסורת.** אין חזיר (חיסכון = `vault`, כספת)
   ואין צלב (רפואה = `stethoscope`). גם `pizza` נוקתה מנקודות שנקראות כפפרוני.
@@ -203,10 +201,17 @@ rail אייקונים 96px בדסקטופ (`--sidebar-w`) שחוזר להיות 
 כל ה-modals פועלים לפי `.open` (לא `.show`). כך גם `#sidebar`/`#sidebarOverlay`.
 
 ### Idx→key map עבור onclick עם עברית
-משתנים שמכילים עברית/סימני פיסוק (`vendor`, `recurring.key`) לא שורדים inline `onclick="..."` — ה-escape נשבר. הדפוס: `_recKeyMap`/`_topVendorMap` ממפים `'k0','v0',...` למפתח האמיתי; ה-onclick מעביר את ה-idx הבטוח ופונקציית wrapper מחפשת במפה.
+משתנים שמכילים עברית/סימני פיסוק (`vendor`, `recurring.key`) לא שורדים inline `onclick="..."` — ה-escape נשבר. הדפוס: הרשימה שצוירה נשמרת במשתנה (`_recList`, `_topVendorMap`), ה-onclick מעביר מספר שורה, והפונקציה מוצאת לפיו את המפתח האמיתי.
 
 ### מיגרציות
-כל מיגרציה מסומנת ב-flag של localStorage (`migration_*`). רצה פעם אחת בהפעלה ואז מדלגת. למחיקה ידנית לבדיקה — DevTools → Application → LocalStorage.
+כל מיגרציה היא שורה בטבלה `MIGRATIONS` ב-`app.js` ומסומנת ב-flag של localStorage (`migration_*`). רצה פעם אחת בהפעלה ואז מדלגת, ורצה שוב אחרי שחזור של גיבוי שלא עבר אותה (`docs/dev/sync.md`). למחיקה ידנית לבדיקה — DevTools → Application → LocalStorage.
+
+### סכום, תאריך, ביטול — הכללים שנוגעים בכל קוד מסך (מאז 1.55.0)
+- סכום מוצג רק דרך `formatCurrency`/`formatCurrencyPlain`, ונקרא מהמשתמש רק דרך `parseAmountValue`. לא מדביקים סימן מבחוץ.
+- תאריך וחודש מוקלדים בשדות עם מסכה, בלי `type="date"`/`type="month"`/`type="number"` לסכומים.
+- שינוי בנתונים עטוף ב-`undoable(keys, change)`, והטוסט מציע "בטל".
+- אחסון חדש של נתוני משתמש נכנס ל-`BACKUP_FIELDS`, אחרת הוא אובד בגיבוי ובסנכרון.
+- פנייה ניטרלית, כפתור הוא שם פעולה, בלי אנגלית. הפירוט והרכיבים המשותפים: `docs/dev/ui.md`.
 
 ## עקרונות לפי אזור — לקרוא לפני שינוי באזור
 
@@ -222,8 +227,11 @@ rail אייקונים 96px בדסקטופ (`--sidebar-w`) שחוזר להיות 
 
 | הסעיפים | הקובץ | בעיקר כשנוגעים ב- |
 |---|---|---|
-| החזרים הם זרם שלישי (refunds) · Cross-account mirror pattern · Category flags · אחוז חיסכון אמיתי · Analysis scope ≠ Dashboard scope · נטרול קטגוריות בניתוח · יתרה מחודש קודם · רצועת המדדים בלוח הבקרה · דוח התזרים · התאמת יתרה | `docs/dev/calculations.md` | `core.js`, `dashboard.js`, `analysis.js`, `budget.js`, `reports.js` — כל חישוב של הכנסה, הוצאה, יתרה או חיסכון |
+| החזרים הם זרם שלישי (refunds) · Cross-account mirror pattern · Category flags · מדדי התקופה · השוואה לתקופה אחרת · Analysis scope ≠ Dashboard scope · נטרול קטגוריות בניתוח · יתרה מחודש קודם · תקציב ומה נחשב חריגה · רצועת המדדים בלוח הבקרה · דוח התזרים · התאמת יתרה | `docs/dev/calculations.md` | `core.js`, `dashboard.js`, `analysis.js`, `budget.js`, `reports.js` — כל חישוב של הכנסה, הוצאה, יתרה או חיסכון |
 | Import = reconciliation · פורמט מדד התשלומים · תשלומים — מחזור החיוב · שיוך ידני לחודש (`monthOverride`) · date מול billingMonth · כשאין מזהה בדוח · `txmExplain` · תבניות קיימות · זיהוי חשבון מהדוח | `docs/dev/import.md` | `import.js`, `source.js`, `txmatch.js`, `detect.js`, `transactions.js`, `templates.js`, `getTxEffectiveMonth` |
+| הרשימה, הסכום, המועד הבא, מתי הופסק | `docs/dev/recurring.md` | `recurring.js`, `getAllRecurring`, `recurringMonthlyTotals`, `tests/recurring.test.mjs` |
+| סנכרון Drive · מה נשמר בגיבוי · שחזור · מיגרציות · שני חלונות פתוחים | `docs/dev/sync.md` | `drive.js`, `backupLocal.js`, `BACKUP_FIELDS`, `applyBackupData`, `MIGRATIONS` |
+| סכומים ותאריכים · ניסוח · ביטול פעולה · ניווט · חלונות ומקלדת · צבע · נייד | `docs/dev/ui.md` | כל מסך: `ui.js`, `uikit.js`, `palette.js`, `mobile/`, `style.css`, `index.html` |
 | עסקאות חשודות | `docs/dev/anomalies.md` | `anomalies.js`, `tests/anomalies.test.mjs` |
 | Property documents · חיפוש מסמכים · שיוך מסמך לתשלום · תשלומים ומשכנתא | `docs/dev/property-docs.md` | `propertyDocs.js`, `property.js`, `drive.js` |
 | דוחות — שתי ספריות SheetJS · PDF — כותרת | `docs/dev/reports.md` | `reports.js`, ייצוא Excel ו-PDF |

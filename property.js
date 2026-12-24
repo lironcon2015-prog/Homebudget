@@ -932,7 +932,7 @@ async function importPropertyXlsx(file) {
     if (!mapped.length) { toast('לא נמצאו תשלומים בקובץ. צריך שורת כותרות עם "מועד" ו"סכום"', { type: 'error' }); return }
     const before = getPropertyPayments()
     const found = countOf(mapped.length, 'תשלום אחד', 'תשלומים')
-    if (before.length && !await confirmDialog(`לייבא ${found}? הם יחליפו את ${countOf(before.length, 'התשלום הקיים', 'התשלומים הקיימים')}.`, { danger: true, confirmText: 'ייבא' })) return
+    if (before.length && !await confirmDialog(`לייבא ${found}? הם יחליפו את ${countOf(before.length, 'התשלום הקיים', 'התשלומים הקיימים')}.`, { danger: true, confirmText: 'ייבוא' })) return
     // A row that was already here keeps its id: documents are linked to it.
     const rest = before.slice()
     for (const row of mapped) {
