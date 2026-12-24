@@ -94,7 +94,10 @@ function UK_refreshChartColors() {
 }
 
 // Re-render the current screen so charts/colours refresh after a theme change.
+// Redraws the open screen after a data or theme change. Not the import screen:
+// opening it starts a new import, and the review in progress would be lost.
 function UK_rerenderActiveScreen() {
+  if (_currentScreen === 'import') return
   if (typeof navigate === 'function' && typeof _currentScreen === 'string' && _currentScreen) {
     navigate(_currentScreen)
   }

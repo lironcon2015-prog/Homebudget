@@ -251,7 +251,7 @@ function refundBucketLineHTML(bucket, opts = {}) {
          title="החזרים בתקופה. אינם מקטינים את ההוצאות — ההוצאות מוצגות ברוטו. לחץ לפירוט">
       <div class="refund-bucket-head">
         <span class="refund-bucket-name">${uiIcon('undo', 15)} ${REFUND_BUCKET_NAME}</span>
-        <span class="refund-bucket-amt">−${formatCurrency(bucket.total)}</span>
+        <span class="refund-bucket-amt">${formatCurrency(-bucket.total)}</span>
       </div>
       <div class="refund-bucket-sub">${bucket.count} ${bucket.count === 1 ? 'פעולה' : 'פעולות'}${names ? ' · ' + escHtml(names) + more : ''}</div>
     </div>`

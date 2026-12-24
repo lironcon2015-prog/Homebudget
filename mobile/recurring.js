@@ -59,13 +59,12 @@ function M_renderRecurring() {
 
 function M_recRow(r, idx, isHidden) {
   const cls = r.smoothedMonthly > 0 ? 'pos' : 'neg'
-  const sign = r.smoothedMonthly > 0 ? '+' : ''
   let badges = ''
   if (r.source === 'manual-group') badges += '<span class="m-badge" title="קבוצה ידנית">ידנית</span>'
   else if (r.source === 'manual-flag') badges += '<span class="m-badge" title="סומן ידנית">ידנית</span>'
   if (r.installmentCurrent && r.installmentTotal) badges += `<span class="m-badge">${uiIcon('card', 11)} ${r.installmentCurrent}/${r.installmentTotal}</span>`
   const smoothNote = r.cadenceDays !== 30
-    ? ` · ${r.avgAmount > 0 ? '+' : ''}${formatCurrencyPlain(r.avgAmount)} ל${r.cadenceLabel}`
+    ? ` · ${formatCurrencyPlain(r.avgAmount, { sign: true })} ל${r.cadenceLabel}`
     : ''
   const avatar = (typeof UK_vendorAvatar === 'function') ? UK_vendorAvatar(r.vendor, { size: 42 }) : `<div class="tx-avatar">${uiIcon('refresh', 18)}</div>`
   return `<div class="m-tx-row ${isHidden ? 'm-rec-hidden' : ''}" data-idx="${idx}" onclick="openRecurringDrillByIdx('${idx}')">
@@ -74,7 +73,7 @@ function M_recRow(r, idx, isHidden) {
       <div class="m-tx-name">${escHtml(r.vendor)} ${badges}</div>
       <div class="m-tx-sub">${r.cadenceLabel} · הבא ${formatDate(r.nextExpected)}${smoothNote}</div>
     </div>
-    <div class="m-tx-amt ${cls}">${sign}${formatCurrency(r.smoothedMonthly)}</div>
+    <div class="m-tx-amt ${cls}">${formatCurrency(r.smoothedMonthly, { sign: true })}</div>
   </div>`
 }
 

@@ -121,8 +121,8 @@ function M_drawTxList() {
   const sum = document.getElementById('txSummary')
   if (sum) sum.innerHTML = `
     <div class="m-sum-chip"><span class="m-muted">${filtered.length} עסקאות</span></div>
-    <div class="m-sum-chip"><span class="pos">+${formatCurrency(totalInc)}</span></div>
-    <div class="m-sum-chip"><span class="neg">−${formatCurrency(totalExp)}</span></div>
+    <div class="m-sum-chip"><span class="pos">${formatCurrency(totalInc, { sign: true })}</span></div>
+    <div class="m-sum-chip"><span class="neg">${formatCurrency(-totalExp)}</span></div>
     <div class="m-sum-chip"><span class="${net >= 0 ? 'pos' : 'neg'}">נטו ${formatCurrency(net)}</span></div>`
 
   _renderTxSelectToolbar(filtered.length)
@@ -163,7 +163,6 @@ function M_txListRow(tx) {
   const isNonCounted = tx.type === 'transfer'
   const cls = isNonCounted ? 'm-muted' : (tx.type === 'refund' && tx.amount > 0) ? 'ref' : (tx.amount > 0 ? 'pos' : 'neg')
   const name = escHtml(resolveVendor(tx.vendor, tx.amount, getTxAliasDay(tx)) || tx.description || '—')
-  const sign = tx.amount > 0 ? '+' : ''
   const avatar = (typeof UK_vendorAvatar === 'function') ? UK_vendorAvatar(tx, { size: 42 }) : `<div class="tx-avatar">${uiIcon('file', 18)}</div>`
   return `<div class="m-tx-row" data-id="${tx.id}" onclick="openEditModal('${tx.id}')">
     ${checkbox}${avatar}
@@ -171,7 +170,7 @@ function M_txListRow(tx) {
       <div class="m-tx-name">${name} ${badges}</div>
       <div class="m-tx-sub" onclick="event.stopPropagation();openTxCategoryPicker('${tx.id}')">${formatDate(tx.date)} · ${cat ? escHtml(cat.name) + ' ▾' : '+ סווג'}</div>
     </div>
-    <div class="m-tx-amt ${cls}">${sign}${formatCurrency(tx.amount)}</div>
+    <div class="m-tx-amt ${cls}">${formatCurrency(tx.amount, { sign: true })}</div>
   </div>`
 }
 

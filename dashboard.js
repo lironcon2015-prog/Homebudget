@@ -52,8 +52,8 @@ function renderDashboard() {
   }
   if (hiddenSavings > 0 || capitalIncome > 0) {
     const parts = []
-    if (hiddenSavings > 0) parts.push(`+${formatCurrency(hiddenSavings)} חסכונות חבויים`)
-    if (capitalIncome > 0) parts.push(`−${formatCurrency(capitalIncome)} הכנסה הונית`)
+    if (hiddenSavings > 0) parts.push(`${formatCurrency(hiddenSavings, { sign: true })} חסכונות חבויים`)
+    if (capitalIncome > 0) parts.push(`${formatCurrency(-capitalIncome)} הכנסה הונית`)
     cards.push({
       label: 'חיסכון חבוי נטו',
       value: netHidden,
@@ -81,9 +81,7 @@ function renderDashboard() {
   }
   // Hero = net, as a wide band; every other metric is a tile on the rail below
   // (see .bento-rail — one auto-fit row, so the block height doesn't grow with
-  // the number of metrics). Color alone signals sign — no manual "+" prefix
-  // (positive=green is enough); Intl.NumberFormat already places "-" to the left
-  // of the digits for negatives, matching the tiles which use formatCurrency.
+  // the number of metrics). Color alone signals sign — no "+" on a positive net.
   const heroCard = cards[2] || cards[0]
   const otherCards = cards.filter(c => c !== heroCard)
   const trendPos = heroCard.value >= 0
@@ -187,8 +185,8 @@ function _renderNonLiquidFlows(period) {
             <div class="list-item-sub">${TYPE[r.acc.type]||r.acc.type}${r.acc.institution?' · '+escHtml(r.acc.institution):''}</div>
           </div>
           <div class="nonliquid-flow-nums">
-            <span class="income-color">+${formatCurrency(r.deposited)}</span>
-            <span class="expense-color">-${formatCurrency(r.withdrawn)}</span>
+            <span class="income-color">${formatCurrency(r.deposited, { sign: true })}</span>
+            <span class="expense-color">${formatCurrency(-r.withdrawn)}</span>
             <span style="font-weight:700;color:${r.net>=0?'var(--income)':'var(--expense)'}">${r.net>=0?'+':''}${formatCurrency(r.net)}</span>
           </div>
         </div>`).join('')}
@@ -247,7 +245,7 @@ function _renderMonthlyChart(all, period) {
       scales: {
         x: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 } },
              grid: { display: false }, border: { display: false } },
-        y: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 }, callback: v => '₪' + (v/1000).toFixed(0) + 'k' },
+        y: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 }, callback: formatAxisMoney },
              grid: { color: CHART_COLORS.grid }, border: { display: false } }
       }
     }

@@ -930,11 +930,11 @@ function renderRecurring() {
     <div class="recurring-summary">
       <div class="recurring-summary-card">
         <span class="recurring-summary-label">הוצאות קבועות (חודשי שקול)</span>
-        <span class="recurring-summary-val expense-color">-${formatCurrency(totals.expense)}</span>
+        <span class="recurring-summary-val expense-color">${formatCurrency(-totals.expense)}</span>
       </div>
       <div class="recurring-summary-card">
         <span class="recurring-summary-label">הכנסות קבועות (חודשי שקול)</span>
-        <span class="recurring-summary-val income-color">+${formatCurrency(totals.income)}</span>
+        <span class="recurring-summary-val income-color">${formatCurrency(totals.income, { sign: true })}</span>
       </div>
       <div class="recurring-summary-card">
         <span class="recurring-summary-label">נטו חודשי שקול</span>
@@ -1261,7 +1261,7 @@ function _renderDrillModal() {
     tileBg: heroCat ? heroCat.color + '22' : 'rgba(79,139,255,.13)',
     name: escHtml(vendor),
     meta: `${curEntry.cadenceLabel || ''}${curEntry.nextExpected ? ' · הבא ' + formatDate(curEntry.nextExpected) : ''}${curEntry.occurrences ? ' · ' + curEntry.occurrences + ' מופעים' : ''}`,
-    amountHtml: `${curEntry.smoothedMonthly > 0 ? '+' : ''}${formatCurrency(curEntry.smoothedMonthly || 0)}<small style="font-size:.7rem;color:var(--text-muted);font-weight:500">/ח׳</small>`,
+    amountHtml: `${formatCurrency(curEntry.smoothedMonthly || 0, { sign: true })}<small style="font-size:.7rem;color:var(--text-muted);font-weight:500">/ח׳</small>`,
     amountCls: curEntry.smoothedMonthly > 0 ? 'income-color' : 'expense-color',
   }) : ''
 

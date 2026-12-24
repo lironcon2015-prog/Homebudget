@@ -128,7 +128,7 @@ function M_dashChart(all, period) {
       plugins: { legend: { labels: { color: CHART_COLORS.muted, font: { family: CHART_COLORS.font, size: 10 }, boxWidth: 10, padding: 12 } } },
       scales: {
         x: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 10 } }, grid: { display: false }, border: { display: false } },
-        y: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 10 }, callback: v => '₪' + (v / 1000).toFixed(0) + 'k' }, grid: { color: CHART_COLORS.grid }, border: { display: false } }
+        y: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 10 }, callback: formatAxisMoney }, grid: { color: CHART_COLORS.grid }, border: { display: false } }
       }
     }
   })
@@ -190,8 +190,8 @@ function M_dashNonLiquid(period) {
       <div class="m-acct-row">
         <div><div class="m-acct-name">${escHtml(r.acc.name)}</div><div class="m-muted">${TYPE[r.acc.type] || r.acc.type}</div></div>
         <div class="m-flow-nums">
-          <span class="pos">+${formatCurrency(r.deposited)}</span>
-          <span class="neg">−${formatCurrency(r.withdrawn)}</span>
+          <span class="pos">${formatCurrency(r.deposited, { sign: true })}</span>
+          <span class="neg">${formatCurrency(-r.withdrawn)}</span>
         </div>
       </div>`).join('')}</div>`
 }
@@ -217,7 +217,6 @@ function M_txRow(tx, opts = {}) {
   const isNonCounted = tx.type === 'transfer'
   const cls = isNonCounted ? 'm-muted' : (tx.type === 'refund' && tx.amount > 0) ? 'ref' : (tx.amount > 0 ? 'pos' : 'neg')
   const name = escHtml(resolveVendor(tx.vendor, tx.amount, getTxAliasDay(tx)) || tx.description || '—')
-  const sign = tx.amount > 0 ? '+' : ''
   const avatar = (typeof UK_vendorAvatar === 'function') ? UK_vendorAvatar(tx, { size: 40 })
     : `<div class="tx-avatar">${catIconHTML(cat, 18) || uiIcon('file', 18)}</div>`
   return `<div class="m-tx-row" data-id="${tx.id}" onclick="openEditModal('${tx.id}')">
@@ -226,6 +225,6 @@ function M_txRow(tx, opts = {}) {
       <div class="m-tx-name">${name}</div>
       <div class="m-tx-sub">${formatDate(tx.date)} · ${cat ? escHtml(cat.name) : 'לא מסווג'}</div>
     </div>
-    <div class="m-tx-amt ${cls}">${sign}${formatCurrency(tx.amount)}</div>
+    <div class="m-tx-amt ${cls}">${formatCurrency(tx.amount, { sign: true })}</div>
   </div>`
 }

@@ -696,7 +696,7 @@ function showImportReview() {
       <td>${formatDate(t.date)}${t.chargeDate && t.chargeDate !== t.date
         ? `<div style="font-size:.7rem;color:var(--text-muted)">חיוב: ${formatDate(t.chargeDate)}</div>` : ''}</td>
       <td style="font-weight:500">${escHtml(t.vendor)}${hint}</td>
-      <td style="font-weight:700;color:${t.amount > 0 ? 'var(--income)' : 'var(--expense)'}">${t.amount > 0 ? '+' : ''}${formatCurrency(t.amount)}</td>
+      <td style="font-weight:700;color:${t.amount > 0 ? 'var(--income)' : 'var(--expense)'}">${formatCurrency(t.amount, { sign: true })}</td>
       <td>${cat ? `<span style="font-size:.8rem">${catIconHTML(cat)} ${escHtml(cat.name)}</span>` : '<span style="color:var(--text-muted);font-size:.8rem">—</span>'}</td>
       <td><span class="${badgeCls ? `type-badge ${badgeCls}` : ''}">${badge}</span></td>
       ${billingCell}
@@ -907,8 +907,8 @@ function _buildParseSummary() {
   return `
     <div class="parse-summary">
       ${tplBadge}
-      <span>סה"כ בדוח: <b class="cur">${Math.round(fileSum).toLocaleString('he-IL')}</b></span>
-      <span>לייבוא: <b style="color:var(--income)" class="cur">${Math.round(txs.filter(t => t._keep).reduce((s, t) => s + (t.amount || 0), 0)).toLocaleString('he-IL')}</b></span>
+      <span>סה"כ בדוח: <b>${formatCurrency(fileSum)}</b></span>
+      <span>לייבוא: <b>${formatCurrency(txs.filter(t => t._keep).reduce((s, t) => s + (t.amount || 0), 0))}</b></span>
       <span>טווח: ${dates[0] || '—'} → ${dates[dates.length - 1] || '—'}</span>
       <span style="color:var(--text-muted)">${scopeNote}${skippedNote}</span>
     </div>`

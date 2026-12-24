@@ -452,7 +452,7 @@ function _renderTrendChart(all, period) {
       plugins: { legend: { labels: { color: CHART_COLORS.muted, font: { family: CHART_COLORS.font, size: 11 }, boxWidth: 12, padding: 16 } } },
       scales: {
         x: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 } }, grid: { display: false }, border: { display: false } },
-        y: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 }, callback: v => '₪' + (v/1000).toFixed(0) + 'k' },
+        y: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 }, callback: formatAxisMoney },
              grid: { color: CHART_COLORS.grid }, border: { display: false } }
       }
     }
@@ -520,7 +520,7 @@ ${refRow}
       plugins: { legend: { labels: { color: CHART_COLORS.muted, font: { family: CHART_COLORS.font, size: 11 }, boxWidth: 12, padding: 16 } } },
       scales: {
         x: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 } }, grid: { display: false }, border: { display: false } },
-        y: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 }, callback: v => '₪' + (v/1000).toFixed(0) + 'k' },
+        y: { ticks: { color: CHART_COLORS.ticks, font: { family: CHART_COLORS.font, size: 11 }, callback: formatAxisMoney },
              grid: { color: CHART_COLORS.grid }, border: { display: false } }
       }
     }
@@ -549,7 +549,7 @@ function _renderCashFlowStatement(all, period, exclActive) {
     <div class="cf-row cf-income"><span>+ הכנסות</span><span>${formatCurrency(income)}</span></div>
     <div class="cf-row cf-expense"><span>− הוצאות</span><span>${formatCurrency(expense)}</span></div>
     ${refunds > 0 ? `<div class="cf-row cf-refund"><span>+ החזרים</span><span>${formatCurrency(refunds)}</span></div>` : ''}
-    <div class="cf-row cf-net"><span>תזרים תפעולי נטו</span><span>${netOp >= 0 ? '+' : ''}${formatCurrency(netOp)}</span></div>
+    <div class="cf-row cf-net"><span>תזרים תפעולי נטו</span><span>${formatCurrency(netOp, { sign: true })}</span></div>
     <div class="cf-row cf-total"><span>יתרת עו"ש/מזומן סוגרת (${formatDate(period.end)})</span><span>${formatCurrency(endBal)}</span></div>
     ${exclActive ? '<p class="cf-note">תזרים מזומנים מוצג ללא נטרול — היתרות הן כסף שבאמת יצא ונכנס.</p>' : ''}
   `

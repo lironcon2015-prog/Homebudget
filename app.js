@@ -48,15 +48,30 @@ const DB = {
 }
 
 // ===== UTILS =====
-function formatCurrencyPlain(n) {
-  return new Intl.NumberFormat('he-IL', { style: 'currency', currency: 'ILS', minimumFractionDigits: 2 }).format(n)
+// Money is written one way on every screen: sign, ₪, number — "−₪398.43". The
+// he-IL currency format puts the minus on the far side ("398.43-"). The LRM keeps
+// the sign where it is written, also where there is no markup to do it (chart
+// tooltips, toasts). `sign: true` adds a plus to positive amounts; never glue a
+// sign on from outside, it lands on the wrong side.
+const _moneyFmt = new Intl.NumberFormat('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+function formatCurrencyPlain(n, { sign = false } = {}) {
+  const num = Number(n) || 0
+  const abs = _moneyFmt.format(Math.abs(num))
+  const mark = !/[1-9]/.test(abs) ? '' : num < 0 ? '−' : sign ? '+' : ''
+  return (mark ? '\u200E' + mark : '') + '₪' + abs
 }
 // HTML display variant — wraps the amount in .cur so privacy mode can blur every
 // figure from one CSS rule. Use formatCurrencyPlain() for NON-HTML contexts
 // (chart tooltips, title attributes, toasts, AI prompt strings, CSV).
-function formatCurrency(n) {
-  return `<span class="cur">${formatCurrencyPlain(n)}</span>`
+function formatCurrency(n, opts) {
+  return `<span class="cur">${formatCurrencyPlain(n, opts)}</span>`
 }
+// Whole shekels for chart axes, where "₪0k" said nothing.
+function formatAxisMoney(v) {
+  return (v < 0 ? '\u200E−' : '') + '₪' + Math.round(Math.abs(v)).toLocaleString('he-IL')
+}
+// "עסקה אחת" / "3 עסקאות" — Hebrew has no "1 עסקאות".
+function countOf(n, one, many) { return n === 1 ? one : `${Number(n).toLocaleString('he-IL')} ${many}` }
 function formatDate(str) {
   if (!str) return ''
   const [y, m, d] = str.split('-')
@@ -562,7 +577,7 @@ function openEditModal(id) {
   if (!tx) {
     const accs = getAccounts()
     tx = {
-      id: genId(), accountId: accs[0]?.id || '', date: new Date().toISOString().slice(0,10),
+      id: genId(), accountId: accs[0]?.id || '', date: _iso(new Date()),
       amount: 0, vendor: '', description: '', type: 'expense', categoryId: '', notes: '', createdAt: Date.now(),
     }
   }
@@ -572,22 +587,26 @@ function openEditModal(id) {
   const accs = getAccounts()
   const catOptions = cats.map(c => `<option value="${c.id}" ${tx.categoryId === c.id ? 'selected' : ''}>${catIconText(c)} ${escHtml(c.name)}</option>`).join('')
   const accOptions = accs.map(a => `<option value="${a.id}" ${tx.accountId === a.id ? 'selected' : ''}>${escHtml(a.name)}</option>`).join('')
-  const typeOptions = ['income','expense','transfer','refund'].map(tp => {
+  // The type decides the sign, so what the form shows is what the totals count.
+  // An "expense" stored with a plus was counted as income all along — the form
+  // opens on what it really is, and says so.
+  const type = _signedType(tx)
+  const typeOptions = ['expense','income','transfer','refund'].map(tp => {
     const lbl = { income:'הכנסה', expense:'הוצאה', transfer:'העברה', refund:'החזר' }[tp]
-    return `<option value="${tp}" ${tx.type===tp?'selected':''}>${lbl}</option>`
+    return `<option value="${tp}" ${type===tp?'selected':''}>${lbl}</option>`
   }).join('')
   // destination account for transfers (excluding source)
   const destAccOptions = accs.filter(a => a.id !== tx.accountId).map(a =>
     `<option value="${a.id}" ${tx.transferAccountId === a.id ? 'selected' : ''}>${escHtml(a.name)}</option>`).join('')
 
-  const showDest = tx.type === 'transfer' ? 'block' : 'none'
+  const showDest = type === 'transfer' ? 'block' : 'none'
   // Aggregate CC payment picker. The lump is type='expense' BY DESIGN (a real
   // transfer wouldn't count in P&L), so it cannot be expressed through the
   // transfer destination — it needs a field of its own, on the expense form.
   const ccAccs = accs.filter(a => a.type === 'credit_card' && a.id !== tx.accountId)
   const ccOptions = ccAccs.map(a =>
     `<option value="${a.id}" ${tx.ccPaymentForAccountId === a.id ? 'selected' : ''}>${escHtml(a.name)}</option>`).join('')
-  const showCcLink = (ccAccs.length > 0 && tx.type === 'expense') ? 'block' : 'none'
+  const showCcLink = _showsCcLink(type, tx.accountId) ? 'block' : 'none'
   // V2 hero header: category tile · vendor + meta · big colored amount.
   const heroEl = document.getElementById('editModalHero')
   if (heroEl) {
@@ -610,66 +629,102 @@ function openEditModal(id) {
   if (typeof _renderEditTxContext === 'function') _renderEditTxContext(tx, _editIsNew)
   document.getElementById('editModalTitle').textContent = _editIsNew ? 'עסקה חדשה' : 'עריכת עסקה'
   document.getElementById('editDeleteBtn').style.display = _editIsNew ? 'none' : 'inline-flex'
+  const hint = txt => `<div class="form-hint">${txt}</div>`
+  const grp = tx.recurringGroupId && typeof getManualRecurringGroups === 'function'
+    ? getManualRecurringGroups().find(g => g.id === tx.recurringGroupId) : null
+  const recurringRow = tx.recurringGroupId ? `
+      <div class="modal-row editm-note">
+        חלק מקבוצת קבועה: <strong>${escHtml(grp?.label || 'קבוצה ידנית')}</strong>
+        ${hint('התדירות והאיחוד נקבעים בקבוצה. כדי להוציא ממנה את העסקה, פרק את הקבוצה במסך הקבועות.')}
+        <input type="hidden" id="editRecurringFlag" value="${tx.recurringFlag || ''}">
+      </div>` : `
+      <div class="modal-row">
+        <label class="form-label" for="editRecurringFlag">סימון כקבוע</label>
+        <select id="editRecurringFlag">
+          ${[['', '— ללא —'], ['monthly', 'חודשי'], ['bimonthly', 'דו-חודשי'], ['quarterly', 'רבעוני']]
+            .map(([v, l]) => `<option value="${v}" ${(tx.recurringFlag || '') === v ? 'selected' : ''}>${l}</option>`).join('')}
+        </select>
+        ${hint('מעלה את העסקה, ואת שאר העסקאות מאותו ספק, למסך הקבועות גם כשהזיהוי האוטומטי לא תופס אותן.')}
+      </div>`
+  // Open by itself when it holds something the user set.
+  const moreOpen = tx.monthOverride || tx.oneOff || tx.recurringFlag || tx.recurringGroupId
   document.getElementById('editModalBody').innerHTML = `
-    <div class="modal-row"><label class="form-label">חשבון</label><select id="editAccount">${accOptions}</select></div>
-    <div class="modal-row"><label class="form-label">ספק</label><input id="editVendor" value="${escAttr(tx.vendor || '')}"></div>
-    <div class="modal-row"><label class="form-label">תאריך</label><input id="editDate" type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" value="${_isoToDmy(tx.date)}" oninput="_onDateMaskInput(this)"></div>
-    <div class="modal-row"><label class="form-label">שייך לחודש</label><input id="editMonthOverride" type="month" value="${escAttr(tx.monthOverride || '')}">
-      <div style="font-size:.72rem;color:var(--text-muted);margin-top:.3rem">ריק = לפי התאריך. למשל משכורת שהוקדמה ל-30 לחודש — בחר את החודש שאליו היא שייכת. התאריך והיתרה בחשבון לא משתנים.</div>
+    <div class="editm-row2">
+      <div class="modal-row"><label class="form-label" for="editType">סוג</label><select id="editType" onchange="_onEditTypeChange()">${typeOptions}</select></div>
+      <div class="modal-row"><label class="form-label" for="editAmount">סכום (₪)</label><input id="editAmount" type="text" inputmode="decimal" dir="ltr" autocomplete="off" value="${tx.amount ? Math.abs(tx.amount) : ''}" placeholder="0.00"></div>
     </div>
-    <div class="modal-row"><label class="form-label">סכום (חיובי=הכנסה)</label><input id="editAmount" type="number" step="0.01" value="${tx.amount}"></div>
-    <div class="modal-row"><label class="form-label">סוג</label><select id="editType" onchange="_onEditTypeChange()">${typeOptions}</select></div>
-    <div class="modal-row" id="editDestRow" style="display:${showDest}"><label class="form-label">חשבון יעד (להעברה)</label><select id="editDestAccount"><option value="">—</option>${destAccOptions}</select></div>
-    ${ccAccs.length === 0 ? '' : `<div class="modal-row" id="editCcLinkRow" style="display:${showCcLink}">
-      <label class="form-label">תשלום מרוכז לכרטיס</label>
-      <select id="editCcLink"><option value="">— לא מקושר —</option>${ccOptions}</select>
-      <div style="font-size:.72rem;color:var(--text-muted);margin-top:.3rem">השורה נשארת הוצאה שנספרת, ונשמטת מרשימת העסקאות ומפירוט הקטגוריות כשלכרטיס יש פירוט עסקאות משלו — כדי שאותו כסף לא ייספר פעמיים.</div>
-    </div>`}
-    <div class="modal-row"><label class="form-label">קטגוריה</label><select id="editCategory"><option value="">ללא קטגוריה</option>${catOptions}</select>${
-      tx.categoryId && tx.categorySource ? `<div style="font-size:.72rem;color:var(--text-muted);margin-top:.3rem">מקור הסיווג: ${categorySourceLabel(tx.categorySource) || escHtml(tx.categorySource)}</div>` : ''
-    }</div>
-    <div class="modal-row" id="editRefundRow" style="display:${tx.type==='refund'?'block':'none'}">
+    ${type !== tx.type ? `<div class="modal-row editm-note">העסקה נשמרה בעבר כ"${TX_TYPE_LABELS[tx.type] || tx.type}" עם ${tx.amount > 0 ? 'פלוס' : 'מינוס'}, ולכן נספרה כ${TX_TYPE_LABELS[type]}. בדוק שהסוג נכון ושמור.</div>` : ''}
+    <div id="editDestRow" class="editm-row2" style="display:${showDest === 'none' ? 'none' : ''}">
+      <div class="modal-row"><label class="form-label" for="editTransferDir">כיוון</label><select id="editTransferDir">
+        <option value="out" ${tx.amount > 0 ? '' : 'selected'}>יוצא מהחשבון</option>
+        <option value="in" ${tx.amount > 0 ? 'selected' : ''}>נכנס לחשבון</option></select></div>
+      <div class="modal-row"><label class="form-label" for="editDestAccount">החשבון בצד השני</label><select id="editDestAccount"><option value="">—</option>${destAccOptions}</select></div>
+    </div>
+    <div class="modal-row"><label class="form-label" for="editVendor">ספק</label><input id="editVendor" value="${escAttr(tx.vendor || '')}"></div>
+    <div class="modal-row"><label class="form-label" for="editCategory">קטגוריה</label><select id="editCategory"><option value="">ללא קטגוריה</option>${catOptions}</select>
+      <div class="editm-cat-foot">
+        <span>${tx.categoryId && tx.categorySource ? `מקור הסיווג: ${escHtml(categorySourceLabel(tx.categorySource) || tx.categorySource)}` : ''}</span>
+        <button type="button" class="link-btn" onclick="applyCategoryToAllSimilar()">החל על כל העסקאות של הספק</button>
+      </div>
+    </div>
+    <div class="modal-row" id="editRefundRow" style="display:${type === 'refund' ? 'block' : 'none'}">
       <label class="form-label">החזר עבור הוצאה</label>
       <div id="editRefundLink">${_refundLinkRowHTML()}</div>
     </div>
-    <div class="modal-row" style="margin-top:-.5rem"><button type="button" class="btn-ghost" style="font-size:.85rem;padding:.45rem .8rem" onclick="applyCategoryToAllSimilar()">החל קטגוריה על כל העסקאות עם אותו ספק (קדימה ואחורה)</button></div>
-    <div class="modal-row">
-      <label style="display:flex;align-items:center;gap:.5rem;cursor:pointer;font-size:.9rem">
-        <input type="checkbox" id="editOneOff" ${tx.oneOff ? 'checked' : ''} style="width:auto;margin:0">
-        <span>סיווג חד-פעמי — אל תחיל על עסקאות דומות (ביט/פייבוקס וכו')</span>
-      </label>
-      <div style="font-size:.72rem;color:var(--text-muted);margin-top:.3rem">הקטגוריה ושם הספק יחולו על העסקה הזו בלבד — בלי הפצה לעסקאות אחרות ובלי שהזיהוי האוטומטי ילמד מהן.</div>
+    <div class="editm-row2">
+      <div class="modal-row"><label class="form-label" for="editDate">תאריך</label><input id="editDate" type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" value="${_isoToDmy(tx.date)}" oninput="_onDateMaskInput(this)"></div>
+      <div class="modal-row"><label class="form-label" for="editAccount">חשבון</label><select id="editAccount" onchange="_onEditTypeChange()">${accOptions}</select></div>
     </div>
-    ${tx.recurringGroupId ? (() => {
-      const grp = (typeof getManualRecurringGroups === 'function') ? getManualRecurringGroups().find(g => g.id === tx.recurringGroupId) : null
-      const label = grp?.label || 'קבוצה ידנית'
-      return `<div class="modal-row" style="background:var(--bg-elevated);padding:.6rem .8rem;border-radius:8px;font-size:.85rem">
-        חלק מקבוצת קבועה: <strong>${escHtml(label)}</strong>
-        <div style="font-size:.72rem;color:var(--text-muted);margin-top:.3rem">הקבוצה אחראית על ה-cadence והאיחוד במסך הקבועות. כדי להוציא את העסקה — פרק את הקבוצה במסך הקבועות.</div>
-        <input type="hidden" id="editRecurringFlag" value="${tx.recurringFlag || ''}">
-      </div>`
-    })() : `
-    <div class="modal-row">
-      <label class="form-label">סימון כקבוע</label>
-      <select id="editRecurringFlag">
-        <option value=""           ${!tx.recurringFlag ? 'selected' : ''}>— ללא —</option>
-        <option value="monthly"    ${tx.recurringFlag==='monthly'   ?'selected':''}>חודשי</option>
-        <option value="bimonthly"  ${tx.recurringFlag==='bimonthly' ?'selected':''}>דו-חודשי</option>
-        <option value="quarterly"  ${tx.recurringFlag==='quarterly' ?'selected':''}>רבעוני</option>
-      </select>
-      <div style="font-size:.72rem;color:var(--text-muted);margin-top:.3rem">סימון מעלה את העסקה (ואת שאר העסקאות מאותו ספק) למסך ההוצאות/הכנסות הקבועות גם כשהזיהוי האוטומטי לא תופס אותן.</div>
+    ${ccAccs.length === 0 ? '' : `<div class="modal-row" id="editCcLinkRow" style="display:${showCcLink}">
+      <label class="form-label" for="editCcLink">תשלום מרוכז לכרטיס</label>
+      <select id="editCcLink"><option value="">— לא מקושר —</option>${ccOptions}</select>
+      ${hint('השורה נשארת הוצאה שנספרת, ונשמטת מהרשימה ומפירוט הקטגוריות כשיש פירוט עסקאות לאותו חיוב — כדי שאותו כסף לא ייספר פעמיים.')}
     </div>`}
-    <div class="modal-row"><label class="form-label">הערות</label><input id="editNotes" value="${escAttr(tx.notes || '')}"></div>
+    <div class="modal-row"><label class="form-label" for="editNotes">הערות</label><input id="editNotes" value="${escAttr(tx.notes || '')}"></div>
+    <details class="editm-more" ${moreOpen ? 'open' : ''}><summary>עוד אפשרויות</summary>
+      <div class="modal-row"><label class="form-label" for="editMonthOverride">שייך לחודש</label><input id="editMonthOverride" type="month" value="${escAttr(tx.monthOverride || '')}">
+        ${hint('ריק = לפי התאריך. למשל משכורת שהוקדמה ל-30 בחודש: בחר את החודש שאליו היא שייכת. התאריך והיתרה בחשבון לא משתנים.')}
+      </div>
+      <div class="modal-row">
+        <label class="editm-check"><input type="checkbox" id="editOneOff" ${tx.oneOff ? 'checked' : ''}><span>סיווג חד-פעמי, בלי להחיל על עסקאות דומות</span></label>
+        ${hint('לתשלומים בביט ובפייבוקס, למשל: הקטגוריה חלה על העסקה הזו בלבד, והזיהוי האוטומטי לא לומד ממנה.')}
+      </div>
+      ${recurringRow}
+    </details>
   `
   document.getElementById('editModal').classList.add('open')
 }
+const TX_TYPE_LABELS = { income: 'הכנסה', expense: 'הוצאה', transfer: 'העברה', refund: 'החזר' }
+
+// The type a stored row is COUNTED as (core.js goes by the sign).
+function _signedType(tx) {
+  if (tx.type === 'transfer' || !tx.amount) return tx.type
+  if (tx.amount > 0) return tx.type === 'expense' ? 'income' : tx.type
+  return 'expense'
+}
+
+// The amount as it will be stored: the form takes a plain number, and the type
+// gives it its sign. null when there is no number in the field.
+function _editFormAmount(type) {
+  const typed = parseAmountValue(document.getElementById('editAmount')?.value)
+  if (typed === null) return null
+  const abs = Math.abs(typed)
+  const out = type === 'expense' || (type === 'transfer' && document.getElementById('editTransferDir')?.value !== 'in')
+  return out && abs ? -abs : abs
+}
+
+// A card's bill is paid from the bank, so only a bank or cash row can be one.
+function _showsCcLink(type, accountId) {
+  return type === 'expense' && PL_ACCOUNT_TYPES.has(getAccounts().find(a => a.id === accountId)?.type)
+}
+
 function _onEditTypeChange() {
   const tp = document.getElementById('editType').value
-  document.getElementById('editDestRow').style.display = tp === 'transfer' ? 'block' : 'none'
+  document.getElementById('editDestRow').style.display = tp === 'transfer' ? '' : 'none'
   const rr = document.getElementById('editRefundRow')
   if (rr) rr.style.display = tp === 'refund' ? 'block' : 'none'
   const cc = document.getElementById('editCcLinkRow')
-  if (cc) cc.style.display = tp === 'expense' ? 'block' : 'none'
+  if (cc) cc.style.display = _showsCcLink(tp, document.getElementById('editAccount').value) ? 'block' : 'none'
   // Marking the row as a refund is the moment the suggestion is worth having.
   if (tp === 'refund') _refreshRefundLinkRow()
 }
@@ -731,12 +786,12 @@ function unlinkRefund() { _editRefundForTxId = null; _refreshRefundLinkRow() }
 // number. Falls back to the stored row for fields the form doesn't carry.
 function _refundDraftTx() {
   const stored = getTransactions().find(t => t.id === _editId) || {}
-  const amtRaw = parseFloat(document.getElementById('editAmount')?.value)
+  const typed = document.getElementById('editAmount') ? _editFormAmount('refund') : null
   const vendor = document.getElementById('editVendor')?.value
   const dateRaw = document.getElementById('editDate')?.value
   return {
     id: _editId,
-    amount: isNaN(amtRaw) ? (stored.amount || 0) : amtRaw,
+    amount: typed === null ? (stored.amount || 0) : typed,
     vendor: vendor !== undefined && vendor !== null ? vendor : (stored.vendor || ''),
     date: (dateRaw ? _dmyToIso(dateRaw) : '') || stored.date || '',
     categoryId: document.getElementById('editCategory')?.value || stored.categoryId || '',
@@ -856,21 +911,25 @@ function saveEditModal() {
   if (!_editId) return
   const vendorEl = document.getElementById('editVendor')
   const amountEl = document.getElementById('editAmount')
-  const newAmount = parseFloat(amountEl.value)
+  const dateEl = document.getElementById('editDate')
+  const newType = document.getElementById('editType').value
+  const newAmount = _editFormAmount(newType)
+  const newDate = _dmyToIso(dateEl.value)
+  const txs = getTransactions()
   let invalid = false
   if (!vendorEl.value.trim()) { markInvalid(vendorEl, 'שדה חובה'); invalid = true }
-  if (isNaN(newAmount)) { markInvalid(amountEl, 'הזן סכום'); invalid = true }
+  // Zero is only let through on a row that already was zero.
+  if (newAmount === null || (newAmount === 0 && txs.find(t => t.id === _editId)?.amount !== 0)) { markInvalid(amountEl, 'הזן סכום'); invalid = true }
+  if (!newDate) { markInvalid(dateEl, 'תאריך לא תקין'); invalid = true }
   if (invalid) { toast('יש להשלים את השדות המסומנים', { type: 'error' }); return }
-  const txs = getTransactions()
-  const newType = document.getElementById('editType').value
   const destId = document.getElementById('editDestAccount').value
   const newRecurringFlag = document.getElementById('editRecurringFlag')?.value || ''
   if (_editIsNew) {
     const fresh = {
       id: _editId,
       accountId: document.getElementById('editAccount').value,
-      date: _dmyToIso(document.getElementById('editDate').value) || _iso(new Date()),
-      amount: isNaN(newAmount) ? 0 : newAmount,
+      date: newDate,
+      amount: newAmount,
       vendor: document.getElementById('editVendor').value,
       description: '',
       type: newType,
@@ -889,8 +948,8 @@ function saveEditModal() {
     const _prevCatId = txs[idx].categoryId
     txs[idx].accountId  = document.getElementById('editAccount').value
     txs[idx].vendor     = document.getElementById('editVendor').value
-    txs[idx].date       = _dmyToIso(document.getElementById('editDate').value) || txs[idx].date
-    if (!isNaN(newAmount)) txs[idx].amount = newAmount
+    txs[idx].date       = newDate
+    txs[idx].amount     = newAmount
     txs[idx].type       = newType
     txs[idx].categoryId = document.getElementById('editCategory').value
     if (txs[idx].categoryId !== _prevCatId) {
@@ -946,9 +1005,9 @@ function saveEditModal() {
     propagated = propagateCategoryToSimilar(txs, edited.vendor, edited.categoryId, edited.id)
   }
 
-  DB.set('finTransactions', txs)
+  if (!DB.set('finTransactions', txs)) return
   closeEditModal()
-  renderTransactions()
+  UK_rerenderActiveScreen()
   if (propagated > 0) showPropagateToast(propagated)
 }
 
@@ -1006,7 +1065,7 @@ async function applyCategoryToAllSimilar() {
 }
 
 function showPropagateToast(n) {
-  toast(`סווגו ${n} עסקאות דומות אוטומטית`, { type: 'success' })
+  toast(n === 1 ? 'עסקה דומה אחת סווגה אוטומטית' : `${n} עסקאות דומות סווגו אוטומטית`, { type: 'success' })
 }
 
 function addManualTransaction() {
@@ -1020,7 +1079,7 @@ async function deleteFromModal() {
   const snapshot = getTransactions().find(t => t.id === deletedId)
   DB.set('finTransactions', getTransactions().filter(t => t.id !== deletedId))
   closeEditModal()
-  renderTransactions()
+  UK_rerenderActiveScreen()
   toast('העסקה נמחקה', {
     type: 'success',
     action: snapshot ? {
@@ -1028,8 +1087,7 @@ async function deleteFromModal() {
       onClick: () => {
         const cur = getTransactions()
         if (!cur.some(t => t.id === deletedId)) { cur.push(snapshot); DB.set('finTransactions', cur) }
-        renderTransactions()
-        if (typeof renderDashboard === 'function') renderDashboard()
+        UK_rerenderActiveScreen()
       },
     } : null,
   })

@@ -1,13 +1,10 @@
 let _txPage = 0
 const TX_PAGE_SIZE = 40
 
-function _richAmount(dispAmt) {
-  const sign = dispAmt > 0 ? '+' : (dispAmt < 0 ? '-' : '')
-  const abs = Math.abs(dispAmt)
-  const intPart = Math.floor(abs).toLocaleString('he-IL')
-  const cents = Math.round(abs * 100) % 100
-  const decPart = '.' + String(cents).padStart(2, '0')
-  return `<span class="cur">${sign}<span class="amt-sym">₪</span><span class="amt-int">${intPart}</span><span class="amt-dec">${decPart}</span></span>`
+// formatCurrency with the ₪ and the agorot a size down.
+function _richAmount(n) {
+  const [, sign, whole, dec] = formatCurrencyPlain(n, { sign: true }).match(/^\u200E?([−+]?)₪(.*)(\.\d\d)$/)
+  return `<span class="cur" dir="ltr">${sign}<span class="amt-sym">₪</span><span class="amt-int">${whole}</span><span class="amt-dec">${dec}</span></span>`
 }
 
 // Bulk-select mode: when on, each row gets a checkbox and a toolbar lets
@@ -264,16 +261,16 @@ function _drawTxTable() {
       const netCls = rt.net >= 0 ? 'net-pos' : 'net-neg'
       recurringInfo = `<span title="חודשי שקול של כל הקבועות הלא־מוסתרות"
         style="color:var(--text-muted)">קבועות חודשי:
-        <span class="income">+${formatCurrency(rt.income)}</span>
-        <span class="expense">-${formatCurrency(rt.expense)}</span>
+        <span class="income">${formatCurrency(rt.income, { sign: true })}</span>
+        <span class="expense">${formatCurrency(-rt.expense)}</span>
         <span class="${netCls}">${rt.net>=0?'+':''}${formatCurrency(rt.net)}</span></span>`
     }
   }
 
   document.getElementById('txSummary').innerHTML = `
     <span>${filtered.length} עסקאות</span>
-    <span class="income">+${formatCurrency(totalInc)}</span>
-    <span class="expense">-${formatCurrency(totalExp)}</span>
+    <span class="income">${formatCurrency(totalInc, { sign: true })}</span>
+    <span class="expense">${formatCurrency(-totalExp)}</span>
     <span class="${net>=0?'net-pos':'net-neg'}">נטו: ${formatCurrency(net)}</span>
     ${categoryBalanceInfo}
     ${runningBalanceInfo}
