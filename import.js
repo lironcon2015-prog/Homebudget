@@ -150,7 +150,7 @@ async function _openNextFile() {
   } catch (err) {
     if (run !== _importRun) return
     console.error('Import error:', err)
-    _importFail(err.message)
+    _importFail(errorText(err, 'הקובץ לא נקרא. כדאי להוריד אותו שוב מהבנק ולנסות שוב'))
   }
 }
 
@@ -449,7 +449,7 @@ async function readStatementWithAi(apiKey, source, onPart = () => {}) {
       })
       const answer = data.candidates?.[0]
       const all = (answer?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('')
-      if (!all.trim()) throw new Error(`ה-AI החזיר תשובה ריקה (${answer?.finishReason || 'בלי סיבה'}). כדאי לנסות שוב`)
+      if (!all.trim()) { console.warn('Empty answer:', answer?.finishReason); throw new Error('ה-AI החזיר תשובה ריקה. כדאי לנסות שוב') }
       got = parseAiRows(all)
       if (answer.finishReason === 'MAX_TOKENS') got.whole = false
     } catch (err) {

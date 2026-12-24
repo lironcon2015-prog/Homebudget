@@ -201,7 +201,7 @@ async function propDocHandleFiles(fileList, extra = {}) {
       added.push({ meta, blob })
     } catch (e) {
       _pdBusy--
-      toast(`שגיאה בשמירת "${f.name}": ` + (e.message || e), { type: 'error' })
+      toast(`"${f.name}" לא נשמר. ` + errorText(e), { type: 'error' })
     }
   }
   if (added.length) _pdCardOpen = true   // uploading is asking to see the list
@@ -1139,7 +1139,7 @@ function _gmailEnsureToken() {
         scope: GMAIL_DOC_SCOPE,
         callback: resp => {
           let ok = !resp.error
-          if (!ok) toast('ההתחברות ל-Gmail לא הצליחה (' + resp.error + ')', { type: 'error' })
+          if (!ok) toast(resp.error === 'access_denied' ? 'ההתחברות ל-Gmail לא אושרה' : 'ההתחברות ל-Gmail לא הצליחה', { type: 'error' })
           else if (!String(resp.scope || '').includes('gmail.readonly')) {
             // User approved the dialog but unchecked the Gmail checkbox.
             ok = false
@@ -1151,7 +1151,7 @@ function _gmailEnsureToken() {
     }
     _gmailResolve = resolve
     try { _gmailTokenClient.requestAccessToken() }
-    catch (e) { _gmailResolve = null; toast('ההתחברות ל-Gmail לא הצליחה (' + e.message + ')', { type: 'error' }); resolve(false) }
+    catch (e) { _gmailResolve = null; toast('ההתחברות ל-Gmail לא הצליחה. ' + errorText(e), { type: 'error' }); resolve(false) }
   })
 }
 
@@ -1175,7 +1175,8 @@ async function _gmailReq(url) {
       _gmailToken = null
       throw new Error('חסרה הרשאה לקרוא מיילים. לחיצה נוספת על "סריקת מייל" פותחת שוב את חלון האישור')
     }
-    throw new Error('Gmail API: HTTP ' + r.status + (detail ? ' — ' + detail : ''))
+    console.warn(`Gmail ${r.status}:`, detail)
+    throw new Error(`Gmail לא ענה (קוד ${r.status})`)
   }
   return r.json()
 }
@@ -1267,7 +1268,7 @@ async function propDocScanGmail() {
     }
     toast(imported ? `${countOf(imported, 'נוסף מסמך אחד', 'מסמכים נוספו')} ${fresh.length === 1 ? 'ממייל אחד' : `מ-${fresh.length} מיילים`}` : 'במיילים החדשים אין תמונות או קובצי PDF', { type: imported ? 'success' : 'info' })
   } catch (e) {
-    toast('סריקת המייל נעצרה. ' + (e.message || e), { type: 'error' })
+    toast('סריקת המייל נעצרה. ' + errorText(e), { type: 'error' })
   }
 }
 

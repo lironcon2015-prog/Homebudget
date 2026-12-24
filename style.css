@@ -194,14 +194,13 @@ html[data-privacy] :is(.budget-input, .money-input, .rec-row input):focus {
 .cp-trigger { display: flex; align-items: center; justify-content: center; gap: .5rem; width: 44px; height: 44px; margin-bottom: .2rem; padding: 0; border-radius: 14px; border: 1px solid var(--border-bright); background: var(--bg-elevated); color: var(--text-secondary); font-family: inherit; font-size: .85rem; cursor: pointer; transition: all .15s; }
 .cp-trigger:hover { background: var(--bg-hover); color: var(--text-primary); }
 .cp-trigger > span { display: none; }
-.cp-trigger kbd { display: none; }
+.cp-trigger kbd { display: none; font-family: monospace; font-size: .72rem; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 5px; padding: .05rem .35rem; }
 /* Drawer mode (≤900px) restores the full-width search trigger */
 @media (max-width: 900px) {
   .cp-trigger { width: 100%; height: auto; padding: .5rem .7rem; border-radius: 10px; justify-content: flex-start; }
   .cp-trigger > span { display: block; flex: 1; text-align: start; }
   .cp-trigger kbd { display: inline-block; }
 }
-.cp-trigger kbd { font-family: monospace; font-size: .72rem; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 5px; padding: .05rem .35rem; }
 
 /* Insights: inbox card, MoM chips, upcoming bills */
 .ins-inbox { display: flex; align-items: center; gap: .85rem; cursor: pointer; margin-bottom: 1.25rem; }
@@ -318,10 +317,6 @@ a { color: inherit; text-decoration: none; cursor: pointer; }
 
 /* ===== Skeleton loaders ===== */
 @keyframes skeleton-shimmer { 100% { transform: translateX(100%); } }
-
-/* Interactive table rows — touch/hover feedback */
-.vendor-row { transition: background .15s; }
-.vendor-row:hover { background: var(--bg-hover); }
 
 /* ===== Empty / first-run state ===== */
 .empty-state { display: flex; flex-direction: column; align-items: center; text-align: center; gap: .6rem; padding: 2.5rem 1.25rem; }
@@ -806,8 +801,7 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
 .rec-summary.is-ok { background: var(--income-bg); color: var(--income); }
 .rec-summary.is-gap { background: var(--expense-bg); color: var(--expense); }
 
-.list-item { display: flex; align-items: center; justify-content: space-between; padding: .9rem 1.1rem; background: rgba(var(--tint),0.03); border: var(--glass-border); border-radius: var(--radius); margin-bottom: .5rem; box-shadow: inset 0 1px 0 rgba(255,255,255,0.04); }
-.list-item { gap: 1rem; }
+.list-item { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .9rem 1.1rem; background: rgba(var(--tint),0.03); border: var(--glass-border); border-radius: var(--radius); margin-bottom: .5rem; box-shadow: inset 0 1px 0 rgba(255,255,255,0.04); }
 .list-item-name { font-weight: 600; }
 .list-item-sub { font-size: .78rem; color: var(--text-muted); margin-top: .15rem; }
 .cat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .5rem; }
@@ -1174,7 +1168,8 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
 .drill-stat-val { font-weight: 700; font-size: 1rem; font-variant-numeric: tabular-nums; }
 
 /* ===== Top vendors + vendor drill ===== */
-.vendor-row { display: flex; align-items: center; gap: .25rem; border-bottom: 1px solid var(--border); }
+.vendor-row { display: flex; align-items: center; gap: .25rem; border-bottom: 1px solid var(--border); transition: background .15s; }
+.vendor-row:hover { background: var(--bg-hover); }
 .vendor-row:last-child { border-bottom: 0; }
 .vendor-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: .75rem; padding: .55rem .25rem; background: none; border: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .vendor-text { flex: 1; min-width: 0; }

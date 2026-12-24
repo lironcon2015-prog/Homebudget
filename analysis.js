@@ -464,7 +464,7 @@ async function sendChat() {
     if (!turn.a) throw new Error('לא התקבלה תשובה')
   } catch (e) {
     turn.failed = true
-    turn.a = e.message
+    turn.a = errorText(e)
   }
   _renderChat()
 }

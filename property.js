@@ -944,7 +944,7 @@ async function importPropertyXlsx(file) {
     renderProperty()
     toast(`${mapped.length === 1 ? 'יובא' : 'יובאו'} ${found}`, { type: 'success', action: { label: 'בטל', onClick: undo } })
   } catch (err) {
-    toast('לא ניתן לקרוא את הקובץ: ' + err.message, { type: 'error' })
+    toast('הלוח לא יובא. ' + errorText(err, 'הקובץ לא נקרא'), { type: 'error' })
   }
 }
 

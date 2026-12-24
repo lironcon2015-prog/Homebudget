@@ -264,7 +264,7 @@ function openRefundBucketSheet() {
   const rows = bucket.rows.map(r => `
     <div class="refund-sheet-row" role="button" tabindex="0" onclick="_refundSheetGo('${r.catId}')">
       <span class="refund-sheet-cat">${escHtml(r.name)}</span>
-      <span class="refund-sheet-count">${r.count}</span>
+      <span class="refund-sheet-count">${countOf(r.count, 'עסקה אחת', 'עסקאות')}</span>
       <span class="refund-sheet-amt">${formatCurrency(r.total)}</span>
     </div>`).join('')
   UK_sheet({

@@ -163,7 +163,7 @@ ${[...vendors.values()].map(v => `- ${v}`).join('\n')}`
     if (!_applyCategories(byId, 'ai')) toast('לא נמצאה קטגוריה מתאימה לאף ספק', { type: 'info' })
   } catch (err) {
     console.error('Gemini categorize error:', err)
-    toast('הסיווג לא הושלם: ' + err.message, { type: 'error', duration: 6000 })
+    toast('הסיווג לא הושלם. ' + errorText(err), { type: 'error', duration: 6000 })
   } finally {
     btns.forEach(b => { b.disabled = false })
   }

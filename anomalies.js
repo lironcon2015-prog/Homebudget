@@ -622,7 +622,7 @@ ${lines}`
     if (!text) text = allParts.filter(p => !p.thought).map(p => p.text || '').join('')
     if (resultEl) resultEl.innerHTML = `<div class="anom-ai-result">${escHtml(text).replace(/\n/g, '<br>').replace(/(^|<br>)\s*(לא מוצדק|מוצדק|ייתכן)/g, '$1<b>$2</b>')}</div>`
   } catch (err) {
-    if (resultEl) resultEl.innerHTML = `<div class="anom-ai-error">הבדיקה עם AI לא הצליחה. ${escHtml(err.message)}</div>`
+    if (resultEl) resultEl.innerHTML = `<div class="anom-ai-error">הבדיקה עם AI לא הצליחה. ${escHtml(errorText(err))}</div>`
   }
 }
 

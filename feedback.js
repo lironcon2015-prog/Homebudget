@@ -51,7 +51,10 @@ async function createGithubIssue(item) {
     headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
     body: JSON.stringify({ title: (item.title || item.text || 'משוב').slice(0, 120), body, labels }),
   })
-  if (!res.ok) throw new Error('GitHub ' + res.status)
+  if (!res.ok) {
+    throw new Error(res.status === 401 ? 'המפתח לא תקין' : res.status === 403 || res.status === 404 ? 'המאגר לא נמצא, או שלמפתח אין הרשאה לפתוח בו דיווחים'
+      : `GitHub לא קיבל את הדיווח (קוד ${res.status})`)
+  }
   const data = await res.json()
   return { number: data.number, url: data.html_url }
 }
@@ -70,7 +73,7 @@ async function syncFeedbackItem(id) {
     const issue = await createGithubIssue(it)
     if (issue) { _markFeedbackSynced(id, issue); toast('נשלח ל-GitHub', { type: 'success' }); renderFeedbackList() }
   } catch (e) {
-    toast(`השליחה ל-GitHub נכשלה (${e.message})`, { type: 'error' })
+    toast(`לא נשלח ל-GitHub. ${errorText(e)}`, { type: 'error' })
   }
 }
 

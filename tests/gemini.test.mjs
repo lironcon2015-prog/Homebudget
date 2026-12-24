@@ -99,7 +99,7 @@ test('an unknown model name is skipped immediately, without retries', async () =
 
 test('a bad key fails fast instead of walking the whole cascade', async () => {
   const ctx = makeCtx([{ status: 403, body: { error: { status: 'PERMISSION_DENIED', message: 'API key not valid' } } }])
-  await assert.rejects(() => ctx.callGemini('k', {}), /API key not valid/)
+  await assert.rejects(() => ctx.callGemini('k', {}), /לא קיבל את המפתח/)
   assert.strictEqual(ctx._calls.length, 1, 'every model would answer the same')
 })
 
@@ -118,4 +118,35 @@ test('a cooldown never empties the cascade — benched models are retried last',
   ctx._calls.length = 0
   await assert.rejects(() => ctx.callGemini('k', {}))
   assert.strictEqual(ctx._calls[0], 'gemini-3.7-flash', 'the only model still gets tried')
+})
+
+test('a refusal is explained in Hebrew, with what to do', async () => {
+  const says = async (status, apiStatus, message) => {
+    const ctx = makeCtx([{ status, body: { error: { status: apiStatus, message } } }])
+    return ctx.callGemini('k', {}).then(() => '', e => e.message)
+  }
+  assert.match(await says(400, 'INVALID_ARGUMENT', 'API key not valid. Please pass a valid API key.'), /המפתח/)
+  assert.match(await says(403, 'PERMISSION_DENIED', 'Requests from referer are blocked.'), /המפתח/)
+  assert.match(await says(400, 'INVALID_ARGUMENT', 'The document has no pages.'), /מוגן בסיסמה/)
+  assert.match(await says(400, 'INVALID_ARGUMENT', 'Request payload size exceeds the limit: 20971520 bytes.'), /ארוכים מדי/)
+  assert.match(await says(400, 'FAILED_PRECONDITION', 'User location is not supported for the API use.'), /במדינה/)
+  assert.match(await says(418, '', ''), /קוד 418/)
+})
+
+test('without a connection nothing is tried and nothing is called overloaded', async () => {
+  const ctx = makeCtx([HIGH_DEMAND])
+  ctx.navigator.onLine = false
+  await assert.rejects(() => ctx.callGemini('k', {}), /אין חיבור לאינטרנט/)
+  assert.strictEqual(ctx._calls.length, 0)
+})
+
+test('errorText: our own words stay, the browser and the libraries are translated', () => {
+  const { errorText } = makeCtx([HIGH_DEMAND])
+  const named = (name, message) => Object.assign(new Error(message), { name })
+  assert.strictEqual(errorText(new Error('הקובץ ריק')), 'הקובץ ריק')
+  assert.match(errorText(named('NotReadableError', 'The requested file could not be read')), /נעול/)
+  assert.match(errorText(new Error('File is password-protected')), /מוגן בסיסמה/)
+  assert.match(errorText(new Error('ECMA-376 Encrypted file missing /Version')), /מוגן בסיסמה/)
+  assert.strictEqual(errorText(named('TypeError', 'Failed to fetch')), 'אין חיבור לאינטרנט')
+  assert.strictEqual(errorText(named('TypeError', 'x is not a function'), 'הקובץ לא נקרא'), 'הקובץ לא נקרא')
 })

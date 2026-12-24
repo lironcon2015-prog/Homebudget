@@ -158,6 +158,18 @@ const CATEGORY_SOURCE_LABELS = {
 }
 function categorySourceLabel(src) { return CATEGORY_SOURCE_LABELS[src] || '' }
 
+// What went wrong, for a person. The app's own messages are Hebrew already; the
+// browser, a library or a service answers in English, so the kind is named instead.
+function errorText(err, fallback = 'שגיאה לא צפויה. כדאי לנסות שוב') {
+  const name = err?.name || '', msg = String(err?.message || err || '')
+  if (/[א-ת]/.test(msg)) return msg
+  if (/NotReadable|NotFound/.test(name)) return 'הקובץ השתנה או נעול. צריך לסגור אותו אם הוא פתוח בתוכנה אחרת, ולבחור אותו שוב'
+  if (/password|encrypt/i.test(msg)) return 'הקובץ מוגן בסיסמה. צריך לשמור עותק שלו בלי סיסמה, ולבחור את העותק'
+  if (/Quota/.test(name)) return 'נגמר מקום האחסון בדפדפן'
+  if (name === 'TypeError' && /fetch|network|load failed/i.test(msg)) return 'אין חיבור לאינטרנט'
+  return fallback
+}
+
 function _rawHash(str) {
   let h = 0
   for (let i = 0; i < str.length; i++) h = (Math.imul(31, h) + str.charCodeAt(i)) | 0
@@ -192,6 +204,7 @@ function navigate(target, fromHash = false) {
   // browser keeps with the old address how far down that screen was.
   const hash = place ? `${screen}/${place}` : screen
   if (location.hash.slice(1) !== hash) location.hash = hash
+  document.title = `${SCREEN_NAMES[screen]} · כספים`
 
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'))
   document.querySelectorAll('.nav-link, .bnav-item').forEach(l => { l.classList.remove('active'); l.removeAttribute('aria-current') })
@@ -401,12 +414,24 @@ function _geminiModelOrder() {
   return hot.length ? [...hot, ...all.filter(m => !hot.includes(m))] : all
 }
 
+// Google explains itself in English; the full text goes to the console.
+function _geminiErrorText(httpStatus, apiStatus, msg = '') {
+  console.warn(`Gemini ${httpStatus}:`, msg)
+  if (_geminiIsModelFault(httpStatus, apiStatus)) return 'אין מודל בשם הזה'
+  if (_geminiIsTransient(httpStatus, apiStatus)) return httpStatus === 429 ? 'עומס, או שהמכסה של המפתח נגמרה' : 'עומס אצל Google'
+  if (httpStatus === 401 || httpStatus === 403 || /api[ _]key/i.test(msg)) return 'Gemini לא קיבל את המפתח. אפשר לבדוק אותו בהגדרות ← Gemini'
+  if (/location/i.test(msg)) return 'Gemini לא זמין במדינה שממנה מתחברים'
+  if (httpStatus === 413 || /payload|too large|exceeds|token count/i.test(msg)) return 'הקובץ או השאלה ארוכים מדי בשביל Gemini'
+  if (/no pages|document|image|mime|process/i.test(msg)) return 'Gemini לא הצליח לקרוא את הקובץ. אם הוא מוגן בסיסמה, צריך לשמור עותק שלו בלי סיסמה'
+  return `Gemini לא קיבל את הבקשה (קוד ${httpStatus})`
+}
+
 async function callGemini(apiKey, body) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('אין חיבור לאינטרנט')
   const models = _geminiModelOrder()
   const failures = []
   for (let mi = 0; mi < models.length; mi++) {
     const model = models[mi]
-    let lastError = ''
     for (let attempt = 1; attempt <= GEMINI_MAX_ATTEMPTS; attempt++) {
       let res = null, data = null
       try {
@@ -421,7 +446,7 @@ async function callGemini(apiKey, body) {
       } catch (e) {
         // A thrown fetch (offline, DNS, connection reset) used to escape the
         // loop and kill the cascade before the next model was ever tried.
-        lastError = e?.message || 'שגיאת רשת'
+        console.warn('Gemini request failed:', e)
       }
       if (res && res.ok && data) {
         _geminiCooldown.delete(model)
@@ -429,7 +454,6 @@ async function callGemini(apiKey, body) {
       }
       const httpStatus = res ? res.status : 0
       const apiStatus = data?.error?.status || ''
-      if (res) lastError = data?.error?.message || `שגיאת API (HTTP ${httpStatus})`
 
       if (_geminiIsModelFault(httpStatus, apiStatus)) {
         failures.push(`${model}: לא זמין (${httpStatus})`)
@@ -437,7 +461,7 @@ async function callGemini(apiKey, body) {
       }
       if (!_geminiIsTransient(httpStatus, apiStatus)) {
         // Bad key, bad request: every model in the list would answer the same.
-        throw new Error(lastError)
+        throw new Error(_geminiErrorText(httpStatus, apiStatus, data?.error?.message))
       }
       if (attempt < GEMINI_MAX_ATTEMPTS) {
         await _geminiSleep(GEMINI_RETRY_BASE_MS * Math.pow(2, attempt - 1) + Math.random() * 300)
@@ -446,13 +470,13 @@ async function callGemini(apiKey, body) {
       // Out of attempts on this model: bench it so the NEXT request doesn't
       // pay the same retries again, and fall through.
       _geminiCooldown.set(model, Date.now() + GEMINI_COOLDOWN_MS)
-      failures.push(`${model}: עומס (${httpStatus || 'רשת'})`)
+      failures.push(`${model}: ${httpStatus ? `עומס (${httpStatus})` : 'אין תגובה'}`)
       if (mi < models.length - 1 && typeof toast === 'function') {
-        toast(`${model} עמוס — ממשיך ל-${models[mi + 1]}`, { type: 'info' })
+        toast(`${model} ${httpStatus ? 'עמוס' : 'לא עונה'}, עובר ל-${models[mi + 1]}`, { type: 'info' })
       }
     }
   }
-  throw new Error(`כל המודלים נכשלו — ${failures.join(' · ')}`)
+  throw new Error(`אף מודל של Gemini לא ענה: ${failures.join(' · ')}. כדאי לנסות שוב בעוד כמה דקות`)
 }
 
 async function testGeminiModels(apiKey, promptText, modelsList) {
@@ -475,7 +499,7 @@ async function testGeminiModels(apiKey, promptText, modelsList) {
         const reply = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
         results.push({ model, ok: true, ms, reply })
       } else {
-        results.push({ model, ok: false, ms, error: data.error?.message || `HTTP ${res.status}` })
+        results.push({ model, ok: false, ms, error: _geminiErrorText(res.status, data.error?.status, data.error?.message) })
       }
     } catch (e) {
       results.push({ model, ok: false, ms: Math.round(performance.now() - startedAt), error: 'אין חיבור לשרת' })

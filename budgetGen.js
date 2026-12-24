@@ -405,7 +405,7 @@ ${JSON.stringify(snapshot)}`
     })
     _budgetGenAdvice = parsed.summary ? String(parsed.summary).trim() : ''
   } catch (e) {
-    toast('הייעוץ לא התקבל: ' + (e.message || e), { type: 'error', duration: 6000 })
+    toast('הייעוץ לא התקבל. ' + errorText(e), { type: 'error', duration: 6000 })
   }
   if (btn) { btn.disabled = false; btn.textContent = 'ייעוץ מ-Gemini' }
   _renderBudgetGenModal()
