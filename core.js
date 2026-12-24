@@ -573,6 +573,18 @@ function _onDateMaskInput(input) {
   input.value = out
 }
 
+// The same for a month, as mm/yyyy. On a computer, Firefox and Safari show
+// <input type=month> as a plain box that only takes "2027-01".
+function _myToIso(s) {
+  const m = String(s || '').trim().match(/^(\d{1,2})[\/\-.](\d{2}|\d{4})$/)
+  if (!m || +m[1] < 1 || +m[1] > 12) return ''
+  return `${m[2].length === 2 ? '20' + m[2] : m[2]}-${m[1].padStart(2, '0')}`
+}
+function _onMonthMaskInput(input) {
+  const digits = input.value.replace(/\D/g, '').slice(0, 6)
+  input.value = digits.length > 2 ? digits.slice(0, 2) + '/' + digits.slice(2) : digits
+}
+
 // =====
 function _startOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1) }
 
@@ -1174,9 +1186,10 @@ const DEFAULT_CATEGORY_RULES = [
                'ביטוח ישיר','חברה לביטוח','חב לביטוח','שומרה','clal'], categoryId: 'cat_insurance' },
   { patterns: ['ביטוח לאומי','מס הכנסה','רשות המסים','משרד התחבורה'], categoryId: 'cat_bills' },
   { patterns: ['ארומה','ארקפה','גרג','roladin*','רולדין','מקדונלד*','בורגר*','פיצה','דומינוס','kfc','wolt*','10bis*','tenbis*','ten bis','גולדה','starbucks*','bbb','japanika*','humus*'], categoryId: 'cat_rest' },
-  { patterns: ['עמלה','עמלת','עמלות','ריבית חובה','ריבית זכות','ניהול חשבון','דמי ניהול','דמי כרטיס','שורות','התראות','דמי שורה'], categoryId: 'cat_bank' },
+  { patterns: ['עמלה','עמלת','עמלות','ריבית חובה','ניהול חשבון','דמי ניהול','דמי כרטיס','שורות','התראות','דמי שורה'], categoryId: 'cat_bank' },
+  { patterns: ['ריבית זכות','זיכוי ריבית','ריבית פיקדון','ריבית על פיקדון','דיבידנד*'], categoryId: 'cat_invest' },
   { patterns: ['משכורת','שכר עבודה','תלוש שכר'], categoryId: 'cat_salary' },
-  { patterns: ['החזר מס','החזר מס הכנסה','החזר ממס הכנסה','מס הכנסה החזר','מס הכנסה זיכוי','זיכוי מס'], categoryId: 'cat_taxback' },
+  { patterns: ['החזר מס','החזר מס הכנסה','החזר ממס הכנסה','מס הכנסה החזר','מס הכנסה זיכוי','זיכוי מס','רשות המסים החזר','רשות המסים זיכוי','החזר מרשות המסים'], categoryId: 'cat_taxback' },
 ]
 
 // The built-in patterns as shown to the user, without the matching marks.

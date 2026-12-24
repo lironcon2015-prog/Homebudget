@@ -643,7 +643,7 @@ function navigateBudgetCatToTx(catId, monthKey) {
 function onBudgetScreenChange(input) {
   const [catId, type] = input.dataset.key.split('|'), monthKey = getBudgetScreenMonth()
   const text = input.value.trim(), val = text ? parseAmountValue(text) : 0
-  if (!Number.isFinite(val) || val < 0) toast('יש להזין סכום במספרים', { type: 'error' })
+  if (!Number.isFinite(val) || val < 0) toast('צריך סכום במספרים', { type: 'error' })
   else if (val === 0) deleteBudget(catId, monthKey)
   else setBudget(catId, monthKey, val, type)
   setTimeout(renderBudgetScreen)

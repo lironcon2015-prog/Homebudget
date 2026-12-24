@@ -63,7 +63,7 @@ function M_propPayCard(row) {
     eq > 0 ? `<span class="m-pp-chip" style="color:var(--income)">הון <span class="cur">${M_fmtK(eq)}</span></span>` : '',
     mo > 0 ? `<span class="m-pp-chip" style="color:var(--accent)">משכ׳ <span class="cur">${M_fmtK(mo)}</span></span>` : '',
     row.track ? `<span class="m-pp-chip">${PROPERTY_TRACKS[row.track]?.label || ''}</span>` : '',
-    docCount > 0 ? `<button type="button" class="m-pp-chip" aria-label="${countOf(docCount, 'מסמך אחד', 'מסמכים')}" onclick="event.stopPropagation();propDocShowForPayment('${row.id}')">${uiIcon('paperclip', 12)}${docCount}</button>` : '',
+    docCount > 0 ? `<button type="button" class="m-pp-chip" aria-label="מסמכים: ${docCount}" onclick="event.stopPropagation();propDocShowForPayment('${row.id}')">${uiIcon('paperclip', 12)}${docCount}</button>` : '',
     row.notes ? `<span class="m-pp-chip">${uiIcon('message', 12)}</span>` : '',
     mismatch ? `<span class="m-pp-chip neg">${uiIcon('alert', 11)} הון+משכ׳ ≠ שולם</span>` : '',
   ].filter(Boolean).join('')

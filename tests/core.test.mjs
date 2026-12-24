@@ -377,6 +377,14 @@ test('resolveVendor: substring match, amount/day filters, specificity ordering',
 })
 
 // ===== date helpers =====
+test('_myToIso reads a typed month and rejects one that does not exist', () => {
+  const c = core()
+  for (const [typed, iso] of [['01/2027', '2027-01'], ['1/27', '2027-01'], ['12.2026', '2026-12'], ['13/2026', ''], ['00/2026', ''], ['2026-12', ''], ['', ''], [undefined, '']]) assert.equal(c._myToIso(typed), iso, String(typed))
+  const input = { value: '012027' }
+  c._onMonthMaskInput(input)
+  assert.equal(input.value, '01/2027')
+})
+
 test('_dmyToIso validates real calendar dates', () => {
   const c = core()
   assert.equal(c._dmyToIso('15/07/2026'), '2026-07-15')
@@ -430,7 +438,10 @@ test('built-in rules still find the merchants they are for', () => {
     'NETFLIX.COM': 'cat_leisure', 'הוט מובייל': 'cat_bills', '019 מובייל': 'cat_bills', 'תשלום לשופרסל': 'cat_food',
     'מכבי שרותי בריאות': 'cat_health', 'מרכז רופאים': 'cat_health', 'מס הכנסה': 'cat_bills',
     // The refund outranks the authority it comes from.
-    'מס הכנסה החזר': 'cat_taxback', 'החזר מס הכנסה': 'cat_taxback',
+    'מס הכנסה החזר': 'cat_taxback', 'החזר מס הכנסה': 'cat_taxback', 'רשות המסים החזר מס': 'cat_taxback',
+    'רשות המסים': 'cat_bills',
+    // Interest the bank pays is income; the interest it charges is a bank fee.
+    'זיכוי ריבית זכות': 'cat_invest', 'ריבית זכות': 'cat_invest', 'ריבית חובה': 'cat_bank',
   }
   for (const [vendor, cat] of Object.entries(right)) assert.equal(c.matchVendorToCategory(vendor, ''), cat, vendor)
 })

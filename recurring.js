@@ -486,7 +486,7 @@ function _renderDrillModal() {
     : !members.has(t.id) ? 'סכום שונה, לא נספר'
     : t.recurringPeriodOverride ? `נספר ב-${formatMonth(t.recurringPeriodOverride)}` : 'נספר'
   const table = (list, editable) => `<div class="table-scroll"><table class="data-table">
-    <thead><tr><th>תאריך</th><th class="num">סכום</th>${editable ? '<th>בממוצע</th><th></th>' : ''}</tr></thead>
+    <thead><tr><th>תאריך</th><th class="num">סכום</th>${editable ? '<th>בממוצע</th><th><span class="sr-only">עריכה</span></th>' : ''}</tr></thead>
     <tbody>${list.map(t => `<tr>
       <td>${formatDate(_chargedOn(t))}${_isPlanRow(t) ? `<div class="rc-sub">תשלום ${t.installmentCurrent} מתוך ${t.installmentTotal}</div>` : ''}</td>
       <td class="num ${t.amount > 0 ? 'amount-inc' : 'amount-exp'}">${formatCurrency(t.amount, { sign: true })}</td>

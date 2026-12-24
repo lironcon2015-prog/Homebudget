@@ -97,7 +97,7 @@ html.m-ui .m-tx-card { padding: .35rem .65rem; }
 html.m-ui .m-section-head {
   display: flex; align-items: center; justify-content: space-between; margin: .25rem .15rem .6rem;
 }
-html.m-ui .m-section-head h3 { font-size: .98rem; font-weight: 700; margin: 0; }
+html.m-ui .m-section-head h2 { font-size: .98rem; font-weight: 700; margin: 0; }
 html.m-ui .m-section-head a { color: var(--accent); font-size: .82rem; font-weight: 600; }
 html.m-ui .m-muted { color: var(--text-muted); }
 html.m-ui .pos { color: var(--income); }

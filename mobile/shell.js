@@ -81,7 +81,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // Section header with optional trailing link/control.
 function M_sectionHead(title, rightHTML = '') {
-  return `<div class="m-section-head"><h3>${title}</h3>${rightHTML}</div>`
+  return `<div class="m-section-head"><h2>${title}</h2>${rightHTML}</div>`
 }
 
 // ===== PERIOD BAR =====

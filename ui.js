@@ -92,12 +92,12 @@ function confirmDialog(message, opts = {}) {
     ico.innerHTML = icon || uiIcon(danger ? 'trash' : 'alert', 24)
     box.appendChild(ico)
 
-    const h3 = document.createElement('h3')
-    h3.className = 'confirm2-title'
-    h3.innerHTML = moneyHTML(headline)
-    h3.id = 'confirmDlgTitle' + Date.now()
-    box.setAttribute('aria-labelledby', h3.id)
-    box.appendChild(h3)
+    const heading = document.createElement('h2')
+    heading.className = 'confirm2-title'
+    heading.innerHTML = moneyHTML(headline)
+    heading.id = 'confirmDlgTitle' + Date.now()
+    box.setAttribute('aria-labelledby', heading.id)
+    box.appendChild(heading)
 
     if (rest && rest.trim()) {
       const body = document.createElement('div')
@@ -162,15 +162,15 @@ function choiceDialog(message, { title = '', choices = [], cancelText = 'ביט�
     const ico = document.createElement('div')
     ico.className = 'confirm2-ico'
     ico.innerHTML = icon || uiIcon('alert', 24)
-    const h3 = document.createElement('h3')
-    h3.className = 'confirm2-title'
-    h3.id = 'choiceDlgTitle' + Date.now()
-    h3.innerHTML = moneyHTML(title)
-    box.setAttribute('aria-labelledby', h3.id)
+    const heading = document.createElement('h2')
+    heading.className = 'confirm2-title'
+    heading.id = 'choiceDlgTitle' + Date.now()
+    heading.innerHTML = moneyHTML(title)
+    box.setAttribute('aria-labelledby', heading.id)
     const body = document.createElement('div')
     body.className = 'confirm2-body'
     body.innerHTML = moneyHTML(message)
-    box.append(ico, h3, body)
+    box.append(ico, heading, body)
 
     const close = val => {
       document.removeEventListener('keydown', onKey)
@@ -321,7 +321,7 @@ function _returnFocus(el, closed = null) {
 
 // The windows that are written in index.html; the ones made here handle their own.
 document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('.modal-overlay').forEach(overlay => {
-  const box = overlay.querySelector('.modal-box'), title = box.querySelector('h3')
+  const box = overlay.querySelector('.modal-box'), title = box.querySelector('h2')
   box.tabIndex = -1
   box.setAttribute('role', 'dialog')
   box.setAttribute('aria-modal', 'true')
@@ -427,11 +427,11 @@ function promptDialog(message, opts = {}) {
     if (title) {
       const h = document.createElement('div')
       h.className = 'modal-header'
-      h.innerHTML = '<h3></h3>'
-      const h3 = h.querySelector('h3')
-      h3.innerHTML = moneyHTML(title)
-      h3.id = 'promptDlgTitle' + Date.now()
-      box.setAttribute('aria-labelledby', h3.id)
+      h.innerHTML = '<h2></h2>'
+      const heading = h.querySelector('h2')
+      heading.innerHTML = moneyHTML(title)
+      heading.id = 'promptDlgTitle' + Date.now()
+      box.setAttribute('aria-labelledby', heading.id)
       box.appendChild(h)
     }
 

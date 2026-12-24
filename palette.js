@@ -11,7 +11,7 @@ function CP_open() {
   const html = `
     <input id="cpInput" class="cp-input" placeholder="חיפוש עסקאות / ספקים / קטגוריות, או פעולה…" autocomplete="off" oninput="CP_render(this.value)" onkeydown="CP_onInputKey(event)">
     <div class="cp-results" id="cpResults"></div>`
-  _cpSheet = UK_sheet({ content: html, width: 'min(560px,96vw)', onClose: () => { _cpSheet = null } })
+  _cpSheet = UK_sheet({ label: 'חיפוש ומעבר מהיר', content: html, width: 'min(560px,96vw)', onClose: () => { _cpSheet = null } })
   _cpActive = 0
   CP_render('')
 }

@@ -211,12 +211,12 @@
           <select id="txFlowFilter" onchange="_onTxAdvChange()"></select>
         </div>
         <div class="tx-adv-group">
-          <label class="form-label" for="txAmountMin">סכום מ־ (₪)</label>
-          <input id="txAmountMin" type="number" step="0.01" min="0" placeholder="ללא" oninput="_onTxAdvChange()">
+          <label class="form-label" for="txAmountMin">מסכום (₪)</label>
+          <input id="txAmountMin" type="text" inputmode="decimal" autocomplete="off" placeholder="ללא" oninput="_onTxAdvChange()">
         </div>
         <div class="tx-adv-group">
-          <label class="form-label" for="txAmountMax">סכום עד (₪)</label>
-          <input id="txAmountMax" type="number" step="0.01" min="0" placeholder="ללא" oninput="_onTxAdvChange()">
+          <label class="form-label" for="txAmountMax">עד סכום (₪)</label>
+          <input id="txAmountMax" type="text" inputmode="decimal" autocomplete="off" placeholder="ללא" oninput="_onTxAdvChange()">
         </div>
         <div class="tx-adv-group tx-adv-checks">
           <label class="tx-adv-check"><input type="checkbox" id="txInstallmentFilter" onchange="_onTxAdvChange()"> רק עסקאות תשלומים</label>
@@ -305,7 +305,7 @@
         <div id="importDoneList" class="import-results"></div>
         <div style="display:flex;gap:.75rem;justify-content:center;margin-top:1.25rem">
           <button class="btn-ghost" onclick="resetImport()">ייבוא נוסף</button>
-          <button class="btn-primary" onclick="navigate('transactions')">צפה בעסקאות</button>
+          <button class="btn-primary" onclick="navigate('transactions')">לעסקאות</button>
         </div>
       </div>
 
@@ -676,7 +676,7 @@
 <div class="modal-overlay" id="editModal">
   <div class="modal-box" id="editModalBox">
     <div class="modal-header">
-      <h3 id="editModalTitle">עריכת עסקה</h3>
+      <h2 id="editModalTitle">עריכת עסקה</h2>
       <button class="modal-close" aria-label="סגירה" onclick="closeEditModal()">✕</button>
     </div>
     <div id="editModalHero"></div>
@@ -698,13 +698,13 @@
 <div class="modal-overlay" id="refundPickerModal" style="z-index:1300">
   <div class="modal-box" style="width:min(640px,96vw)">
     <div class="modal-header">
-      <h3>על איזו הוצאה ההחזר?</h3>
+      <h2>על איזו הוצאה ההחזר?</h2>
       <button class="modal-close" aria-label="סגירה" onclick="closeRefundPicker()">✕</button>
     </div>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.7rem">
-      <input id="refundPickSearch" placeholder="חיפוש לפי שם וסכום — למשל: שופרסל 250" oninput="renderRefundPickerList()" style="flex:1;min-width:11rem">
-      <select id="refundPickCat" onchange="renderRefundPickerList()" style="width:auto"><option value="">כל הקטגוריות</option></select>
-      <select id="refundPickPeriod" onchange="renderRefundPickerList()" style="width:auto">
+      <input id="refundPickSearch" aria-label="חיפוש הוצאה" placeholder="חיפוש לפי שם וסכום — למשל: שופרסל 250" oninput="renderRefundPickerList()" style="flex:1;min-width:11rem">
+      <select id="refundPickCat" aria-label="קטגוריה" onchange="renderRefundPickerList()" style="width:auto"><option value="">כל הקטגוריות</option></select>
+      <select id="refundPickPeriod" aria-label="תקופה לחיפוש" onchange="renderRefundPickerList()" style="width:auto">
         <option value="90">90 יום</option>
         <option value="180">180 יום</option>
         <option value="365">שנה</option>
@@ -719,7 +719,7 @@
 <div class="modal-overlay" id="catEditModal">
   <div class="modal-box" style="width:min(520px,95vw)">
     <div class="modal-header">
-      <h3 id="catEditTitle">עריכת קטגוריה</h3>
+      <h2 id="catEditTitle">עריכת קטגוריה</h2>
       <button class="modal-close" aria-label="סגירה" onclick="closeCatEditModal()">✕</button>
     </div>
     <div id="catEditBody"></div>
@@ -735,7 +735,7 @@
 <div class="modal-overlay" id="analysisExcludeModal">
   <div class="modal-box" style="max-width:560px">
     <div class="modal-header">
-      <h3>נטרול קטגוריות מהניתוח</h3>
+      <h2>נטרול קטגוריות מהניתוח</h2>
       <button class="modal-close" aria-label="סגירה" onclick="closeAnalysisExcludeModal()">✕</button>
     </div>
     <div id="analysisExcludeModalBody"></div>
@@ -750,7 +750,7 @@
 <div class="modal-overlay" id="vendorDrillModal">
   <div class="modal-box" style="max-width:860px">
     <div class="modal-header">
-      <h3 id="vendorDrillTitle">עסקאות ספק</h3>
+      <h2 id="vendorDrillTitle">עסקאות ספק</h2>
       <button class="modal-close" aria-label="סגירה" onclick="closeVendorDrill()">✕</button>
     </div>
     <div id="vendorDrillBody"></div>
@@ -764,7 +764,7 @@
 <div class="modal-overlay" id="recurringDrillModal">
   <div class="modal-box modal-box-mid">
     <div class="modal-header">
-      <h3 id="drillTitle"></h3>
+      <h2 id="drillTitle"></h2>
       <button class="modal-close" aria-label="סגירה" onclick="closeRecurringDrill()">✕</button>
     </div>
     <div id="drillBody"></div>
@@ -775,7 +775,7 @@
 <div class="modal-overlay" id="mortgagePaidModal">
   <div class="modal-box modal-box-wide">
     <div class="modal-header">
-      <h3>פירוט תשלומי משכנתא</h3>
+      <h2>פירוט תשלומי משכנתא</h2>
       <button class="modal-close" aria-label="סגירה" onclick="closeMortgagePaidModal()">✕</button>
     </div>
     <div id="mortgagePaidBody"></div>
@@ -788,7 +788,7 @@
 <div class="modal-overlay" id="autocatModal">
   <div class="modal-box" style="max-width:640px">
     <div class="modal-header">
-      <h3>לאיזו קטגוריה?</h3>
+      <h2>לאיזו קטגוריה?</h2>
       <button class="modal-close" aria-label="סגירה" onclick="closeAutocatModal()">✕</button>
     </div>
     <div id="autocatModalBody"></div>
@@ -803,7 +803,7 @@
 <div class="modal-overlay" id="tplWizardModal">
   <div class="modal-box" style="max-width:900px">
     <div class="modal-header">
-      <h3>קובץ במבנה חדש</h3>
+      <h2>קובץ במבנה חדש</h2>
       <button class="modal-close" aria-label="סגירה" onclick="cancelTplWizard()">✕</button>
     </div>
     <div id="tplWizardBody"></div>
@@ -821,7 +821,7 @@
 <div class="modal-overlay" id="budgetGenModal">
   <div class="modal-box modal-box-mid">
     <div class="modal-header">
-      <h3 id="budgetGenTitle">הצעת תקציב</h3>
+      <h2 id="budgetGenTitle">הצעת תקציב</h2>
       <button class="modal-close" aria-label="סגירה" onclick="closeBudgetGenModal()">✕</button>
     </div>
     <div id="budgetGenBody"></div>
@@ -839,7 +839,7 @@
 <div class="modal-overlay" id="budgetRowModal">
   <div class="modal-box modal-box-mid">
     <div class="modal-header">
-      <h3>העסקאות שנספרו בתקציב</h3>
+      <h2>העסקאות שנספרו בתקציב</h2>
       <button class="modal-close" aria-label="סגירה" onclick="closeBudgetRowModal()">✕</button>
     </div>
     <div id="budgetRowBody"></div>

@@ -666,7 +666,7 @@ function _anomRowHTML(a, idx) {
       </span>
       <span class="ins-anom-amt expense-color">${formatCurrency(Math.abs(a.amount))}</span>
     </button>
-    <button type="button" class="ins-anom-ok" aria-label="סימון ${escAttr(a.vendor)} כתקין" onclick="ANOM_dismissIdx('${idx}')">תקין</button>
+    <button type="button" class="ins-anom-ok" aria-label="תקין: ${escAttr(a.vendor)}" onclick="ANOM_dismissIdx('${idx}')">תקין</button>
   </div>`
 }
 

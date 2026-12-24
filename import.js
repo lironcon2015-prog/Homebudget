@@ -948,10 +948,10 @@ function showImportReview() {
     }
 
     const billingCell = showBillingMonth ? `<td>
-      <input type="month" value="${t._billingMonth || ''}"
+      <input type="text" inputmode="numeric" maxlength="7" placeholder="mm/yyyy" value="${formatMonth(t._billingMonth)}" aria-label="חודש חיוב של ${escAttr(t.vendor)}"
         title="חודש חיוב${t._billingProvenance === 'explicit' ? ' (מהדוח)' : ' (מחושב)'}"
         class="import-billing-month-input${t._billingProvenance === 'explicit' ? ' import-billing-month-overridden' : ''}"
-        onchange="_overrideBillingMonth(${i},this.value)">
+        oninput="_onMonthMaskInput(this)" onchange="_overrideBillingMonth(${i},this)">
     </td>` : ''
 
     return `
@@ -1077,9 +1077,9 @@ function _buildAccountBanner() {
       <span>${label}</span>
       <span style="display:flex;align-items:center;gap:.4rem">
         <label for="importBillMonth" style="font-size:.75rem;color:var(--text-muted);white-space:nowrap">החודש של כל הדוח:</label>
-        <input type="month" id="importBillMonth" class="import-billing-month-input" value="${scopeMonth || spread[spread.length - 1] || ''}"
+        <input type="text" inputmode="numeric" maxlength="7" placeholder="mm/yyyy" id="importBillMonth" class="import-billing-month-input" value="${formatMonth(scopeMonth || spread[spread.length - 1])}"
           title="כל שורות הדוח ישויכו לחודש הזה, חוץ מעסקאות מיידיות"
-          onchange="setImportBillMonth(this.value)">
+          oninput="_onMonthMaskInput(this)" onchange="setImportBillMonth(_typedMonth(this))">
       </span>
     </div>`
 }
@@ -1110,6 +1110,15 @@ function _stripImportState(t) {
 // that don't. It is the same rule the automatic path applies — the report's
 // month is the default — just stated by the user instead of read from the file.
 // Immediate charges keep their own month, as they do everywhere else.
+// What was typed, as YYYY-MM. Anything that is not a month goes back to what was there.
+function _typedMonth(input) {
+  const month = _myToIso(input.value)
+  if (month) return month
+  input.value = input.defaultValue
+  toast('אין חודש כזה', { type: 'error' })
+  return ''
+}
+
 function setImportBillMonth(month) {
   if (!/^\d{4}-\d{2}$/.test(String(month || ''))) return
   const acc = getAccounts().find(a => a.id === _importAccountId)
@@ -1136,9 +1145,10 @@ function _buildOrphanPanel() {
     </details>`
 }
 
-function _overrideBillingMonth(i, monthVal) {
-  if (!monthVal || !_parsedTx[i]) return
-  _parsedTx[i]._billingMonth = monthVal
+function _overrideBillingMonth(i, input) {
+  const month = _typedMonth(input)
+  if (!month || !_parsedTx[i]) return
+  _parsedTx[i]._billingMonth = month
   _parsedTx[i]._billingProvenance = 'explicit'
   showImportReview()
 }

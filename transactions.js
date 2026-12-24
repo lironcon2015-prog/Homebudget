@@ -199,11 +199,9 @@ function _getFiltered() {
   const account = document.getElementById('txAccountFilter')?.value || ''
   const category = document.getElementById('txCategoryFilter')?.value || ''
   const flowAcc = document.getElementById('txFlowFilter')?.value || ''
-  // Advanced filters — read raw, validate, fall back to no-op when empty.
-  const amtMinRaw = document.getElementById('txAmountMin')?.value
-  const amtMaxRaw = document.getElementById('txAmountMax')?.value
-  const amtMin = amtMinRaw === '' || amtMinRaw == null ? null : Math.abs(parseFloat(amtMinRaw))
-  const amtMax = amtMaxRaw === '' || amtMaxRaw == null ? null : Math.abs(parseFloat(amtMaxRaw))
+  // As typed, so "1,250" is not 1. Empty or not a number: no limit.
+  const amount = id => { const n = parseAmountValue(document.getElementById(id)?.value); return n === null ? null : Math.abs(n) }
+  const amtMin = amount('txAmountMin'), amtMax = amount('txAmountMax')
   const onlyInstallments  = !!document.getElementById('txInstallmentFilter')?.checked
   const onlyStandingOrder = !!document.getElementById('txStandingOrderFilter')?.checked
   const period = getActivePeriod()
@@ -254,10 +252,10 @@ function _getFiltered() {
       }
       // Amount range compares against the absolute value so the user types
       // "100..200" once and gets both a 150₪ expense and a 150₪ refund.
-      if (amtMin != null && !isNaN(amtMin)) {
+      if (amtMin !== null) {
         if (Math.abs(t.amount || 0) < amtMin) return false
       }
-      if (amtMax != null && !isNaN(amtMax)) {
+      if (amtMax !== null) {
         if (Math.abs(t.amount || 0) > amtMax) return false
       }
       if (onlyInstallments && !(t.installmentCurrent && t.installmentTotal)) return false
@@ -344,7 +342,7 @@ function _drawTxTable() {
     }
   }
 
-  const selectColHead = _txSelectMode ? '<th style="width:32px"><input type="checkbox" id="txSelectAll" onclick="toggleTxSelectAll(this.checked)"></th>' : ''
+  const selectColHead = _txSelectMode ? '<th style="width:32px"><input type="checkbox" id="txSelectAll" aria-label="בחירת כל השורות" onclick="toggleTxSelectAll(this.checked)"></th>' : ''
 
   document.getElementById('txTable').innerHTML = `
     <table class="data-table tx-table">
@@ -354,7 +352,7 @@ function _drawTxTable() {
         <th>תאריך</th><th>חודש חיוב</th>
         <th>סכום</th>
         ${showRunningBalance ? '<th>יתרה</th>' : ''}
-        ${hasNotes ? '<th>הערות</th>' : ''}<th></th>
+        ${hasNotes ? '<th>הערות</th>' : ''}<th><span class="sr-only">עריכה</span></th>
       </tr></thead>
       <tbody>
       ${page.length === 0 ? `<tr><td colspan="8">${_txEmptyHTML()}</td></tr>` :

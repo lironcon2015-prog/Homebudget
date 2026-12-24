@@ -562,7 +562,7 @@ function _propDrawerHtml(row) {
 
   return `
     <div class="prop-drawer-head">
-      <h3>${_propTypeText(row)}</h3>
+      <h2>${_propTypeText(row)}</h2>
       <button class="modal-close" aria-label="סגירה" onclick="closePropDrawer()">✕</button>
     </div>
     <div class="prop-fgrid">
@@ -700,7 +700,7 @@ function _propExtraCostsCard(p, cats) {
   const body = rows.length === 0
     ? `<div style="font-size:.85rem;color:var(--text-muted)">כאן בוחרים את קטגוריות ההוצאה של הדירה (ועד בית, ארנונה, ביטוח מבנה, תיקונים…), והסכומים מחושבים מהעסקאות.</div>`
     : `<div style="overflow-x:auto"><table class="data-table prop-mort-table">
-        <thead><tr><th>קטגוריה</th><th class="prop-mort-amt">12 חודשים</th><th class="prop-mort-amt">ממוצע חודשי</th><th class="prop-mort-amt">סך הכול</th><th>אחרון</th><th class="prop-mort-act"></th></tr></thead>
+        <thead><tr><th>קטגוריה</th><th class="prop-mort-amt">12 חודשים</th><th class="prop-mort-amt">ממוצע חודשי</th><th class="prop-mort-amt">סך הכול</th><th>אחרון</th><th class="prop-mort-act"><span class="sr-only">פעולות</span></th></tr></thead>
         <tbody>
           ${rows.map(r => {
             const c = getCategoryById(r.catId)
@@ -878,9 +878,9 @@ function _renderMortgagePaidModal() {
       </div>
     </div>
 
-    <h4 style="margin:0 0 .5rem">פירוט תשלומים</h4>
+    <h3 style="margin:0 0 .5rem;font-size:1rem">פירוט תשלומים</h3>
     <table class="data-table prop-mort-table">
-      <thead><tr><th>תאריך</th><th>מקור</th><th>פירוט</th><th class="prop-mort-amt">סכום</th><th class="prop-mort-act"></th></tr></thead>
+      <thead><tr><th>תאריך</th><th>מקור</th><th>פירוט</th><th class="prop-mort-amt">סכום</th><th class="prop-mort-act"><span class="sr-only">פעולות</span></th></tr></thead>
       <tbody>${detailRows}</tbody>
     </table>`
 }

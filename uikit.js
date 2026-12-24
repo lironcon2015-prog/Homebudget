@@ -159,7 +159,7 @@ function UK_haptic(type = 'tap') {
 // bottom-sheet CSS applies automatically) + _trapFocus from ui.js.
 // Sits below confirmDialog (z 1200) so a confirm fired inside a sheet stacks above.
 function UK_sheet(opts = {}) {
-  const { title = '', content = '', actions = [], width = 'min(460px,95vw)', onClose = null } = opts
+  const { title = '', label = title, content = '', actions = [], width = 'min(460px,95vw)', onClose = null } = opts
   const lastFocused = document.activeElement
   const overlay = document.createElement('div')
   overlay.className = 'modal-overlay open uk-sheet-overlay'
@@ -171,12 +171,13 @@ function UK_sheet(opts = {}) {
   box.setAttribute('role', 'dialog')
   box.setAttribute('aria-modal', 'true')
 
+  box.setAttribute('aria-label', label)
+
   if (title) {
-    box.setAttribute('aria-label', title)
     const h = document.createElement('div')
     h.className = 'modal-header'
-    h.innerHTML = '<h3></h3><button class="modal-close" aria-label="סגירה">✕</button>'
-    h.querySelector('h3').innerHTML = moneyHTML(title)
+    h.innerHTML = '<h2></h2><button class="modal-close" aria-label="סגירה">✕</button>'
+    h.querySelector('h2').innerHTML = moneyHTML(title)
     h.querySelector('.modal-close').onclick = () => close()
     box.appendChild(h)
   }

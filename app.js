@@ -460,7 +460,7 @@ async function testGeminiModels(apiKey, promptText, modelsList) {
         results.push({ model, ok: false, ms, error: data.error?.message || `HTTP ${res.status}` })
       }
     } catch (e) {
-      results.push({ model, ok: false, ms: Math.round(performance.now() - startedAt), error: e.message || 'Network error' })
+      results.push({ model, ok: false, ms: Math.round(performance.now() - startedAt), error: 'אין חיבור לשרת' })
     }
   }
   return results
@@ -727,7 +727,7 @@ function openEditModal(id) {
     </div>`}
     <div class="modal-row"><label class="form-label" for="editNotes">הערות</label><input id="editNotes" value="${escAttr(tx.notes || '')}"></div>
     <details class="editm-more" ${moreOpen ? 'open' : ''}><summary>עוד אפשרויות</summary>
-      <div class="modal-row"><label class="form-label" for="editMonthOverride">שייך לחודש</label><input id="editMonthOverride" type="month" value="${escAttr(tx.monthOverride || '')}">
+      <div class="modal-row"><label class="form-label" for="editMonthOverride">שייך לחודש</label><input id="editMonthOverride" type="text" inputmode="numeric" maxlength="7" placeholder="mm/yyyy" value="${formatMonth(tx.monthOverride)}" oninput="_onMonthMaskInput(this)">
         ${hint('ריק = לפי התאריך. למשל משכורת שהוקדמה ל-30 בחודש: כאן קובעים את החודש שאליו היא שייכת. התאריך והיתרה בחשבון לא משתנים.')}
       </div>
       <div class="modal-row">
@@ -965,6 +965,8 @@ function saveEditModal() {
   // Zero is only let through on a row that already was zero.
   if (newAmount === null || (newAmount === 0 && txs.find(t => t.id === _editId)?.amount !== 0)) { markInvalid(amountEl, 'צריך סכום'); invalid = true }
   if (!newDate) { markInvalid(dateEl, 'אין תאריך כזה'); invalid = true }
+  const monthEl = document.getElementById('editMonthOverride')
+  if (monthEl?.value.trim() && !_myToIso(monthEl.value)) { markInvalid(monthEl, 'אין חודש כזה'); invalid = true }
   if (invalid) { toast('חסרים פרטים בשדות המסומנים', { type: 'error' }); return }
   const destId = document.getElementById('editDestAccount').value
   const newRecurringFlag = document.getElementById('editRecurringFlag')?.value || ''
@@ -1038,8 +1040,8 @@ function saveEditModal() {
   const edited = editedIdx >= 0 ? txs[editedIdx] : null
   if (edited) { if (oneOff) edited.oneOff = true; else delete edited.oneOff }
   if (edited) {
-    const mo = document.getElementById('editMonthOverride')?.value || ''
-    if (/^\d{4}-\d{2}$/.test(mo)) edited.monthOverride = mo
+    const mo = _myToIso(monthEl?.value)
+    if (mo) edited.monthOverride = mo
     else delete edited.monthOverride
   }
   if (edited) {

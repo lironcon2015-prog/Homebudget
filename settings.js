@@ -523,9 +523,16 @@ function renderNamesToCheck() {
     </div>`).join(''))
 }
 
-function confirmNameFix(i) {
-  DB.set('finCheckedNames', [...DB.get('finCheckedNames', []), _namesToCheck[i].vendor])
+// A corrected name takes the vendor's rules and settings along, see carryVendorRename.
+function _changeNames(change, message) {
+  const undo = undoable(['finTransactions', 'finCheckedNames', 'finVendorAliases', 'finCategoryRules', 'finManualRecurringGroups', 'finHiddenTopVendors', ...RECURRING_ENTRY_KEYS], change)
+  toast(message, { type: 'success', action: { label: 'בטל', onClick: undo } })
   renderNamesToCheck()
+}
+
+function confirmNameFix(i) {
+  const { vendor } = _namesToCheck[i]
+  _changeNames(() => DB.set('finCheckedNames', [...DB.get('finCheckedNames', []), vendor]), `השם ${vendor} נשאר כמו שהוא`)
 }
 
 function saveNameFix(i) {
@@ -535,11 +542,10 @@ function saveNameFix(i) {
   const txs = getTransactions()
   const renamed = new Map()
   const rows = txs.filter(t => t.vendor === vendor)
-  rows.forEach(t => setBitPayee(t, fixed, renamed))
-  if (!DB.set('finTransactions', txs)) return
-  renamed.forEach((to, from) => to.forEach(n => carryVendorRename(from, n)))
-  toast(rows.length === 1 ? 'השם תוקן בעסקה אחת' : `השם תוקן ב-${rows.length} עסקאות`, { type: 'success' })
-  renderNamesToCheck()
+  _changeNames(() => {
+    rows.forEach(t => setBitPayee(t, fixed, renamed))
+    if (DB.set('finTransactions', txs)) renamed.forEach((to, from) => to.forEach(n => carryVendorRename(from, n)))
+  }, `השם תוקן ב${rows.length === 1 ? 'עסקה אחת' : `-${rows.length} עסקאות`}`)
 }
 
 // ===== VENDOR NAMES =====

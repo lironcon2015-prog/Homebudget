@@ -256,7 +256,7 @@ function _toggleAllBudgetProposals(type, checked) {
 
 function _updateBudgetProposal(idx, input) {
   const p = _budgetGenProposals[idx], v = parseAmountValue(input.value)
-  if (!Number.isFinite(v) || v < 0) toast('יש להזין סכום במספרים', { type: 'error' })
+  if (!Number.isFinite(v) || v < 0) toast('צריך סכום במספרים', { type: 'error' })
   else { p.suggested = v; p.include = v > 0 }
   setTimeout(_renderBudgetGenModal)
 }
