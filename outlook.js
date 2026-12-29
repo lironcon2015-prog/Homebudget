@@ -75,10 +75,24 @@ function _otherBankSpending(month, known, pl) {
   if (known.slice(0, 7) !== month) return 0
   const day = Number(known.slice(8, 10)), last = _lastDayOf(month)
   if (day / last < PACE_MIN_SHARE) return 0
-  const fixed = _recurringRowIds()
+  const fixed = _recurringRowIds(), limit = _paceLimits(month)
   const spent = getTransactions().reduce((s, t) => s + (pl.has(t.accountId) && t.date?.slice(0, 7) === month && t.date <= known && t.amount < 0 && t.type !== 'transfer'
-    && !t.transferAccountId && !ccLumpTargetForTx(t) && !isHiddenSavings(t) && !fixed.has(t.id) ? -t.amount : 0), 0)
+    && !t.transferAccountId && !ccLumpTargetForTx(t) && !isHiddenSavings(t) && !fixed.has(t.id) && -t.amount <= limit(t.accountId) ? -t.amount : 0), 0)
   return spent / day * (last - day)
+}
+
+// The size from which one row says nothing about a rate: a sofa, or a mortgage that
+// was not approved as a recurring charge. Next to what usually leaves that account.
+const PACE_ROW_TIMES = 4, PACE_ROW_MIN = 500
+function _paceLimits(month) {
+  const from = `${shiftMonth(month, -3)}-01`, by = {}
+  for (const t of getTransactions()) if (t.amount < 0 && t.date >= from && t.type !== 'transfer') (by[t.accountId] ||= []).push(-t.amount)
+  return id => {
+    const list = by[id]
+    if (!list) return PACE_ROW_MIN
+    if (Array.isArray(list)) by[id] = Math.max(PACE_ROW_MIN, PACE_ROW_TIMES * list.sort((a, b) => a - b)[list.length >> 1])
+    return by[id]
+  }
 }
 
 // Every row that belongs to a charge that counts.
@@ -93,9 +107,9 @@ function budgetOutlook(month = _ym(new Date())) {
   const rows = computeBudgetStatus(month).filter(r => r.type !== 'income' && !_isCarryover(r.categoryId))
   const budget = rows.reduce((s, r) => s + r.budget, 0), actual = rows.reduce((s, r) => s + r.actual, 0)
   if (!(budget > 0)) return null
-  const fixed = _recurringRowIds(), ctx = _budgetMonthContext(), through = _accountsThrough(), loose = {}
+  const fixed = _recurringRowIds(), ctx = _budgetMonthContext(), through = _accountsThrough(), limit = _paceLimits(month), loose = {}
   for (const t of getTransactions()) {
-    if (getTxEffectiveMonth(t) !== month || fixed.has(t.id) || t.installmentTotal || ccLumpTargetForTx(t)) continue
+    if (getTxEffectiveMonth(t) !== month || fixed.has(t.id) || t.installmentTotal || -t.amount > limit(t.accountId) || ccLumpTargetForTx(t)) continue
     loose[t.accountId] = (loose[t.accountId] || 0) + budgetExpenseAmount(t, ctx)
   }
   let more = 0

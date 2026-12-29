@@ -137,40 +137,9 @@
   <section class="screen stack" id="screen-dashboard">
     <div class="page-header">
       <h1 class="page-title">לוח בקרה</h1>
-      <span class="page-subtitle" id="dashPeriodLabel"></span>
       <span class="page-subtitle dash-last-import" id="dashLastImport"></span>
     </div>
-    <div id="dashPeriodSelector"></div>
-    <div id="dashStats"></div>
-    <div id="dashInsights" class="stack-inner"></div>
-    <div id="dashAnomalies"></div>
-    <div class="two-col">
-      <div class="card">
-        <div class="card-title" id="monthlyChartTitle">הכנסות מול הוצאות</div>
-        <div class="chart-box"><canvas id="monthlyChart"></canvas></div>
-      </div>
-      <div class="card">
-        <div class="card-title">יתרות חשבונות</div>
-        <div id="dashAccounts"></div>
-      </div>
-    </div>
-    <div class="two-col two-col-even">
-      <div class="card">
-        <div class="card-title card-title-row">הוצאות לפי קטגוריה <button type="button" class="card-link" onclick="navigate('analysis')">ניתוח ›</button></div>
-        <div id="catBreakdown"></div>
-      </div>
-      <div class="card">
-        <div class="card-title card-title-row">תקציב החודש <button type="button" class="card-link" onclick="navigate('budget')">תקציב ›</button></div>
-        <div id="dashBudget"></div>
-      </div>
-    </div>
-    <div class="card" id="dashNonLiquidFlowsCard">
-      <div id="dashNonLiquidFlows"></div>
-    </div>
-    <div class="card">
-      <div class="card-title card-title-row">עסקאות אחרונות <button type="button" class="card-link" onclick="navigate('transactions')">כל העסקאות ›</button></div>
-      <div id="recentTx"></div>
-    </div>
+    <div id="dashBody" class="stack-inner"></div>
   </section>
 
   <!-- TRANSACTIONS -->
@@ -364,9 +333,15 @@
           <div class="chart-box chart-box-low" id="yoyChartBox"><canvas id="yoyChart"></canvas></div>
         </div>
       </div>
-      <div class="card">
-        <div class="card-title">הספקים הגדולים</div>
-        <div id="topVendors"></div>
+      <div class="stack-inner">
+        <div class="card" id="nonLiquidFlowsCard">
+          <div class="card-title">תזרים חיסכון והשקעות</div>
+          <div id="nonLiquidFlows"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">הספקים הגדולים</div>
+          <div id="topVendors"></div>
+        </div>
       </div>
     </div>
 
@@ -891,6 +866,7 @@
 <script src="scrollMirror.js?v=1.57.1"></script>
 <script src="palette.js?v=1.57.1"></script>
 <script src="insights.js?v=1.57.1"></script>
+<script src="agent.js?v=1.57.1"></script>
 <script src="anomalies.js?v=1.57.1"></script>
 
 <!-- MOBILE LAYER (Dark Glass) — activates only on mobile via IS_MOBILE_UI / html.m-ui -->

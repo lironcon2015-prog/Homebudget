@@ -128,13 +128,17 @@ function _anomDuplicates(all, since) {
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(t)
   }
-  const near = (a, b) => _anomDays(a.date, b.date) <= ANOM_CONFIG.dupNearDays && Math.round(a.amount * 100) === Math.round(b.amount * 100)
+  const near = (a, b) => Math.round(a.amount * 100) === Math.round(b.amount * 100)
     && getTxEffectiveMonth(a) === getTxEffectiveMonth(b)
   for (const [key, rows] of groups) {
     rows.sort((a, b) => a.date.localeCompare(b.date))
-    const twice = rows.filter((t, i) => rows.slice(0, i).some(p => near(p, t)))
+    const twice = []         // [first, second]
+    for (let i = 1; i < rows.length && twice.length < 2; i++) {
+      const from = _addDays(rows[i].date, -ANOM_CONFIG.dupNearDays)
+      for (let j = i - 1; j >= 0 && rows[j].date >= from; j--) if (near(rows[j], rows[i])) { twice.push([rows[j], rows[i]]); break }
+    }
     if (twice.length !== 1) continue
-    const t = twice[0], first = rows.find(p => p !== t && near(p, t))
+    const [first, t] = twice[0]
     if (t.date < since || Math.abs(t.amount) < ANOM_CONFIG.dupMinAmount || _repeatsByNature(t)) continue
     out.push({
       key: `dup:${t.id}`, rule: 'dup', txId: t.id, vendorKey: key.slice(key.indexOf('|') + 1), confidence: first.date === t.date ? 0.9 : 0.85,
@@ -174,13 +178,13 @@ function _anomPriceRises(approved, since) {
 
 // Speaks only for days the account is known for, and only for one cycle: after two
 // the charge has stopped, and the recurring screen says so.
-function _anomMissing(approved) {
+function _anomMissing(approved, since) {
   const through = _accountsThrough(), out = []
   for (const r of approved) {
     const rows = _anomCharges(r), last = rows[rows.length - 1]
     if (!last || r.plan || r.stopped || !RECURRING_CADENCES[r.cadence].months) continue
     const due = nextChargeDate(_chargedOn(last), r.cadence)
-    if (_anomDays(due, through(r.accountId)) < ANOM_CONFIG.missingGraceDays) continue
+    if (due < since || _anomDays(due, through(r.accountId)) < ANOM_CONFIG.missingGraceDays) continue
     out.push({
       key: `missing-recurring:${r.key}:${due.slice(0, 7)}`, rule: 'missing-recurring', nav: 'recurring', recurringKey: r.key, vendorKey: r.sourceKey || r.key,
       confidence: 0.7, vendor: r.vendor, amount: r.avgAmount, date: due, title: 'חיוב קבוע שחסר', detail: 'היה אמור לרדת ולא ירד',
@@ -196,7 +200,7 @@ function ANOM_detect() {
   if (!first || _anomDays(first, today) < ANOM_CONFIG.warmupDays) return []
   const approved = activeRecurring().filter(r => r.avgAmount < 0 && r.source !== 'installment')
   const dismissed = getDismissedAnomalies(), mutes = getAnomVendorMutes(), seen = new Set()
-  return [..._anomDuplicates(all, since), ..._anomPriceRises(approved, since), ..._anomMissing(approved)]
+  return [..._anomDuplicates(all, since), ..._anomPriceRises(approved, since), ..._anomMissing(approved, since)]
     .filter(a => !dismissed.has(a.key) && (mutes[_anomMuteKey(a)] || 0) < ANOM_CONFIG.vendorMuteAfter)
     .sort((a, b) => b.confidence - a.confidence || b.date.localeCompare(a.date))
     .filter(a => !a.txId || (!seen.has(a.txId) && seen.add(a.txId)))        // one alert for one transaction
@@ -284,7 +288,7 @@ function ANOM_goToTxVendor(vendor, dateIso) {
   openTransactions({ search: vendor || '', period: _anomMonth(dateIso), back: _anomBack(vendor || '') })
 }
 
-function _anomRowHTML(a, idx) {
+function _anomRowHTML(a, idx, money = {}) {
   const [cls, meaning] = _ANOM_SEV[a.severity] || _ANOM_SEV.low
   return `<div class="ins-anom-row">
     <button type="button" class="ins-anom-open" onclick="ANOM_actIdx('${idx}')">
@@ -293,30 +297,18 @@ function _anomRowHTML(a, idx) {
         <span class="ins-anom-vendor">${escHtml(a.vendor)} <span class="ins-anom-tag">${escHtml(a.title)}</span></span>
         <span class="ins-anom-detail">${moneyHTML(a.detail)} · ${formatDate(a.date)}</span>
       </span>
-      <span class="ins-anom-amt expense-color">${formatCurrency(Math.abs(a.amount))}</span>
+      <span class="ins-anom-amt expense-color">${formatCurrency(Math.abs(a.amount), money)}</span>
     </button>
     <button type="button" class="ins-anom-ok" aria-label="תקין: ${escAttr(a.vendor)}" onclick="ANOM_dismissIdx('${idx}')">תקין</button>
   </div>`
 }
 
-function ANOM_cardHTML() {
-  let list
-  try { list = ANOM_detect() } catch (e) { return '' }
-  if (!list.length) return ''
+// Rows for the dashboard's "what needs you" card, '' when there is nothing.
+function ANOM_rowsHTML() {
+  const list = ANOM_detect(), n = list.length
   list.forEach((a, i) => { ANOM_rowMap['c' + i] = a })   // 'c' prefix so it won't clobber the review map
-  const n = list.length
-  return `<div class="card ins-anomalies">
-    <div class="card-title ins-anom-titlerow">
-      <span>${uiIcon('siren', 14)} עסקאות לבדיקה · ${n}</span>
-      ${n > ANOM_CONFIG.cardPreview ? `<button type="button" class="card-link" onclick="ANOM_openReview()">כל ה-${n} ›</button>` : ''}
-    </div>
-    ${list.slice(0, ANOM_CONFIG.cardPreview).map((a, i) => _anomRowHTML(a, 'c' + i)).join('')}
-  </div>`
-}
-
-function ANOM_renderInto(id) {
-  const el = document.getElementById(id)
-  if (el) el.innerHTML = ANOM_cardHTML()
+  return list.slice(0, ANOM_CONFIG.cardPreview).map((a, i) => _anomRowHTML(a, 'c' + i, { whole: true })).join('')
+    + (n ? `<button type="button" class="card-link todo-all" onclick="ANOM_openReview()">${n > ANOM_CONFIG.cardPreview ? `כל ${n} ההתראות` : 'פירוט ובדיקה עם AI'} ›</button>` : '')
 }
 
 // ===== review sheet (full list + bulk dismiss) =====

@@ -142,7 +142,8 @@ function closeAutocatModal() {
 
 // ===== GEMINI VENDOR CATEGORIZATION =====
 // Only when asked for: sends the vendor names that have no category (names, no
-// amounts) and gets a category for each. The local rules above come first.
+// amounts) and gets a category for each, which the user approves (agent.js). The
+// local rules above come first.
 async function runGeminiCategorize() {
   const apiKey = getApiKey()
   if (!apiKey) { toast('לסיווג עם AI צריך מפתח Gemini', { type: 'error', action: { label: 'להגדרות', onClick: () => openSettingsTab('api') } }); return }
@@ -178,12 +179,9 @@ ${[...vendors.values()].map(v => `- ${v}`).join('\n')}`
     try { found = JSON.parse(answer.slice(from, to + 1)) } catch { throw new Error('התשובה לא התקבלה במבנה הנכון. אפשר לנסות שוב.') }
     const known = new Set(cats.map(c => c.id)), byVendor = new Map()
     for (const [vendor, id] of Object.entries(found)) if (known.has(id)) byVendor.set(normalizeVendorForAutocat(vendor), id)
-    const now = ccDetailByBill(), byId = new Map()
-    for (const t of getTransactions()) {
-      const id = t.vendor && needsCategory(t, now) && byVendor.get(normalizeVendorForAutocat(t.vendor))
-      if (id) byId.set(t.id, id)
-    }
-    if (!_applyCategories(byId, 'ai')) toast('לא נמצאה קטגוריה מתאימה לאף ספק', { type: 'info' })
+    DB.set('finAiCategories', Object.fromEntries(byVendor))
+    if (aiCategoryRows().length) openAiCategories()
+    else toast('לא נמצאה קטגוריה מתאימה לאף ספק', { type: 'info' })
   } catch (err) {
     console.error('Gemini categorize error:', err)
     toast('הסיווג לא הושלם. ' + errorText(err), { type: 'error', duration: 6000 })

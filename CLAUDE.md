@@ -232,6 +232,7 @@ overlay מטושטש. **צבע חדש הוא טוקן לשני המראים, ו�
 | הרשימה, הסכום, המועד הבא, מתי הופסק | `docs/dev/recurring.md` | `recurring.js`, `getAllRecurring`, `recurringMonthlyTotals`, `tests/recurring.test.mjs` |
 | סנכרון Drive · מה נשמר בגיבוי · שחזור · מיגרציות · שני חלונות פתוחים | `docs/dev/sync.md` | `drive.js`, `backupLocal.js`, `BACKUP_FIELDS`, `applyBackupData`, `MIGRATIONS` |
 | סכומים ותאריכים · ניסוח · ביטול פעולה · ניווט · חלונות ומקלדת · צבע · נייד | `docs/dev/ui.md` | כל מסך: `ui.js`, `uikit.js`, `palette.js`, `mobile/`, `style.css`, `index.html` |
+| הצעות לאישור · סיווג עם AI · הצ'אט | `docs/dev/agent.md` | `agent.js`, `autocat.js`, הצ'אט ב-`analysis.js`, `tests/agent.test.mjs` |
 | עסקאות חשודות | `docs/dev/anomalies.md` | `anomalies.js`, `tests/anomalies.test.mjs` |
 | Property documents · חיפוש מסמכים · שיוך מסמך לתשלום · תשלומים ומשכנתא | `docs/dev/property-docs.md` | `propertyDocs.js`, `property.js`, `drive.js` |
 | דוחות — שתי ספריות SheetJS · PDF — כותרת | `docs/dev/reports.md` | `reports.js`, ייצוא Excel ו-PDF |

@@ -202,27 +202,7 @@ html[data-privacy] :is(.budget-input, .money-input, .rec-row input):focus {
   .cp-trigger kbd { display: inline-block; }
 }
 
-/* Insights: inbox card, MoM chips, upcoming bills */
-.ins-inbox { display: flex; align-items: center; gap: .85rem; cursor: pointer; margin-bottom: 1.25rem; }
-.ins-inbox-ic { font-size: 1.8rem; }
-.ins-inbox-txt { flex: 1; display: flex; flex-direction: column; }
-.ins-inbox-txt strong { font-size: .95rem; }
-.ins-inbox-txt span { font-size: .78rem; color: var(--text-muted); }
-.ins-chips { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
-.ins-chip { display: flex; align-items: center; gap: .4rem; padding: .35rem .7rem; border-radius: var(--r-pill); font-size: .8rem; font-weight: 600; border: 1px solid var(--border); }
-.ins-chip-label { color: var(--text-secondary); font-weight: 500; }
-.ins-chip-good { color: var(--income); background: var(--income-bg); }
-.ins-chip-bad { color: var(--expense); background: var(--expense-bg); }
-.ins-chips-note { font-size: .72rem; color: var(--text-muted); }
-.ins-upcoming { margin-bottom: 1.25rem; }
-.ins-upcoming-title { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
-.ins-bill { display: flex; align-items: center; gap: .6rem; padding: .5rem 0; border-bottom: 1px solid var(--border-light); }
-.ins-bill:last-child { border-bottom: none; }
-.ins-bill-main { flex: 1; font-size: .88rem; }
-.ins-bill-date { font-size: .72rem; color: var(--text-muted); }
-.ins-bill-amt { font-weight: 600; color: var(--expense); }
-.ins-bill-hide { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: .85rem; line-height: 1; padding: .25rem .4rem; border-radius: 6px; opacity: .55; flex: 0 0 auto; }
-.ins-bill-hide:hover { opacity: 1; color: var(--expense); background: var(--bg-hover); }
+/* Quick categorising */
 .ins-inbox-head { display: flex; align-items: center; gap: .7rem; margin-bottom: 1rem; }
 .ins-inbox-headtxt { flex: 1; }
 .ins-inbox-vendor { font-weight: 700; font-size: 1rem; }
@@ -230,8 +210,6 @@ html[data-privacy] :is(.budget-input, .money-input, .rec-row input):focus {
 .ins-inbox-count { font-size: .72rem; color: var(--text-muted); }
 
 /* ===== suspicious / anomalous transactions card ===== */
-.ins-anomalies { border-color: rgba(244,63,94,.22); }
-.ins-anom-titlerow { display: flex; align-items: center; justify-content: space-between; }
 .ins-anom-row { display: flex; align-items: center; gap: .6rem; border-bottom: 1px solid var(--border-light); }
 .ins-anom-row:last-child { border-bottom: none; }
 .ins-anom-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: .6rem; padding: .55rem 0; background: none; border: 0; color: inherit; text-align: start; cursor: pointer; }
@@ -470,7 +448,6 @@ html:not(.m-ui) .stack .period-selector, .stack-inner > .gap-note { margin-block
    first screen, pushing balances and charts below the fold. Now the hero is a
    wide band and the metrics are one auto-fit row of compact tiles, so the block
    height is constant whether the period has two metrics or six. */
-.bento-outer { display: flex; flex-direction: column; gap: .8rem; }
 /* Flex, not an auto-fit grid: tiles grow to share the row but stop at a cap, so
    five metrics fill one row at ~200px each while two read as two chips packed at
    the start instead of two half-width slabs with their content on one edge.
@@ -478,50 +455,9 @@ html:not(.m-ui) .stack .period-selector, .stack-inner > .gap-note { margin-block
 .bento-rail { display: flex; flex-wrap: wrap; gap: .7rem; }
 /* Up to three tiles stay small; four and more share the whole row. */
 .bento-rail > :first-child:nth-last-child(n+4), .bento-rail > :first-child:nth-last-child(n+4) ~ * { max-width: none; }
-.bento-hero {
-  background: rgba(var(--tint),0.025);
-  border: 1px solid rgba(var(--tint),0.06);
-  border-radius: var(--radius-lg);
-  padding: 1.15rem 1.6rem;
-  display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 1.5rem;
-  position: relative; overflow: hidden;
-  backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
-  box-shadow: var(--glass-shadow);
-}
-.bento-hero-main { position: relative; z-index: 1; display: flex; flex-direction: column; gap: .15rem; }
 /* Anchored to the band's inline-end: the number holds one end, the state and
    caption the other, so the wide band reads as composed rather than as a short
    card with dead space beside it. */
-.bento-hero-mid { position: relative; z-index: 1; display: flex; flex-direction: column; gap: .3rem; align-items: flex-end; text-align: end; }
-.bento-hero::before {
-  content: '';
-  position: absolute; top: -30%; right: -10%;
-  width: 280px; height: 280px;
-  background: radial-gradient(circle, rgba(59,130,246,0.18) 0%, transparent 65%);
-  border-radius: 50%; pointer-events: none;
-}
-.bento-hero::after {
-  content: '';
-  position: absolute; bottom: 10%; left: 5%;
-  width: 180px; height: 180px;
-  background: radial-gradient(circle, rgba(139,92,246,0.12) 0%, transparent 65%);
-  border-radius: 50%; pointer-events: none;
-}
-.bento-hero-eyebrow {
-  font-size: .68rem; color: var(--text-muted);
-  text-transform: uppercase; letter-spacing: .12em;
-}
-.bento-hero-amount {
-  font-size: 2.35rem; font-weight: 800; letter-spacing: -0.05em; line-height: 1.05;
-  font-variant-numeric: tabular-nums;
-}
-.bento-hero-trend {
-  display: inline-flex; align-items: center; gap: .4rem;
-  font-size: .82rem; font-weight: 600;
-  padding: .3rem .85rem; border-radius: 99px;
-  width: fit-content; position: relative; z-index: 1;
-}
-.bento-hero-sub { font-size: .78rem; color: var(--text-muted); position: relative; z-index: 1; }
 /* Tile: icon on the inline-start edge spanning both text rows, so a long label
    wraps under itself instead of pushing the value out of the tile. */
 .bento-stat {
@@ -866,16 +802,6 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
 .link-btn:hover { text-decoration: underline; }
 
 /* ===== RECENT TX ===== */
-.recent-tx-item {
-  display: flex; align-items: center; gap: .75rem; width: 100%; padding: .7rem .5rem;
-  background: none; border: 0; border-bottom: 1px solid var(--border); color: inherit; font: inherit; text-align: start; cursor: pointer;
-}
-.recent-tx-item:last-child { border-bottom: none; }
-.recent-tx-item:hover { background: var(--bg-hover); }
-.recent-tx-icon { width: 36px; height: 36px; border-radius: 10px; background: var(--bg-elevated); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.recent-tx-text { flex: 1; min-width: 0; }
-.recent-tx-name { display: block; font-size: .875rem; font-weight: 500; }
-.recent-tx-meta { display: block; font-size: .75rem; color: var(--text-muted); margin-top: .1rem; }
 
 /* ===== CATEGORY BARS (ui.js catBarHTML) ===== */
 .cat-bar {
@@ -991,9 +917,6 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
 .expense-color { color: var(--expense); }
 .refund-color { color: var(--refund); }
 
-/* ===== ACCOUNT BALANCES (dashboard) ===== */
-.account-balance-row { display: flex; align-items: center; justify-content: space-between; padding: .6rem 0; border-bottom: 1px solid var(--border); }
-.account-balance-row:last-child { border-bottom: none; }
 
 /* ===== BUDGET ===== */
 /* How a row stands against its plan: one colour for its edge, bar and percent. */
@@ -1259,12 +1182,6 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
 .unforeseen-row-excluded { opacity: .5; }
 .unforeseen-row-excluded .unforeseen-row-vendor { text-decoration: line-through; }
 
-/* Aggregated dashboard budget card */
-.budget-agg-grid { display: flex; flex-direction: column; gap: .65rem; }
-.budget-agg-row { padding: .65rem .85rem; background: var(--bg-elevated); border: 1px solid var(--border); border-right: 3px solid var(--lvl, var(--border)); border-radius: 10px; }
-.budget-agg-head { display: flex; justify-content: space-between; gap: .5rem; font-size: .85rem; font-weight: 600; margin-bottom: .35rem; }
-.budget-agg-nums { color: var(--text-secondary); font-weight: 500; }
-.budget-agg-foot { display: flex; justify-content: space-between; font-size: .75rem; color: var(--text-secondary); margin-top: .3rem; }
 
 @media (max-width: 720px) {
   .budget-summary-grid { grid-template-columns: 1fr; }
@@ -1399,12 +1316,6 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
   .screen { max-width: 100%; }
 
   /* ---- Narrow: hero stacks, rail keeps two tiles per row ---- */
-  .bento-hero {
-    grid-template-columns: 1fr; padding: 1.25rem 1.5rem; gap: .5rem;
-    text-align: center; justify-items: center;
-  }
-  .bento-hero-main, .bento-hero-mid { align-items: center; }
-  .bento-hero-amount { font-size: 2rem; }
   .bento-stat { flex-basis: 132px; max-width: none; }
 
   /* ---- Page header tighter ---- */
@@ -1591,7 +1502,6 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
   .tpl-map-table th, .tpl-map-table td { max-width: 110px; padding: .3rem .35rem; }
 
   /* ---- Account balance dashboard rows ---- */
-  .account-balance-row { padding: .7rem .25rem; }
 }
 
 /* ===== Very small screens (≤420px): drop to single column for stats ===== */
@@ -1977,4 +1887,48 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
     animation-duration: .01ms !important; animation-iteration-count: 1 !important;
     transition-duration: .01ms !important; scroll-behavior: auto !important;
   }
+}
+
+/* ===== DASHBOARD: how much is left, what needs you, what changed ===== */
+.dash-big { font-size: 2.4rem; font-weight: 800; letter-spacing: -.03em; line-height: 1.15; }
+.dash-sub { margin: .1rem 0 .8rem; font-size: .82rem; color: var(--text-secondary); }
+.dash-row { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; padding: .45rem 0; font-size: .9rem; }
+.dash-row > span:last-child { white-space: nowrap; font-weight: 600; }
+.dash-row small { color: var(--text-muted); margin-inline-start: .35rem; }
+.dash-more { border-top: 1px solid var(--border-light); }
+.dash-more > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: .4rem; }
+.dash-more > summary::-webkit-details-marker { display: none; }
+.dash-more > summary::before { content: '‹'; color: var(--text-muted); transition: transform .15s; }
+.dash-more[open] > summary::before { transform: rotate(-90deg); }
+.dash-more > summary > .dash-row { flex: 1; }
+.dash-more > .dash-row { font-size: .82rem; padding: .3rem 1.1rem .3rem 0; color: var(--text-secondary); }
+.dash-budget { margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--border); }
+.dash-budget .gap-note { margin-top: .5rem; }
+.todo-row { display: flex; align-items: center; gap: .75rem; padding: .7rem 0; border-bottom: 1px solid var(--border-light); }
+.todo-row:last-child { border-bottom: 0; }
+.todo-ic { flex: 0 0 auto; color: var(--accent); display: flex; }
+.todo-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .1rem; }
+.todo-main strong { font-size: .92rem; overflow-wrap: anywhere; }
+.todo-main span { font-size: .78rem; color: var(--text-secondary); overflow-wrap: anywhere; }
+.todo-btns { display: flex; align-items: center; gap: .4rem; flex: 0 0 auto; }
+.todo-no { background: none; border: 0; color: var(--text-muted); cursor: pointer; min-width: 32px; min-height: 32px; border-radius: 8px; }
+.todo-no:hover { background: var(--bg-hover); color: var(--text-primary); }
+.todo-all { margin-top: .6rem; }
+.dash-change { display: grid; grid-template-columns: minmax(0, 1fr) auto 6.5rem; gap: .75rem; align-items: baseline; width: 100%; padding: .5rem 0; background: none; border: 0; border-bottom: 1px solid var(--border-light); color: inherit; font: inherit; font-size: .9rem; text-align: start; }
+button.dash-change { cursor: pointer; }
+button.dash-change:hover { background: var(--bg-hover); }
+.dash-change:last-child { border-bottom: 0; }
+.dash-total { font-weight: 700; }
+.dash-now, .dash-diff { white-space: nowrap; text-align: end; }
+.dash-diff { font-size: .82rem; }
+.dash-cats { margin-top: .9rem; font-size: .78rem; font-weight: 600; color: var(--text-muted); }
+.no-bank { display: flex; flex-direction: column; align-items: flex-start; gap: .35rem; flex: 1 1 100%; grid-column: 1 / -1; font-size: .85rem; }
+.no-bank span { color: var(--text-secondary); }
+.budget-empty { margin-top: .5rem; }
+.budget-empty > summary { cursor: pointer; padding: .5rem 0; font-size: .85rem; color: var(--text-secondary); }
+.rc-wait { border-color: rgba(139,92,246,.35); }
+@media (max-width: 560px) {
+  .todo-row { flex-wrap: wrap; }
+  .todo-btns { flex: 1 1 100%; padding-inline-start: 1.9rem; }
+  .dash-change { grid-template-columns: minmax(0, 1fr) auto 5.6rem; gap: .5rem; }
 }

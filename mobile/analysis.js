@@ -22,6 +22,7 @@ function M_renderAnalysis() {
 
     ${M_accordion('השוואה לשנה הקודמת', '<div id="yoyTable"></div>')}
     ${M_accordion('תזרים מזומנים', '<div id="cashFlowStatement"></div>')}
+    <div id="nonLiquidFlowsCard">${M_accordion('תזרים חיסכון והשקעות', '<div id="nonLiquidFlows"></div>')}</div>
     ${M_accordion('הספקים הגדולים', '<div id="topVendors"></div>')}
     ${M_accordion('שאלות על הנתונים', `
       <div id="chatMessages" class="chat-messages"></div>

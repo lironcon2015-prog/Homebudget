@@ -65,28 +65,6 @@ html.m-ui .m-period-custom { margin-top: 1rem; }
 html.m-ui .m-period-note { margin: .4rem .3rem 0; font-size: .8rem; color: var(--text-secondary); }
 
 /* ---- Hero ---- */
-html.m-ui .m-hero {
-  position: relative; overflow: hidden; border-radius: 22px; padding: 1.25rem 1.3rem;
-  margin-bottom: .9rem; border: 1px solid rgba(var(--tint),.1);
-  background: var(--brand-veil);
-  backdrop-filter: blur(20px);
-  box-shadow: var(--glass-shadow);
-}
-html.m-ui .m-hero.neg { background: linear-gradient(135deg, rgba(244,63,94,.18), rgba(139,92,246,.08)); }
-html.m-ui .m-hero-ring {
-  position: absolute; inset-inline-start: -34px; top: -34px; width: 130px; height: 130px;
-  border-radius: 50%; border: 14px solid rgba(var(--tint),.05);
-}
-html.m-ui .m-hero-k { color: var(--text-secondary); font-size: .82rem; font-weight: 600; }
-html.m-ui .m-hero-v { font-size: 2.4rem; font-weight: 800; letter-spacing: -1.5px; margin: .25rem 0 .35rem; }
-html.m-ui .m-hero.pos .m-hero-v { color: var(--income); }
-html.m-ui .m-hero.neg .m-hero-v { color: var(--expense); }
-html.m-ui .m-hero-trend {
-  display: inline-block; font-size: .8rem; font-weight: 700; padding: .2rem .6rem; border-radius: 9px;
-}
-html.m-ui .m-hero.pos .m-hero-trend { background: var(--income-bg); color: var(--income); }
-html.m-ui .m-hero.neg .m-hero-trend { background: var(--expense-bg); color: var(--expense); }
-html.m-ui .m-hero-sub { color: var(--text-muted); font-size: .76rem; margin-top: .5rem; }
 
 /* ---- Cards / sections ---- */
 html.m-ui .m-card {
@@ -112,13 +90,6 @@ html.m-ui .m-chart-wrap { height: 250px; width: 100%; }
 /* ---- Category bars ---- */
 
 /* ---- Account rows ---- */
-html.m-ui .m-acct-row {
-  display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .6rem .2rem;
-}
-html.m-ui .m-acct-row + .m-acct-row { border-top: 1px solid rgba(var(--tint),.05); }
-html.m-ui .m-acct-name { font-weight: 600; font-size: .92rem; }
-html.m-ui .m-acct-bal { font-weight: 800; font-size: .98rem; }
-html.m-ui .m-flow-nums { display: flex; gap: .6rem; font-weight: 700; font-size: .85rem; }
 
 /* ---- Transaction rows ---- */
 html.m-ui .m-tx-row {
@@ -252,8 +223,6 @@ html.m-ui .m-stat-grid .bento-stat:last-child:nth-child(odd) { grid-column: 1 / 
 html.m-ui .donut { width: 220px; margin: .25rem auto 1rem; }
 /* The answers of the chat and the search fields zoom the page in Safari below 16px. */
 html.m-ui .chat-input-row input { font-size: 16px; }
-html.m-ui #dashInsights { margin-bottom: 1rem; }
-html.m-ui #dashInsights:empty { display: none; }
 
 /* ===== Recurring ===== */
 html.m-ui .rc-hide { display: none; }   /* a swipe, or the button inside */

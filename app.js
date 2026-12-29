@@ -553,6 +553,7 @@ const BACKUP_FIELDS = [
   ['feedback',                 'finFeedback',                  []],
   ['reconciliation',           'finReconciliation',            {}],
   ['sourceDocs',               'finSourceDocs',                []],
+  ['agentDismissed',           'finAgentDismissed',            []],
   ['anomVendorMutes',          'finAnomVendorMutes',           {}],
   ['dismissedAnomalies',       'finDismissedAnomalies',        []],
 ]

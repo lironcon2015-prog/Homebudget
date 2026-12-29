@@ -403,41 +403,6 @@ function budgetPaceText(o) {
     ? `<b class="expense-color">${formatCurrency(over, { whole: true })} מעל התקציב</b>` : `${formatCurrency(-over, { whole: true })} מתחת לתקציב`}.`
 }
 
-// ===== DASHBOARD CARD (aggregated totals only) =====
-// Deliberately does NOT list per-category rows — the budget screen owns that,
-// and the card's title links to it.
-function renderBudgetCard(containerId, monthKey) {
-  const el = document.getElementById(containerId)
-  if (!el) return
-  const { expBudget, expActual, incBudget, incActual } = computeBudgetTotals(monthKey)
-  if (!(expBudget > 0) && !(incBudget > 0)) {
-    el.innerHTML = emptyStateHTML({
-      title: `עוד לא הוגדר תקציב ל${_budgetFormatMonth(monthKey)}`,
-      text: `${expActual > 0 ? `הוצאות עד עכשיו: ${formatCurrency(expActual)}. ` : ''}אפשר להתחיל מהצעה לפי שלושת החודשים האחרונים.`,
-      actions: [{ label: 'הצעת תקציב', onclick: `openBudgetScreenAtMonth('${monthKey}');openBudgetGenModal('${monthKey}')` }],
-    })
-    return
-  }
-  const row = (title, actual, budget, isIncome) => {
-    const pct = budgetPct(actual, budget)
-    return `<div class="budget-agg-row ${budgetLevel(actual, budget, isIncome)}">
-      <div class="budget-agg-head"><span>${title}</span><span class="budget-agg-nums">${formatCurrency(actual)}${budget > 0 ? ` מתוך ${formatCurrency(budget)}` : ''}</span></div>
-      ${budget > 0 ? `<div class="budget-agg-bar-track"><div class="budget-agg-bar-fill" style="width:${Math.min(100, pct)}%"></div></div>` : ''}
-      <div class="budget-agg-foot"><span>${budgetStatusText(actual, budget, isIncome)}</span><span>${budget > 0 ? pct + '%' : ''}</span></div>
-    </div>`
-  }
-  // Refunds are stated, never subtracted from the bar: the bar tracks gross
-  // spending against the plan, so folding a credit into it would understate
-  // what the month actually cost.
-  const refunds = computeBudgetRefunds(monthKey)
-  el.innerHTML = `
-    <div class="budget-agg-grid">
-      ${row('הוצאות', expActual, expBudget, false)}
-      ${incBudget > 0 || incActual > 0 ? row('הכנסות', incActual, incBudget, true) : ''}
-    </div>
-    ${refunds.total > 0 ? `<p class="gap-note">החזרים בחודש הזה: <span class="refund-color">${formatCurrency(refunds.total)}</span>. הם לא מנוכים מההוצאות.</p>` : ''}`
-}
-
 // ===== BUDGET SCREEN (top-level) =====
 let _budgetScreenMonth = null
 

@@ -247,8 +247,7 @@ test('the card and review sheet render, and bulk dismiss clears the list', () =>
   // would only surface as a silent no-op when the user taps "all fine".
   const el = { innerHTML: '' }
   const { ctx } = detect(household(), { dom: { addEventListener: () => {}, getElementById: () => el, querySelectorAll: () => [] } })
-  const card = ctx.ANOM_cardHTML()
-  assert.match(card, /עסקאות לבדיקה/)
+  const card = ctx.ANOM_rowsHTML()
   assert.match(card, /ANOM_dismissIdx/)
 
   ctx.ANOM_renderReviewBody()

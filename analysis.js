@@ -41,11 +41,47 @@ function _drawAnalysis() {
   // real account data, so taking an outflow out here would leave a statement
   // whose middle no longer explains its ends. A note says so instead.
   _renderCashFlowStatement(allRaw, period, excl.size > 0)
+  _renderNonLiquidFlows(period)
   _renderTopVendors(periodTx)
+}
+
+// Money put into savings and investments and taken out of them.
+function _renderNonLiquidFlows(period) {
+  const el = document.getElementById('nonLiquidFlows'), card = document.getElementById('nonLiquidFlowsCard')
+  const accs = getAccounts().filter(a => !isLiquidAccount(a))
+  if (accs.length === 0) { el.innerHTML = ''; card.style.display = 'none'; return }
+  card.style.display = ''
+
+  const rows = accs.map(a => ({ acc: a, ...getAccountFlow(a.id, period) }))
+  const totalNet = rows.reduce((s, r) => s + r.net, 0)
+
+  el.innerHTML = `
+    <div class="gap-note" style="margin:0 0 .6rem">נטו: <strong class="${totalNet >= 0 ? 'income-color' : 'expense-color'}">${formatCurrency(totalNet, { sign: true })}</strong></div>
+    <div class="nonliquid-flow-list">
+      ${rows.map(r => `
+        <div class="nonliquid-flow-row">
+          <div>
+            <div class="list-item-name">${escHtml(r.acc.name)}</div>
+            <div class="list-item-sub">${escHtml(accountSubtitle(r.acc))}</div>
+          </div>
+          <div class="nonliquid-flow-nums">
+            <span class="income-color">${formatCurrency(r.deposited, { sign: true })}</span>
+            <span class="expense-color">${formatCurrency(-r.withdrawn)}</span>
+            <span style="font-weight:700;color:${r.net>=0?'var(--income)':'var(--expense)'}">${formatCurrency(r.net, { sign: true })}</span>
+          </div>
+        </div>`).join('')}
+    </div>`
 }
 
 function _renderFigures(periodTx) {
   const f = periodFigures(periodTx)
+  // Purchases on a card and nothing from the bank: zeros would say there was no income.
+  const accounts = new Map(getAccounts().map(a => [a.id, a.type]))
+  if (periodTx.length && !periodTx.some(t => PL_ACCOUNT_TYPES.has(accounts.get(t.accountId)))) {
+    document.getElementById('pnlStats').innerHTML = `<div class="card no-bank"><strong>אין עדיין תנועות בנק בתקופה הזו</strong><span>ההכנסות, ההוצאות והנטו מחושבים מהעו״ש. הקניות בכרטיס מופיעות למטה.</span>
+      <button type="button" class="card-link" onclick="navigate('import')">ייבוא דוח ›</button></div>`
+    return
+  }
   const kept = f.hiddenSavings > 0 || f.capitalIncome > 0
   const sign = v => v >= 0 ? 'income' : 'expense'
   const pct = v => signedPct(v * 100, 1)
@@ -194,10 +230,10 @@ function _renderExpenseSplit(periodTx) {
   // One row more is shown rather than hidden behind "one more category".
   const shown = rows.length > SPLIT_ROWS + 1 ? rows.slice(0, SPLIT_ROWS) : rows
   const rest = rows.slice(shown.length)
-  document.getElementById('expenseBreakdown').innerHTML = (rows.length ? '' : '<p class="empty-line">אין הוצאות בתקופה הזו</p>')
+  document.getElementById('expenseBreakdown').innerHTML = spendingGapNote(periodTx, total) + (rows.length ? '' : '<p class="empty-line">אין הוצאות בתקופה הזו</p>')
     + shown.map(r => catBarHTML(r, total)).join('')
     + (rest.length ? `<details class="cat-more"><summary>עוד ${rest.length} קטגוריות, ${formatCurrency(rest.reduce((s, r) => s + r.total, 0))}</summary>${rest.map(r => catBarHTML(r, total)).join('')}</details>` : '')
-    + refunds + spendingGapNote(periodTx, total)
+    + refunds
   if (!rows.length) { _pieChart = null; return }
   document.getElementById('expenseRingTotal').innerHTML = formatCurrency(total)
   _pieChart = drawChart('expensePieChart', {

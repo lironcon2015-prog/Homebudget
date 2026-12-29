@@ -1,16 +1,7 @@
-// ===== WHAT BOTH LAYOUTS SHOW =====
-// The phone draws its own markup from these, so the numbers cannot drift apart.
-function dashFigures(periodTx) {
-  const f = periodFigures(periodTx), saved = f.hiddenSavings - f.capitalIncome
-  const tile = (label, value, tone, icon, tip) => ({ label, text: formatCurrency(value), tone: tone || (value >= 0 ? 'income' : 'expense'), icon, tip })
-  const tiles = [
-    tile('הכנסות', f.income, 'income', 'trendingup'),
-    tile('הוצאות', f.expenses, 'expense', 'trendingdown', 'מה שירד מהבנק ושולם במזומן'),
-  ]
-  if (f.refunds > 0) tiles.push(tile('החזרים', f.refunds, 'refund', 'undo', 'כסף שחזר בתקופה. הוא לא מנוכה מההוצאות'))
-  if (f.hiddenSavings > 0 || f.capitalIncome > 0) tiles.push(tile('נשמר בחיסכון', saved, '', 'vault', 'הפקדות לחיסכון שנספרו כהוצאה, פחות כסף שנמשך ממנו ודיבידנדים'))
-  return { net: f.net, refunds: f.refunds, tiles }
-}
+// ===== DASHBOARD =====
+// Three questions, and nothing that does not answer one of them: how much is left
+// this month, what needs the user, what changed. The computer and the phone show the
+// same three cards. Whole shekels: the exact ones are a press away.
 
 function lastImportInfo(all) {
   const last = all.reduce((m, t) => (t.importedAt || 0) > (m?.importedAt || 0) ? t : m, null)
@@ -18,19 +9,6 @@ function lastImportInfo(all) {
   const days = _daysAgoLocal(last.importedAt)
   const rel = days <= 0 ? 'היום' : days === 1 ? 'אתמול' : `לפני ${days} ימים`
   return { text: `ייבוא אחרון: ${formatDate(_iso(new Date(last.importedAt)))} (${rel})`, title: last.sourceFile ? `קובץ: ${last.sourceFile}` : '' }
-}
-
-// Purchases by category, cards included — the same scope as the analysis screen.
-function dashCategoriesHTML(periodTx, limit = 6) {
-  const { rows, total } = expensesByCategory(periodTx)
-  const refunds = refundBucketLineHTML(refundBreakdownByCategory(periodTx))
-  if (!rows.length && !refunds) return '<p class="empty-line">אין הוצאות בתקופה הזו</p>'
-  // One row more is shown rather than hidden behind "one more category".
-  const shown = rows.length > limit + 1 ? rows.slice(0, limit) : rows
-  const rest = rows.slice(shown.length)
-  return shown.map(r => catBarHTML(r, total)).join('')
-    + (rest.length ? `<button type="button" class="card-link" onclick="navigate('analysis')">עוד ${rest.length} קטגוריות, ${formatCurrency(rest.reduce((s, r) => s + r.total, 0))} ›</button>` : '')
-    + refunds + spendingGapNote(periodTx, total)
 }
 
 // The kind of account, unless its name already says so.
@@ -52,125 +30,128 @@ function dashEmptyHTML() {
   })
 }
 
-function recentTransactions(all, n) {
-  return [...all].reverse().sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, n)
+const _dashMoney = (n, opts) => formatCurrency(n, { whole: true, ...opts })
+const _dashRow = (label, value, cls = '') => `<div class="dash-row ${cls}"><span>${label}</span><span>${value}</span></div>`
+
+function dashHTML() {
+  const all = getTransactions()
+  if (!all.length) return `<div class="card">${dashEmptyHTML()}</div>`
+  return _dashLeftHTML() + _dashTodoHTML() + _dashChangedHTML(all)
+}
+
+// ----- 1. how much is left -----
+function _dashLeftHTML() {
+  const o = monthOutlook(), month = _ym(new Date())
+  return `<section class="card dash-left"><h2 class="card-title">כמה נשאר החודש</h2>
+    ${o ? _dashOutlookHTML(o) : _dashBalanceOnlyHTML()}
+    ${_dashBudgetHTML(month)}
+  </section>`
+}
+
+function _dashOutlookHTML(o) {
+  const names = list => list.map(a => escHtml(a.name)).join(', ')
+  const notes = []
+  if (o.unknownCards.length) notes.push(`לא כולל את החיוב הבא של ${names(o.unknownCards)}, כי הדוח עוד לא יובא.`)
+  if (o.rest > 0) notes.push(`אם שאר ההוצאות מהחשבון יימשכו בקצב הזה, ירדו עוד כ-${_dashMoney(o.rest)}.`)
+  if (o.held > 0) notes.push(`${_dashMoney(o.held)} מהיתרה הם כסף של אחרים.`)
+  const due = d => _dashRow(`${escHtml(d.r.vendor)} <small>${formatDate(d.date)}</small>`, _dashMoney(d.amount))
+  const group = (label, total, rows) => total ? `<details class="dash-more"><summary>${_dashRow(label, _dashMoney(total))}</summary>${rows}</details>` : ''
+  return `<div class="dash-big ${o.expected < 0 ? 'expense-color' : ''}">${_dashMoney(o.expected)}</div>
+    <p class="dash-sub">היתרה הצפויה בעו״ש ובמזומן ב-${formatDate(_monthEndISO(o.month))}</p>
+    <div class="dash-rows">
+      ${_dashBalancesHTML(`היתרה ב-${formatDate(o.known)}`, o.balance)}
+      ${group('חיובים קבועים שעוד לא ירדו', -o.billsTotal, o.bills.map(due).join(''))}
+      ${group('כרטיסי אשראי שעוד לא חויבו', -o.cardsTotal, o.cards.map(c => _dashRow(`${escHtml(c.account.name)} <small>${formatDate(c.date)}</small>`, _dashMoney(-c.amount))).join(''))}
+      ${group('הכנסות קבועות שעוד לא נכנסו', o.incomeTotal, o.income.map(due).join(''))}
+    </div>
+    ${notes.length ? `<p class="gap-note">${notes.join(' ')}</p>` : ''}`
+}
+
+function _dashBalanceOnlyHTML() {
+  const known = bankKnownThrough()
+  return `<div class="dash-rows">${_dashBalancesHTML(known ? `היתרה ב-${formatDate(known)}` : 'היתרה', getCheckingCashBalance())}</div>
+    <p class="gap-note">${known ? 'הנתונים מהבנק ישנים מכדי לחשב צפי לסוף החודש.' : 'אין עדיין תנועות בנק, ולכן אין צפי לסוף החודש.'}
+      <button type="button" class="card-link" onclick="navigate('import')">ייבוא דוח ›</button></p>`
+}
+
+// Checking and cash only: what the app knows of the others is not a balance.
+function _dashBalancesHTML(label, total) {
+  const accounts = getAccounts().filter(a => PL_ACCOUNT_TYPES.has(a.type))
+  if (!accounts.length) return `<p class="empty-line">אין חשבון עו״ש או מזומן. <button type="button" class="card-link" onclick="openSettingsTab('accounts')">הוספת חשבון</button></p>`
+  return `<details class="dash-more" id="dashAccounts"><summary>${_dashRow(label, _dashMoney(total))}</summary>
+    ${accounts.map(a => _dashRow(escHtml(a.name), _dashMoney(getAccountBalance(a.id)))).join('')}</details>`
+}
+
+// Without the balance carried in from last month: that money is in the figure above.
+function _dashBudgetHTML(month) {
+  const rows = computeBudgetStatus(month).filter(r => r.type !== 'income' && !_isCarryover(r.categoryId))
+  const budget = rows.reduce((s, r) => s + r.budget, 0), actual = rows.reduce((s, r) => s + r.actual, 0)
+  const link = `<button type="button" class="card-link" onclick="navigate('budget')">תקציב ›</button>`
+  if (!(budget > 0)) return `<div class="dash-budget"><p class="gap-note">עוד לא הוגדר תקציב. ${link}</p></div>`
+  const left = budget - actual, pace = budgetOutlook(month)
+  return `<div class="dash-budget ${budgetLevel(actual, budget, false)}">
+    <div class="dash-row"><strong>${left >= 0 ? `נשארו ${_dashMoney(left)} בתקציב` : `${_dashMoney(-left)} מעל התקציב`}</strong>${link}</div>
+    <div class="budget-agg-bar-track"><div class="budget-agg-bar-fill" style="width:${Math.min(100, budgetPct(actual, budget))}%"></div></div>
+    <p class="gap-note">יצאו ${_dashMoney(actual)} מתוך ${_dashMoney(budget)}. ${pace ? budgetPaceText(pace) : ''}</p>
+  </div>`
+}
+
+// ----- 2. what needs the user -----
+let _dashBare = []
+function _dashTodoHTML() {
+  const proposals = agentProposals(), todo = _dashQueuesHTML(proposals) + agentRowsHTML(proposals), alerts = ANOM_rowsHTML()
+  return `<section class="card dash-todo"><h2 class="card-title">מה דורש טיפול</h2>${todo + alerts || '<p class="empty-line">אין כרגע מה לטפל</p>'}</section>`
+}
+
+// Transactions a proposal already covers are not counted a second time.
+function _dashQueuesHTML(proposals) {
+  const queue = (n, icon, title, detail, label, run) => !n ? '' : `<div class="todo-row">
+    <span class="todo-ic">${uiIcon(icon, 18)}</span>
+    <div class="todo-main"><strong>${title}</strong><span>${detail}</span></div>
+    <div class="todo-btns"><button type="button" class="btn-primary btn-sm" onclick="${run}">${label}</button></div>
+  </div>`
+  const covered = new Set(proposals.flatMap(p => p.covers || []))
+  _dashBare = INS_uncategorized().map(t => t.id).filter(id => !covered.has(id))
+  const bare = _dashBare.length, charges = suggestedRecurring().length
+  return queue(bare, 'folder', `${countOf(bare, 'עסקה אחת', 'עסקאות')} בלי קטגוריה`, 'הסיווג קובע את הניתוח ואת התקציב', 'סיווג מהיר', 'INS_openInbox(_dashBare)')
+    + queue(charges, 'refresh', `${countOf(charges, 'חיוב קבוע אחד מחכה', 'חיובים קבועים מחכים')} לאישור`, 'רק מה שאושר נספר בצפי ובקבועות', 'לאישור', "navigate('recurring')")
+}
+
+// ----- 3. what changed -----
+const DASH_CHANGE_MIN = 100, DASH_CHANGE_ROWS = 4
+function _dashChangedHTML(all) {
+  const known = _dataThrough(all) || all.reduce((m, t) => t.date > m ? t.date : m, '')
+  const month = [known.slice(0, 7), _ym(new Date())].sort()[0], c = comparePeriods(all, monthPeriod(month), 1)
+  const title = `<h2 class="card-title card-title-row">מה השתנה <button type="button" class="card-link" onclick="navigate('analysis')">ניתוח ›</button></h2>`
+  if (!c || !c.prev.length) return `<section class="card dash-changed">${title}<p class="empty-line">אין עדיין חודש קודם להשוות אליו</p></section>`
+  const change = (label, now, before, goodUp, run = '') => {
+    const d = Math.round(now) - Math.round(before)
+    const how = d === 0 ? 'ללא שינוי' : `<span class="${(d > 0) === goodUp ? 'income-color' : 'expense-color'}">${d > 0 ? '▲' : '▼'} ${_dashMoney(Math.abs(d))}</span>`
+    const inner = `<span>${label}</span><span class="dash-now">${_dashMoney(now)}</span><span class="dash-diff">${how}</span>`
+    return run ? `<button type="button" class="dash-change" onclick="${run}">${inner}</button>` : `<div class="dash-change dash-total">${inner}</div>`
+  }
+  // By purchases, like the categories under it: one total, and its parts.
+  const cur = expensesByCategory(c.cur), prev = expensesByCategory(c.prev)
+  const now = new Map(cur.rows.map(r => [r.catId, r])), before = new Map(prev.rows.map(r => [r.catId, r]))
+  const moved = [...new Set([...now.keys(), ...before.keys()])].map(id => ({ id, name: (now.get(id) || before.get(id)).name, now: now.get(id)?.total || 0, before: before.get(id)?.total || 0 }))
+    .filter(r => Math.abs(r.now - r.before) >= DASH_CHANGE_MIN).sort((a, b) => Math.abs(b.now - b.before) - Math.abs(a.now - a.before)).slice(0, DASH_CHANGE_ROWS)
+  return `<section class="card dash-changed">${title}
+    <p class="dash-sub">${formatMonth(month)} ${comparisonLabel(c, 1)}</p>
+    ${change('הכנסות', sumIncome(c.cur), sumIncome(c.prev), true)}
+    ${change('הוצאות', cur.total, prev.total, false)}
+    ${moved.length ? `<div class="dash-cats">איפה ההוצאות זזו</div>${moved.map(r => change(escHtml(r.name), r.now, r.before, false, `dashOpenCategory('${r.id}','${month}')`)).join('')}` : ''}
+  </section>`
+}
+
+function dashOpenCategory(catId, month) {
+  openTransactions({ category: catId, period: monthPeriod(month) })
 }
 
 // ===== DESKTOP =====
 function renderDashboard() {
   if (typeof IS_MOBILE_UI !== 'undefined' && IS_MOBILE_UI && typeof M_renderDashboard === 'function') return M_renderDashboard()
-  renderPeriodSelector('dashPeriodSelector', () => renderDashboard())
-  const period = getActivePeriod()
-  const all = getTransactions()
-  const periodTx = filterByEffectivePeriod(all, period)
-
-  document.getElementById('dashPeriodLabel').textContent = period.label
-  const last = lastImportInfo(all), lastEl = document.getElementById('dashLastImport')
+  const last = lastImportInfo(getTransactions()), lastEl = document.getElementById('dashLastImport')
   lastEl.textContent = last ? last.text : ''
   lastEl.title = last ? last.title : ''
-
-  const f = dashFigures(periodTx)
-  const up = f.net >= 0
-  document.getElementById('dashStats').innerHTML = `
-    <div class="bento-outer">
-      <div class="bento-hero">
-        <div class="bento-hero-main">
-          <div class="bento-hero-eyebrow">נטו בתקופה</div>
-          <div class="bento-hero-amount ${up ? 'income-color' : 'expense-color'}">${formatCurrency(f.net)}</div>
-        </div>
-        <div class="bento-hero-mid">
-          <div class="bento-hero-trend ${up ? 'tone-income' : 'tone-expense'}">${up ? '▲ תזרים חיובי' : '▼ תזרים שלילי'}</div>
-          <div class="bento-hero-sub">${f.refunds > 0 ? 'הכנסות פחות הוצאות, בתוספת החזרים' : 'הכנסות פחות הוצאות'}</div>
-        </div>
-      </div>
-      <div class="bento-rail">
-        ${statTilesHTML(f.tiles)}
-      </div>
-    </div>`
-
-  _renderAccountBalances()
-  _renderNonLiquidFlows(period)
-  const months = chartMonths(all, period)
-  document.getElementById('monthlyChartTitle').textContent = `הכנסות מול הוצאות, ${countOf(months.length, 'חודש אחד', 'חודשים')}`
-  drawFlowChart('monthlyChart', months)
-  document.getElementById('catBreakdown').innerHTML = dashCategoriesHTML(periodTx)
-  renderBudgetCard('dashBudget', _ym(new Date()))
-  _renderRecentTx(all)
-  INS_renderDashboard()
-  ANOM_renderInto('dashAnomalies')
-}
-
-function _renderAccountBalances() {
-  // Show ONLY checking + cash. Balances for CC / savings / investment are
-  // unreliable here because we don't have real-time data (CC has unpaid-but-
-  // not-yet-charged purchases; savings/investment usually lag or aren't imported).
-  const accs = getAccounts().filter(a => PL_ACCOUNT_TYPES.has(a.type))
-  const el = document.getElementById('dashAccounts')
-  if (!el) return
-  if (accs.length === 0) {
-    el.innerHTML = `<p class="empty-line">אין חשבון עו"ש או מזומן. <button type="button" class="card-link" onclick="openSettingsTab('accounts')">הוספת חשבון</button></p>`
-    return
-  }
-  el.innerHTML = accs.map(a => {
-    const bal = getAccountBalance(a.id)
-    const color = bal >= 0 ? 'var(--income)' : 'var(--expense)'
-    return `
-      <div class="account-balance-row">
-        <div>
-          <div class="list-item-name">${escHtml(a.name)}</div>
-          <div class="list-item-sub">${escHtml(accountSubtitle(a))}</div>
-        </div>
-        <span class="bal-amt" style="font-weight:700;color:${color}">${formatCurrency(bal)}</span>
-      </div>`
-  }).join('')
-}
-
-function _renderNonLiquidFlows(period) {
-  const el = document.getElementById('dashNonLiquidFlows')
-  const card = document.getElementById('dashNonLiquidFlowsCard')
-  if (!el) return
-  const accs = getAccounts().filter(a => !isLiquidAccount(a))
-  if (accs.length === 0) { el.innerHTML = ''; if (card) card.style.display = 'none'; return }
-  if (card) card.style.display = ''
-
-  const rows = accs.map(a => ({ acc: a, ...getAccountFlow(a.id, period) }))
-  const totalNet = rows.reduce((s, r) => s + r.net, 0)
-
-  el.innerHTML = `
-    <div class="card-title" style="display:flex;justify-content:space-between;align-items:baseline">
-      <span>תזרים חיסכון והשקעות</span>
-      <span style="font-size:.85rem;font-weight:600;color:${totalNet>=0?'var(--income)':'var(--expense)'}">נטו: ${formatCurrency(totalNet, { sign: true })}</span>
-    </div>
-    <div class="nonliquid-flow-list">
-      ${rows.map(r => `
-        <div class="nonliquid-flow-row">
-          <div>
-            <div class="list-item-name">${escHtml(r.acc.name)}</div>
-            <div class="list-item-sub">${escHtml(accountSubtitle(r.acc))}</div>
-          </div>
-          <div class="nonliquid-flow-nums">
-            <span class="income-color">${formatCurrency(r.deposited, { sign: true })}</span>
-            <span class="expense-color">${formatCurrency(-r.withdrawn)}</span>
-            <span style="font-weight:700;color:${r.net>=0?'var(--income)':'var(--expense)'}">${formatCurrency(r.net, { sign: true })}</span>
-          </div>
-        </div>`).join('')}
-    </div>`
-}
-
-function _renderRecentTx(all) {
-  const recent = recentTransactions(all, 10)
-  document.getElementById('recentTx').innerHTML = !recent.length ? dashEmptyHTML() : recent.map(tx => {
-    const cat = getCategoryById(tx.categoryId)
-    const cls = tx.type === 'transfer' ? 'amount-muted' : tx.type === 'refund' && tx.amount > 0 ? 'amount-ref' : tx.amount > 0 ? 'amount-inc' : 'amount-exp'
-    const badge = tx.type === 'transfer' || tx.type === 'refund' ? ` <span class="type-badge type-${tx.type}">${txTypeLabel(tx)}</span>` : ''
-    return `
-      <button type="button" class="recent-tx-item" onclick="openEditModal('${tx.id}')">
-        <span class="recent-tx-icon">${catIconHTML(cat, 18) || uiIcon('file', 18)}</span>
-        <span class="recent-tx-text">
-          <span class="recent-tx-name">${escHtml(resolveVendor(tx.vendor, tx.amount, getTxAliasDay(tx)) || tx.description || '—')}${badge}</span>
-          <span class="recent-tx-meta">${formatDate(tx.date)} · ${escHtml(cat?.name || NO_CATEGORY)}</span>
-        </span>
-        <span class="${cls}">${formatCurrency(tx.amount, { sign: true })}</span>
-      </button>`
-  }).join('')
+  document.getElementById('dashBody').innerHTML = dashHTML()
 }

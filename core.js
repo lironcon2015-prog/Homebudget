@@ -439,6 +439,7 @@ function _settleCcLumps(lumps, detail) {
       if (!used) continue
       left.set(k, left.get(k) - used)
       s.counted -= used; s.paid += used
+      s.cards = { ...s.cards, [card]: used }
       s.others += Math.min(used, Math.max(0, (detail.others?.get(k) || 0) * used / detail.get(k)))
     }
   }
@@ -456,7 +457,7 @@ function _settleCcLumps(lumps, detail) {
   const known = lumps.filter(t => target.get(t) !== _CC_LUMP_ANY), loose = lumps.filter(t => target.get(t) === _CC_LUMP_ANY)
   lumps.forEach(t => out.set(t, { counted: Math.abs(t.amount), paid: 0, others: 0, open: target.get(t) === _CC_LUMP_ANY }))
 
-  known.forEach(t => take(t, [target.get(t)]))
+  known.forEach(t => take(t, t.ccPaymentCards?.[0] === target.get(t) ? t.ccPaymentCards : [target.get(t)]))
   // One card is named, and the debit is for others as well.
   for (const t of known) {
     const s = out.get(t), more = s.paid && s.counted > CC_FEE_TOLERANCE ? matching(t, 1, det.ccAccPatterns) : null

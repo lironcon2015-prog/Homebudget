@@ -241,14 +241,14 @@ async function main() {
   await seed(np)
   const noChart = await np.evaluate(() => {
     const out = {}
-    for (const [screen, lastPart] of [['dashboard', 'recentTx'], ['analysis', 'topVendors']]) {
+    for (const [screen, lastPart] of [['analysis', 'topVendors']]) {
       navigate(screen)
       out[screen] = document.getElementById(lastPart).textContent.trim().length > 0
         && document.querySelectorAll(`#screen-${screen} .chart-missing`).length > 0
     }
     return out
   })
-  check('no chart library: dashboard and analysis still render', noChart.dashboard && noChart.analysis && !np._errors.length, JSON.stringify(noChart) + np._errors.join(' | '))
+  check('no chart library: the analysis still renders', noChart.analysis && !np._errors.length, JSON.stringify(noChart) + np._errors.join(' | '))
   await np.close()
 
   // ===== spreadsheet libraries load on demand and stay apart =====
