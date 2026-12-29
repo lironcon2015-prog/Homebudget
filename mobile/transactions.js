@@ -149,7 +149,7 @@ function M_txListRow(tx, accountId = '') {
   if (tx.installmentCurrent && tx.installmentTotal) badges += `<span class="m-badge">${uiIcon('card', 11)} ${tx.installmentCurrent}/${tx.installmentTotal}</span>`
   if (tx.standingOrder) badges += `<span class="m-badge" title="הוראת קבע">${uiIcon('pin', 11)}</span>`
   if (typeof ccLumpNeedsLink === 'function' && ccLumpNeedsLink(tx, _mCcDetail)) {
-    badges += `<span class="m-badge" title="נראית כתשלום מרוכז לכרטיס אשראי, אבל לא זוהה לאיזה כרטיס, ולכן היא מוצגת. אפשר לקשר אותה בחלון העסקה.">${uiIcon('link', 11)} לא מקושר</span>`
+    badges += `<span class="m-badge" title="נראית כתשלום מרוכז לכרטיס אשראי, אבל לא זוהה לאיזה כרטיס. בסיכומים נספר ממנה רק מה שהקניות בכרטיסים לא מסבירות. אפשר לקשר אותה בחלון העסקה.">${uiIcon('link', 11)} לא מקושר</span>`
   }
   const cat = getCategoryById(tx.categoryId)
   const isNonCounted = tx.type === 'transfer'

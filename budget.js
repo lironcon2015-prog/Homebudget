@@ -115,10 +115,8 @@ function migrateExcludeFromUnforeseen_v1() {
 }
 
 // CC lump detection moved to core.js (ccLumpTargetForTx / ccDetailByBill
-// / shouldDropCcLump) — shared by analysis & budget. A lump that targets a CC
-// account with itemized data is treated as a duplicate of the per-purchase
-// rows; a lump targeting a CC with no statements stays counted (it's the only
-// record of the spend).
+// / ccLumpCounted) — shared by analysis & budget. Of a card payment, only what
+// the purchases on its bill do not explain is counted.
 
 // Pre-computed once per call so budgetExpenseAmount doesn't re-derive these for
 // every tx.
@@ -138,10 +136,7 @@ function budgetExpenseAmount(t, ctx) {
   if (t.excludeFromBudget) return 0
   if (t.type === 'transfer') return 0
   if (ctx.savingsInvestIds.has(t.accountId)) return 0
-  if (shouldDropCcLump(t, ctx.ccDetail)) return 0
-  if (t.type === 'refund' && t.amount > 0) return 0
-  if (t.amount < 0) return Math.abs(t.amount)
-  return 0
+  return t.amount < 0 ? ccLumpCounted(t, ctx.ccDetail) : 0
 }
 
 function budgetRefundAmount(t, ctx) {
@@ -197,11 +192,9 @@ function _budgetCategoryProxy(catId) {
 
 // Per-category status for a specific month.
 //
-// SCOPE: analysis-style (CC detail per category, lump payment dropped) via
-// budgetExpenseAmount. A bank-side CC lump is dropped only when the CC account
-// it targets has detail txs in this month (the detail already counts under
-// food / fuel / etc.). When the CC account is detail-free, the lump still
-// counts — otherwise the user has no visibility into that spend at all.
+// SCOPE: analysis-style (CC detail per category) via budgetExpenseAmount. Of a
+// bank-side CC lump, only what the purchases on its bill do not explain counts:
+// all of it when the card has no statement here, or that spend would vanish.
 //
 // The residual rows (UNFORESEEN_ID for expense, OTHER_INCOME_ID for income)
 // aggregate every tx whose category isn't covered by another budget row in
@@ -296,10 +289,7 @@ function computeBudgetRowTxs(catId, monthKey, type, { includeExcluded = false } 
     : ((t) => {
         if (t.type === 'transfer') return 0
         if (ctx.savingsInvestIds.has(t.accountId)) return 0
-        if (shouldDropCcLump(t, ctx.ccDetail)) return 0
-        if (t.type === 'refund' && t.amount > 0) return 0
-        if (t.amount < 0) return Math.abs(t.amount)
-        return 0
+        return t.amount < 0 ? ccLumpCounted(t, ctx.ccDetail) : 0
       })
 
   const matchesRow = (t) => {
@@ -498,9 +488,10 @@ function _budgetGapNote(monthKey, expActual) {
   const txs = getTransactions().filter(t => getTxEffectiveMonth(t) === monthKey)
   const ctx = _budgetMonthContext()
   const removed = txs.reduce((s, t) => s + (t.excludeFromBudget ? budgetExpenseAmount({ ...t, excludeFromBudget: false }, ctx) : 0), 0)
+  const income = txs.reduce((s, t) => s + (t.excludeFromBudget && isCountedIncome(t) ? t.amount : 0), 0)
   const deficit = getBudgetsForMonth(monthKey).find(b => b.categoryId === CARRYOVER_EXPENSE_ID)?.amount || 0
   return spendingGapNote(txs, expActual - deficit + removed)
-    + (removed > 0 ? `<p class="gap-note">${formatCurrency(removed)} הוצאו ידנית מהתקציב ולא נספרים כאן.</p>` : '')
+    + (removed > 0 || income > 0 ? `<p class="gap-note">הוצאו ידנית מהתקציב ולא נספרים כאן: ${[removed > 0 ? `${formatCurrency(removed)} מההוצאות` : '', income > 0 ? `${formatCurrency(income)} מההכנסות` : ''].filter(Boolean).join(', ')}.</p>` : '')
 }
 
 // Two short lists: overruns (more than 30% above the budget and at least ₪300),

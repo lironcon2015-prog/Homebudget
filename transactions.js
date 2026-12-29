@@ -214,7 +214,8 @@ function _getFiltered() {
   // Not when looking at the bank account itself: there it is simply a line of
   // the statement, and the running balance jumped with nothing to explain it.
   const _ccDetail = ccDetailByBill()
-  const _dropCcLump = t => t.accountId !== account && shouldDropCcLump(t, _ccDetail)
+  // One that could not be tied to its card stays listed, with a mark, and counts as nothing.
+  const _dropCcLump = t => t.accountId !== account && shouldDropCcLump(t, _ccDetail) && !ccLumpNeedsLink(t, _ccDetail)
   return filterByEffectivePeriod(getTransactions(), period)
     .filter(t => {
       if (_dropCcLump(t)) return false
@@ -271,7 +272,10 @@ function _getFiltered() {
 // listed, the purchases of a card included, so they are not the dashboard's
 // figures. Seen from one account, money that came into it is income.
 function _txListSums(list, accountId) {
-  const rows = list.filter(t => t.type !== 'transfer').map(t => ({ t, amount: _txViewAmount(t, accountId) }))
+  const detail = ccDetailByBill()
+  // Next to the purchases, a card payment adds only what they do not explain.
+  const amount = t => !accountId && t.amount < 0 ? -ccLumpCounted(t, detail) : _txViewAmount(t, accountId)
+  const rows = list.filter(t => t.type !== 'transfer').map(t => ({ t, amount: amount(t) }))
   const sum = pick => rows.reduce((s, r) => s + (pick(r.amount) ? r.amount : 0), 0)
   const income = sum(a => a > 0), expenses = -sum(a => a < 0)
   return {
@@ -396,7 +400,7 @@ function _drawTxTable() {
               })()
             : ''
           const ccLinkBadge = (typeof ccLumpNeedsLink === 'function' && ccLumpNeedsLink(tx, _ccDetailAccs))
-            ? `<button type="button" class="type-badge type-expense" title="נראית כתשלום מרוכז לכרטיס אשראי, אבל לא זוהה לאיזה כרטיס, ולכן היא מוצגת. לחיצה פותחת את הקישור לכרטיס." onclick="openEditModal('${tx.id}')">${uiIcon('link', 11)} לא מקושר לכרטיס</button>`
+            ? `<button type="button" class="type-badge type-expense" title="נראית כתשלום מרוכז לכרטיס אשראי, אבל לא זוהה לאיזה כרטיס. בסיכומים נספר ממנה רק מה שהקניות בכרטיסים לא מסבירות. לחיצה פותחת את הקישור לכרטיס." onclick="openEditModal('${tx.id}')">${uiIcon('link', 11)} לא מקושר לכרטיס</button>`
             : ''
           const standingOrderBadge = tx.standingOrder
             ? `<span class="type-badge type-transfer">${uiIcon('pin', 12)} הוראת קבע</span>`

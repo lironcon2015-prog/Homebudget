@@ -639,7 +639,9 @@ function _catSharePct(total, whole) {
 function spendingGapNote(periodTx, purchases) {
   const bank = sumExpenses(periodTx)
   if (Math.abs(bank - purchases) < 1) return ''
-  return `<p class="gap-note">סך הכול ${formatCurrency(purchases)} לפי הקניות עצמן. מהבנק ירדו ${formatCurrency(bank)}, כי חיוב הכרטיס לא תמיד שווה לסכום הקניות שבו.</p>`
+  const why = purchases > bank ? 'ההפרש הוא קניות בכרטיס שהתשלום עליהן לא נמצא בבנק בתקופה הזו, או זיכויים שקוזזו מהחיוב'
+    : 'ההפרש הוא עמלות כרטיס, או תשלום על קניות ששויכו לתקופה אחרת'
+  return `<p class="gap-note">סך הכול ${formatCurrency(purchases)} לפי הקניות עצמן. מהבנק ירדו ${formatCurrency(bank)}. ${why}.</p>`
 }
 
 // Text on a canvas does not switch to the font when it arrives; draw once more.

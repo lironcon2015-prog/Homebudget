@@ -1,4 +1,4 @@
-const APP_VERSION = '1.55.0'
+const APP_VERSION = '1.56.0'
 
 // ===== STORAGE =====
 // Hot keys are cached as parsed objects: getTransactions() etc. used to
@@ -332,7 +332,8 @@ const DEFAULT_PROMPT = `אתה מנתח דוחות בנק ישראלים. נתח
 - description: העתק את שדה "פירוט" / "תיאור" מהקובץ במלואו (כולל ציוני "תשלום X מתוך Y", "הוראת קבע", ושמות נמענים בעסקאות ביט/פייבוקס)
 - chargeDate: אם בקובץ יש עמודה "תאריך חיוב" / "יום חיוב" / "מועד חיוב" – מלא אותה כאן בפורמט YYYY-MM-DD. אחרת – השמט את השדה לחלוטין
 - אל תכלול יתרות חשבון כעסקאות
-- חיובי כרטיס אשראי מרוכזים (ויזה, מסטרקארד, ישראכרט, כאל, אמקס, דיינרס, לאומי קארד, מקס) – סמן כ-transfer
+- חיובי כרטיס אשראי מרוכזים (ויזה, מסטרקארד, ישראכרט, כאל, אמקס, דיינרס, לאומי קארד, מקס) – סמן כ-expense בסכום שלילי, לעולם לא transfer
+- זיכוי או ביטול עסקה בכרטיס אשראי – סמן כ-refund בסכום חיובי
 - מיין לפי תאריך עולה
 
 סיווג לקטגוריות (חובה לכל עסקה):
@@ -765,7 +766,7 @@ function openEditModal(id) {
     ${ccAccs.length === 0 ? '' : `<div class="modal-row" id="editCcLinkRow" style="display:${showCcLink}">
       <label class="form-label" for="editCcLink">תשלום מרוכז לכרטיס</label>
       <select id="editCcLink"><option value="">— לא מקושר —</option>${ccOptions}</select>
-      ${hint('השורה נשארת הוצאה שנספרת, ונשמטת מהרשימה ומפירוט הקטגוריות כשיש פירוט עסקאות לאותו חיוב — כדי שאותו כסף לא ייספר פעמיים.')}
+      ${hint('בפירוט הקטגוריות ובתקציב נספרות הקניות שבכרטיס, ומהתשלום הזה רק מה שהן לא מסבירות. כך אותו כסף לא נספר פעמיים.')}
     </div>`}
     <div class="modal-row"><label class="form-label" for="editNotes">הערות</label><input id="editNotes" value="${escAttr(tx.notes || '')}"></div>
     <details class="editm-more" ${moreOpen ? 'open' : ''}><summary>עוד אפשרויות</summary>
@@ -1109,7 +1110,7 @@ function saveEditModal() {
 }
 
 function propagateCategoryToSimilar(txs, vendor, categoryId, skipId) {
-  if (typeof normalizeVendorForAutocat !== 'function') return 0
+  if (typeof normalizeVendorForAutocat !== 'function' || isNamelessPayment(vendor)) return 0
   const target = normalizeVendorForAutocat(vendor)
   if (!target) return 0
   let count = 0
@@ -1151,7 +1152,9 @@ async function applyCategoryToAllSimilar() {
   let changed = 0
   const undo = undoable(['finTransactions'], () => {
     matches.forEach(t => {
-      if (t.categoryId !== catId) { t.categoryId = catId; t.categorySource = 'propagated'; changed++ }
+      if (t.categoryId !== catId) changed++
+      t.categoryId = catId
+      t.categorySource = 'manual'     // chosen for all of them, so all of them teach
     })
     DB.set('finTransactions', txs)
   })
@@ -1174,7 +1177,7 @@ async function deleteFromModal() {
 }
 
 // ===== MIGRATIONS =====
-const CC_KEYWORDS = ['ויזה','visa','מסטרקארד','mastercard','ישראכרט','isracard','כאל','cal','אמריקן אקספרס','american express','amex','דיינרס','diners','לאומי קארד','לאומי ויזה','מקס','max','כרטיס אשראי','credit card','חיוב כרטיס']
+const CC_KEYWORDS = ['ויזה','visa','מסטרקארד','מסטרקרד','מאסטרקארד','מאסטרקרד','מסטר קארד','mastercard','ישראכרט','isracard','כאל','cal','כ.א.ל','כרטיסי אשראי לישראל','אמריקן אקספרס','american express','amex','דיינרס','diners','לאומי קארד','לאומי ויזה','מקס','max','כרטיס אשראי','credit card','חיוב כרטיס']
 
 function migrateCreditCardTransfers() {
   if (localStorage.getItem('migration_cc_transfers')) return
@@ -1771,6 +1774,35 @@ function migrateBalanceAdjustments_v1() {
   localStorage.setItem('migration_balance_adjustments_v1', '1')
 }
 
+// Rows saved before importedTxType existed. Credits on a card were income, so no
+// screen showed them; a card payment the AI read was a transfer, and left the
+// expenses. A transfer in a file the AI did not read is the user's own choice.
+function migrateCardRowTypes_v1() {
+  if (localStorage.getItem('migration_card_row_types_v1') === '1') return
+  invalidateCcLumpDetectCache()
+  const accounts = new Map(getAccounts().map(a => [a.id, a])), incomeCats = new Set(getCategories().filter(c => c.type === 'income').map(c => c.id))
+  const byAi = new Set(DB.get('finSourceDocs', []).filter(d => d.parser === 'ai').map(d => d.id))
+  const txs = getTransactions()
+  let changed = 0
+  for (const t of txs) {
+    const account = accounts.get(t.accountId)
+    if (!account || t.balanceAdjustment) continue
+    const credit = account.type === 'credit_card' && t.amount > 0 && t.type === 'income'
+    const payment = account.type !== 'credit_card' && t.type === 'transfer' && t.amount < 0 && !t.transferAccountId && !t.ccPaymentForAccountId
+      && (byAi.has(t.srcDoc) || /\.pdf$/i.test(t.sourceFile || ''))
+    const type = credit || payment ? importedTxType(t, account) : t.type
+    if (type === t.type) continue
+    t.type = type
+    if (type === 'refund' && incomeCats.has(t.categoryId) && t.categorySource !== 'manual') { t.categoryId = ''; delete t.categorySource }
+    changed++
+  }
+  if (changed > 0) {
+    DB.set('finTransactions', txs)
+    autoLinkTransfersByPattern()
+  }
+  localStorage.setItem('migration_card_row_types_v1', '1')
+}
+
 // The models Google retired leave a saved list, and the current ones join its end.
 function migrateGeminiModels_v1() {
   if (localStorage.getItem('migration_gemini_models_v1') === '1') return
@@ -1853,6 +1885,7 @@ const MIGRATIONS = [
   ['migration_duplicate_ids_v1',                  '',           () => migrateDuplicateIds_v1()],
   ['migration_balance_adjustments_v1',            '',           () => migrateBalanceAdjustments_v1()],
   ['migration_gemini_models_v1',                  '',           () => migrateGeminiModels_v1()],
+  ['migration_card_row_types_v1',                 '',           () => migrateCardRowTypes_v1()],
 ]
 
 // The first start of a new version rewrites stored data. How it was goes into the

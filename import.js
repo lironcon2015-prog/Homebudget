@@ -791,15 +791,24 @@ function _reconcileParsed(parsed, accountId, declaredScope) {
     return (topN / total) >= AUTOCAT_CONFIDENCE_THRESHOLD ? topCat : ''
   }
 
+  const chosenFor = chosenCategoryByVendor(existingAll)
+
   // Enrich, categorise and resolve the cycle — without mutating any date.
   const rows = (Array.isArray(parsed) ? parsed : []).map(raw => {
     const t = (typeof enrichDetectedFields === 'function') ? enrichDetectedFields(raw) : { ...raw }
     const bm = _billingMonthForRow(t, account, scope)
-    const catFromName    = matchCategory(t)
-    const catFromRules   = catFromName ? '' : matchVendorToCategory(t.vendor, t.description)
-    const catFromAutocat = (catFromName || catFromRules) ? '' : suggestFromAutocat(t.vendor)
+    t.type = importedTxType(t, account)
+    // The user's own rule, then what they chose for this vendor, then guesses.
+    const own = matchVendorToCategory(t.vendor, t.description, { builtIn: false }), chosen = own ? '' : chosenFor(t.vendor)
+    const guess = !own && !chosen && !isNamelessPayment(t.vendor)
+    const catFromName    = guess ? matchCategory(t) : ''
+    const catFromRules   = own || (guess && !catFromName ? matchVendorToCategory(t.vendor, t.description) : '')
+    const catFromAutocat = chosen || (!guess || catFromName || catFromRules ? '' : suggestFromAutocat(t.vendor))
     const catSource = catFromName ? (_lastTemplateName ? 'import' : 'ai')
                     : catFromRules ? 'rule' : catFromAutocat ? 'autocat' : ''
+    // A credit belongs to what was bought, never to a kind of income.
+    const found = catFromName || catFromRules || catFromAutocat
+    const category = t.type === 'refund' && cats.find(c => c.id === found)?.type === 'income' ? '' : found
     const billingMonth = typeof bm === 'string' ? bm : bm.month
     // Last charge of an installment plan, counted forward from THIS
     // installment's own cycle: cycle + (total - current). Never reconstructs a
@@ -824,8 +833,8 @@ function _reconcileParsed(parsed, accountId, declaredScope) {
       _installmentFinalMonth: installmentFinalMonth,
       _billingMonth: billingMonth,
       _billingProvenance: typeof bm === 'string' ? 'derived' : bm.provenance,
-      _categoryId: catFromName || catFromRules || catFromAutocat,
-      _categorySource: catSource,
+      _categoryId: category,
+      _categorySource: category ? catSource : '',
       _accountId: accountId,
     }
   })

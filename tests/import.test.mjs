@@ -533,3 +533,15 @@ test('the derived instalment charge date round-trips to its own cycle', () => {
     assert.equal(ctx.getTxEffectiveMonth(t), '2026-08')
   }
 })
+
+test('the category chosen for a vendor beats the guess in the file and the built-in list', () => {
+  const cats = [{ id: 'cat_food', name: 'מזון', type: 'expense' }, { id: 'gifts', name: 'מתנות', type: 'expense' }, { id: 'inc', name: 'הכנסות', type: 'income' }]
+  const ctx = makeImport({ accounts: [CC, BANK], categories: cats, transactions: [
+    { id: 'm', accountId: 'cc1', date: '2026-05-01', amount: -10, vendor: 'שופרסל', type: 'expense', categoryId: 'gifts', categorySource: 'manual' }] })
+  const r = runImport(ctx, [
+    { date: '2026-06-01', amount: -20, vendor: 'שופרסל', description: '', type: 'expense', category: 'מזון' },
+    { date: '2026-06-02', amount: 35, vendor: 'זארה', description: '', type: 'income', category: 'הכנסות' },
+    { date: '2026-06-03', amount: -900, vendor: 'העברה בביט', description: '', type: 'expense', category: 'מזון' },
+  ], 'cc1')
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(r.map(t => [t.type, t._categoryId]))), [['expense', 'gifts'], ['refund', ''], ['expense', '']])
+})

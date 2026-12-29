@@ -164,9 +164,9 @@ function textHasWord(text, word, { open = false, glue = true } = {}) {
 
 // ===== CC LUMP DETECTION (shared by analysis & budget) =====
 // A "CC lump" is a bank-side aggregate payment that pays off a CC account.
-// We drop it from expense breakdowns ONLY IF that CC account already has
-// itemized statement data in the same tx set — otherwise the lump is the
-// user's only visibility into the spend and must remain counted.
+// Expense breakdowns count of it only what the purchases on that bill do not
+// explain (ccLumpCounted): all of it when there is no statement, nothing when
+// the statement is here, the difference when only a part of it is.
 //
 // Detection order (most specific → least):
 //   1. explicit `ccPaymentForAccountId` flag set by autoLinkTransfersByPattern.
@@ -205,6 +205,21 @@ function ccBrandInText(text, brand) {
   return textHasWord(text.replace(_CC_BRAND_LOOKALIKES, ' '), brand)
 }
 
+// The ways a bank or a card's name writes the same brand.
+const _CC_BRAND_FORMS = {
+  visa: ['ויזה', 'visa'],
+  mastercard: ['מסטרקארד', 'מסטרקרד', 'מאסטרקארד', 'מאסטרקרד', 'מסטר קארד', 'mastercard'],
+  isracard: ['ישראכרט', 'isracard'],
+  cal: ['כאל', 'cal', 'כ.א.ל', 'כרטיסי אשראי לישראל'],
+  amex: ['אמריקן אקספרס', 'american express', 'amex'],
+  diners: ['דיינרס', 'diners'],
+  max: ['מקס', 'max', 'לאומי קארד'],
+}
+const _CC_BRAND_OF = new Map(Object.entries(_CC_BRAND_FORMS).flatMap(([brand, forms]) => forms.map(f => [f, brand])))
+function _ccBrandsIn(text, keywords) {
+  return [...new Set(keywords.filter(k => ccBrandInText(text, k)).map(k => _CC_BRAND_OF.get(k) || k))]
+}
+
 let _ccLumpDetectCache = null
 let _ccLumpDetectCacheTs = 0
 function _getCcLumpDetect() {
@@ -221,7 +236,7 @@ function _getCcLumpDetect() {
     // Learned automatically on import — no user configuration involved.
     idents: _ccIdentifierVariants(a.identifiers),
     // Brand words the card's OWN name/institution already carries ("ויזה כאל").
-    brands: keywords.filter(k => ccBrandInText(((a.name || '') + ' ' + (a.institution || '')).toLowerCase(), k)),
+    brands: _ccBrandsIn(((a.name || '') + ' ' + (a.institution || '')).toLowerCase(), keywords),
   }))
   _ccLumpDetectCache = { hasCc, ccAccPatterns, keywords }
   _ccLumpDetectCacheTs = now
@@ -249,10 +264,10 @@ function ccResolveCardFromText(text, det) {
     })
     if (hits.length === 1) return hits[0].id
   }
-  const brandHits = det.ccAccPatterns.filter(a => a.brands.some(b => ccBrandInText(text, b)))
-  if (brandHits.length === 1) return brandHits[0].id
-  if (det.keywords.some(k => ccBrandInText(text, k))) return _CC_LUMP_ANY
-  return null
+  const brands = _ccBrandsIn(text, det.keywords)
+  if (!brands.length) return null
+  const shared = det.ccAccPatterns.map(a => a.brands.filter(b => brands.includes(b)).length), most = Math.max(...shared)
+  return most && shared.filter(n => n === most).length === 1 ? det.ccAccPatterns[shared.indexOf(most)].id : _CC_LUMP_ANY
 }
 
 function ccLumpTargetForTx(t) {
@@ -268,7 +283,9 @@ function ccLumpTargetForTx(t) {
   return ccResolveCardFromText(text, det)
 }
 
-// What each card's own rows add up to, per bill: 'cardId|YYYY-MM' → purchases.
+// What each card's own rows add up to, per bill: 'cardId|YYYY-MM' → purchases
+// less credits, which is what the bank is charged. `settled` on the same map says
+// what each bank payment paid for (_settleCcLumps).
 //
 // Per bill, not per card. A card with a statement for June and none for July
 // used to count as "has detail" for a period holding both, so July's lump — the
@@ -285,10 +302,13 @@ function ccDetailByBill() {
   const out = new Map()
   if (cards.size) {
     for (const t of getTransactions()) {
-      if (!cards.has(t.accountId) || !(t.amount < 0) || t.type === 'transfer') continue
+      if (!cards.has(t.accountId) || !t.amount || t.type === 'transfer') continue
       const key = t.accountId + '|' + getTxEffectiveMonth(t)
       out.set(key, (out.get(key) || 0) - t.amount)
     }
+    for (const [key, sum] of out) if (sum <= 0) out.delete(key)
+    const lumps = getTransactions().filter(t => t.id && ccLumpTargetForTx(t))
+    out.settled = new Map([..._settleCcLumps(lumps, out)].map(([t, s]) => [t.id, s]))
   }
   if (rev !== null) { _ccDetailCache = out; _ccDetailCacheRev = rev }
   return out
@@ -307,14 +327,77 @@ function _ccLumpBillMonth(t, cardId) {
   return month
 }
 
-// Is the card's own detail enough to stand in for this payment? Half is the
-// point where dropping the lump misstates the total less than keeping it. It
-// matters where a bill has a few stray rows and no statement: purchases abroad
-// are billed in the month they were made, ahead of the statement they came in.
-const CC_DETAIL_MIN_SHARE = 0.5
-function _ccLumpCovered(t, cardId, detail) {
-  const total = detail.get(cardId + '|' + _ccLumpBillMonth(t, cardId)) || 0
-  return total > 0 && total >= Math.abs(t.amount) * CC_DETAIL_MIN_SHARE
+// Pays every bank payment out of the purchases it covers. A purchase is used
+// once, so two payments can never both be explained by the same statement, and
+// spending always comes out as the larger of the two: what was paid, or what was
+// bought. Nothing is counted twice and nothing disappears.
+//   counted — what of the payment no purchase explains
+//   open    — looks like a card payment, but the card or cards are not known
+//
+// A payment that names no single card is matched by its amount: the one set of
+// bills that adds up to it. That also covers one debit for several cards.
+const CC_FEE_TOLERANCE = 20      // a card fee the statement does not list
+function _settleCcLumps(lumps, detail) {
+  const left = new Map(detail), out = new Map(), det = _getCcLumpDetect()
+  const key = (t, card) => card + '|' + _ccLumpBillMonth(t, card)
+  const take = (t, cards) => {
+    const s = out.get(t)
+    for (const card of cards) {
+      const k = key(t, card), used = Math.min(s.counted, left.get(k) || 0)
+      if (!used) continue
+      left.set(k, left.get(k) - used)
+      s.counted -= used; s.paid += used
+    }
+  }
+  // The only set of whole bills that adds up to what is left of the payment.
+  const matching = (t, slack, cards) => {
+    const due = out.get(t).counted
+    const open = cards.filter(a => (left.get(key(t, a.id)) || 0) > 0).slice(0, 10), hits = []
+    for (let bits = 1; bits < 1 << open.length; bits++) {
+      const set = open.filter((_, i) => bits >> i & 1)
+      if (Math.abs(set.reduce((s, a) => s + left.get(key(t, a.id)), 0) - due) <= slack) hits.push(set.map(a => a.id))
+    }
+    return hits.length === 1 ? hits[0] : null
+  }
+  const target = new Map(lumps.map(t => [t, ccLumpTargetForTx(t)]))
+  const known = lumps.filter(t => target.get(t) !== _CC_LUMP_ANY), loose = lumps.filter(t => target.get(t) === _CC_LUMP_ANY)
+  lumps.forEach(t => out.set(t, { counted: Math.abs(t.amount), paid: 0, open: target.get(t) === _CC_LUMP_ANY }))
+
+  known.forEach(t => take(t, [target.get(t)]))
+  // One card is named, and the debit is for others as well.
+  for (const t of known) {
+    const s = out.get(t), more = s.paid && s.counted > CC_FEE_TOLERANCE ? matching(t, 1, det.ccAccPatterns) : null
+    if (more) take(t, more)
+  }
+
+  // Cards the line may be about: of the same brand, or whose name tells no brand.
+  const maybe = t => {
+    const brands = _ccBrandsIn(((t.vendor || '') + ' ' + (t.description || '')).toLowerCase(), det.keywords)
+    return det.ccAccPatterns.filter(a => !a.brands.length || a.brands.some(b => brands.includes(b)))
+  }
+  for (const [slack, all] of [[1, true], [1, false], [CC_FEE_TOLERANCE, false]]) {
+    for (const t of loose) {
+      const s = out.get(t), cards = s.open ? matching(t, slack, all ? det.ccAccPatterns : maybe(t)) : null
+      if (cards) { take(t, cards); s.open = false }
+    }
+  }
+  // Still not known. The purchases no payment claimed are probably its own.
+  loose.forEach(t => { if (out.get(t).open) take(t, maybe(t).map(a => a.id)) })
+
+  out.forEach(s => { if (s.paid && s.counted <= CC_FEE_TOLERANCE) s.counted = 0 })
+  return out
+}
+
+function _ccLumpState(t, detail) {
+  if (t.id && detail.settled?.has(t.id)) return detail.settled.get(t.id)
+  return ccLumpTargetForTx(t) ? _settleCcLumps([t], detail).get(t) : null
+}
+
+// What one outgoing row adds to spending by purchases: its amount, except for a
+// card payment.
+function ccLumpCounted(t, detail = ccDetailByBill()) {
+  const s = _ccLumpState(t, detail)
+  return s ? s.counted : Math.abs(t.amount)
 }
 
 // Waiting for a category. A card payment whose purchases are listed is not: the
@@ -327,31 +410,16 @@ function monthPeriod(month) {
   return { key: 'custom', label: formatMonth(month), start: `${month}-01`, end: `${month}-${_lastDayOf(month)}` }
 }
 
+// A card payment whose purchases are all listed: they are counted instead of it.
 function shouldDropCcLump(t, detail = ccDetailByBill()) {
-  const target = ccLumpTargetForTx(t)
-  if (!target) return false
-  // Generic CC payment (matched a brand keyword but not a SPECIFIC card): we
-  // can't tie it to a scraped card, and it's most likely a non-scraped card
-  // whose lump is the only record of that spend — so KEEP it (counts as a
-  // general credit-card expense in analysis/budget). Only a lump tied to a
-  // specific card that has itemized detail for that bill is dropped (its detail
-  // rows count instead). To neutralize a scraped card's lump, give that card
-  // identifying paymentVendorPatterns (e.g. its 4-digit number) so it matches
-  // specifically.
-  if (target === _CC_LUMP_ANY) return false
-  return _ccLumpCovered(t, target, detail)
+  const s = _ccLumpState(t, detail)
+  return !!s && s.counted === 0
 }
 
-// A row we can SEE is a credit-card payment but cannot tie to a specific card,
-// while at least one card in the set does carry itemized detail. Such a row is
-// deliberately KEPT (dropping a lump we can't attribute would hide real
-// spending) — but it is exactly the row that used to reappear with no
-// explanation, so the UI flags it and offers the one-click link instead of the
-// user having to guess why the same charge is listed twice.
+// A card payment that could not be tied to its card, while some card does have a
+// statement. The screens keep it listed and offer the link.
 function ccLumpNeedsLink(t, detail = ccDetailByBill()) {
-  if (detail.size === 0) return false
-  if (t.ccPaymentForAccountId) return false
-  return ccLumpTargetForTx(t) === _CC_LUMP_ANY
+  return detail.size > 0 && !!_ccLumpState(t, detail)?.open
 }
 
 // ===== ANALYSIS EXPENSE SCOPE =====
@@ -359,10 +427,7 @@ function ccLumpNeedsLink(t, detail = ccDetailByBill()) {
 // show individual CC purchases with their categories instead of the lump-sum
 // bank payment. Rules:
 //   - skip transfers (internal money movement)
-//   - skip CC lump payments whose target CC has itemized data in this tx set
-//     (the detail rows already contribute; counting both = double-count).
-//     If the target CC has no itemized data, KEEP the lump — it's the only
-//     record of the spend.
+//   - of a CC lump payment, only what the purchases on its bill do not explain
 //   - skip savings/investment account rows — prefer the bank-side transfer
 //     (which already carries the "savings" category)
 //   - include negative amounts on bank (checking/cash) AND on CC accounts
@@ -378,9 +443,7 @@ function _inAnalysisScope(t, savingsInvestIds, detail) {
 }
 function analysisExpenseAmount(t, savingsInvestIds, detail) {
   if (!_inAnalysisScope(t, savingsInvestIds, detail)) return 0
-  if (t.type === 'refund' && t.amount > 0) return 0
-  if (t.amount < 0) return Math.abs(t.amount)
-  return 0
+  return t.amount < 0 ? ccLumpCounted(t, detail) : 0
 }
 function analysisRefundAmount(t, savingsInvestIds, detail) {
   if (!_inAnalysisScope(t, savingsInvestIds, detail)) return 0
@@ -1126,11 +1189,31 @@ function autoLinkTransfersByPattern() {
   return changed
 }
 
+// ===== TYPE OF AN IMPORTED ROW =====
+// A file says plus or minus, and the AI guesses. The account says the rest:
+// money that comes back on a card is a credit and never income, and the bank's
+// payment of a card is money that left the account and never a transfer.
+const _BANK_CREDIT = /ביטול\s+עסק|(?:זיכוי|החזר)\s+(?:עסק|מבית\s+עסק|כרטיס|אשראי)/
+function importedTxType(t, account) {
+  const text = ((t.vendor || '') + ' ' + (t.description || '')).toLowerCase()
+  if (account?.type === 'credit_card') {
+    if (t.amount > 0) return t.type === 'transfer' ? 'transfer' : 'refund'
+    return t.type === 'transfer' ? 'expense' : t.type
+  }
+  if (!account || !PL_ACCOUNT_TYPES.has(account.type)) return t.type
+  const cardNamed = CC_KEYWORDS.some(k => ccBrandInText(text, k.toLowerCase()))
+  if (t.type === 'transfer' && t.amount < 0) {
+    return cardNamed || ccLumpTargetForTx({ ...t, accountId: account.id, type: 'expense' }) ? 'expense' : 'transfer'
+  }
+  if (t.type === 'income' && t.amount > 0 && (_BANK_CREDIT.test(text) || (cardNamed && text.includes('זיכוי')))) return 'refund'
+  return t.type
+}
+
 // ===== CC PURCHASES FIX =====
 // Bug fix: prior migration marked negative bank tx with CC-keyword vendor as transfer.
 // But if a CC statement was imported, its ACTUAL purchases might also carry CC-keyword
 // descriptions and get wrongly marked as transfer.
-// Fix: for transactions on credit_card accounts, force type='expense' (amount<0) or 'income' (amount>0)
+// Fix: for transactions on credit_card accounts, force type='expense' (amount<0) or 'refund' (amount>0)
 function fixCcStatementTypes() {
   const ccIds = new Set(getAccounts().filter(a => a.type === 'credit_card').map(a => a.id))
   if (ccIds.size === 0) return 0
@@ -1140,7 +1223,7 @@ function fixCcStatementTypes() {
     if (!ccIds.has(t.accountId)) return
     if (t.type === 'transfer' && !t.ccPaymentForAccountId) {
       // CC account transaction mistakenly marked as transfer - fix
-      t.type = t.amount > 0 ? 'income' : 'expense'
+      t.type = t.amount > 0 ? 'refund' : 'expense'
       changed++
     }
   })
@@ -1235,7 +1318,7 @@ function _accountDerivedRules() {
   return rules
 }
 
-function matchVendorToCategory(vendor, description) {
+function matchVendorToCategory(vendor, description, { builtIn = true } = {}) {
   const text = ((vendor || '') + ' ' + (description || '')).toLowerCase().trim()
   if (!text) return ''
 
@@ -1247,6 +1330,7 @@ function matchVendorToCategory(vendor, description) {
     }
   }
 
+  if (!builtIn) return ''
   const payee = _ruleText(vendor)
   if (_P2P_PAYEE.test(payee)) return ''
   const words = _ruleText(text)

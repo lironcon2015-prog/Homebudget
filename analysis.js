@@ -591,7 +591,7 @@ function _buildChatContext(question) {
       return {
         date: t.date,
         effMonth: getTxEffectiveMonth(t),
-        amount: Math.round(t.amount),
+        amount: Math.round(t.amount < 0 ? -ccLumpCounted(t) : t.amount),
         vendor: vendor,
         category: catName(t.categoryId),
         account: acc ? `${acc.name}/${acc.type}` : '—',

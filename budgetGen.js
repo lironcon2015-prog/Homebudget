@@ -51,14 +51,13 @@ function _bgTrimmedMean25(values) {
 
 // Amount contributed by a tx to a category's baseline, by category type.
 // Expense uses budgetExpenseAmount with a per-month context (CC detail per
-// category, lump CC payments dropped only when the targeted CC account has
-// detail txs in the same month) — matches computeBudgetStatus so the
+// category, of a lump CC payment only what that detail does not explain) — matches computeBudgetStatus so the
 // proposed baseline reflects the same numbers the budget tracker will report.
 // Refunds contribute nothing (budgetExpenseAmount is gross since 1.47.0): a
 // baseline built from netted months would plan next month's ceiling around a
 // credit that already happened once and will not repeat.
 function _bgCategoryAmount(t, type, ctx) {
-  if (type === 'income') return isCountedIncome(t) ? t.amount : 0
+  if (type === 'income') return budgetIncomeAmount(t)
   return budgetExpenseAmount(t, ctx)
 }
 
@@ -75,8 +74,10 @@ function generateBudgetProposals(targetMonth) {
   _budgetGenTargetMonth = target
   const months = [-3, -2, -1].map(d => shiftMonth(target, d))
   const cats = getCategories()
-  const recurring = activeRecurring()
   const txs = getTransactions()
+  // A fixed charge whose last one was taken out of the budget is out of it too.
+  const removed = new Set(txs.filter(t => t.excludeFromBudget).map(t => t.id))
+  const recurring = activeRecurring().filter(r => !removed.has(r.memberIds[r.memberIds.length - 1]))
 
   // Pre-filter to baseline months by EFFECTIVE month, so CC purchases at
   // end-of-month whose raw date falls outside the calendar range still get

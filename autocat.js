@@ -13,17 +13,40 @@ function normalizeVendorForAutocat(v) {
     .trim()
 }
 
+// "העברה בביט", "PAYBOX", "העברה": the payee is a person the line does not name, so
+// the text says nothing about what the money was for.
+const _NAMELESS_WORD = /^(?:bit|paybox|pay|box|[בלמהו]?(?:ביט|פייבוקס|העבר(?:ה|ת|ות)?)|פיי|בוקס|כספים|כסף|תשלום|זיכוי|חיוב|בנקאית|מיידית|דיגיטלית|מאת|ל?מקבל|לטובת|אפליקצי(?:ה|ית)|באפליקציה|ב?אינטרנט|[למב]?חשבון|בע|מ|אל|של|ל|ב)$/
+function isNamelessPayment(vendor) {
+  const words = normalizeVendorForAutocat(vendor).split(' ')
+  return words.some(w => /^(?:bit|paybox|box|[בלמהו]?(?:ביט|פייבוקס|העבר(?:ה|ת|ות)?)|בוקס)$/.test(w)) && words.every(w => _NAMELESS_WORD.test(w))
+}
+
+// vendor → category → how many times. Only a person's choice teaches: a guess
+// that was counted as one kept itself alive, and eight wrong guesses outvoted the
+// correction. Rows from before sources were kept (or from the file itself) teach
+// only about vendors the user never decided on.
+const _AUTOCAT_GUESSES = new Set(['ai', 'autocat', 'propagated', 'rule'])
 function _buildVendorCategoryRules(txs) {
-  const rules = {}
+  const chosen = {}, older = {}
   for (const t of txs) {
-    if (!t.categoryId || !t.vendor) continue
-    if (t.oneOff) continue  // one-off manual categorizations don't teach the vendor→category map
+    if (!t.categoryId || !t.vendor || t.oneOff || _AUTOCAT_GUESSES.has(t.categorySource) || isNamelessPayment(t.vendor)) continue
     const k = normalizeVendorForAutocat(t.vendor)
     if (!k) continue
+    const rules = t.categorySource === 'manual' ? chosen : older
     if (!rules[k]) rules[k] = {}
     rules[k][t.categoryId] = (rules[k][t.categoryId] || 0) + 1
   }
-  return rules
+  return { ...older, ...chosen }
+}
+
+// The category the user gave this vendor by hand, or ''. It beats any guess,
+// the built-in list's and the AI's included.
+function chosenCategoryByVendor(txs) {
+  const rules = _buildVendorCategoryRules(txs.filter(t => t.categorySource === 'manual'))
+  return vendor => {
+    const seen = Object.entries(rules[normalizeVendorForAutocat(vendor)] || {}).sort((a, b) => b[1] - a[1])
+    return seen.length && seen[0][1] / seen.reduce((s, [, n]) => s + n, 0) >= AUTOCAT_CONFIDENCE_THRESHOLD ? seen[0][0] : ''
+  }
 }
 
 // Rows without a category whose vendor already has one. `sure`: rowId → category.
@@ -34,7 +57,7 @@ function computeAutoCategorizePlan() {
   for (const t of all) {
     if (!t.vendor || !needsCategory(t, detail)) continue
     const key = normalizeVendorForAutocat(t.vendor)
-    if (!key || !rules[key]) continue
+    if (!key || !rules[key] || isNamelessPayment(t.vendor)) continue
     const seen = Object.entries(rules[key]).sort((a, b) => b[1] - a[1])
     const total = seen.reduce((s, [, n]) => s + n, 0)
     if (seen[0][1] / total >= AUTOCAT_CONFIDENCE_THRESHOLD) sure.set(t.id, seen[0][0])
@@ -75,7 +98,7 @@ function runAutoCategorize() {
   const plan = computeAutoCategorizePlan()
   if (!plan.sure.size && !plan.unsure.length) {
     toast(getTransactions().some(t => needsCategory(t))
-      ? 'לא נמצאו ספקים מוכרים. אחרי שספק מקבל קטגוריה פעם אחת, הסיווג האוטומטי ממשיך לבד.'
+      ? 'לא נמצאו ספקים מוכרים. אחרי שבוחרים קטגוריה לספק, הסיווג האוטומטי ממשיך לבד.'
       : 'לכל העסקאות כבר יש קטגוריה', { type: 'info', duration: 6000 })
     return
   }
@@ -127,7 +150,7 @@ async function runGeminiCategorize() {
   const detail = ccDetailByBill()
   const vendors = new Map()      // normalised → as written
   for (const t of getTransactions()) {
-    const key = t.vendor && needsCategory(t, detail) ? normalizeVendorForAutocat(t.vendor) : ''
+    const key = t.vendor && needsCategory(t, detail) && !isNamelessPayment(t.vendor) ? normalizeVendorForAutocat(t.vendor) : ''
     if (key && !vendors.has(key)) vendors.set(key, t.vendor)
   }
   if (!vendors.size) { toast('לכל העסקאות כבר יש קטגוריה', { type: 'info' }); return }
