@@ -2,12 +2,19 @@
 // One list from four sources: charges that repeat by themselves (three or more
 // of a similar amount at even distances), a transaction the user marked,
 // several vendors the user merged into one, and installment plans still running.
+//
+// What was only detected is a suggestion. It becomes a recurring charge, and
+// enters any sum, when the user approves it (finRecurringApproved) or sets its
+// cadence or amount. Marking, merging and buying in installments are the user's
+// own acts and need no approval.
 
 // United names first: texts the user united are one vendor here too. The amount
 // and the day go along because a united name may be limited to them.
 function _txVendorKey(t) {
   return normalizeVendorForAutocat(resolveVendor(t.vendor, t.amount, getTxAliasDay(t)))
 }
+// The vendor whose recurring charge a row belongs to: a rule can tie rows of another name.
+function _recurringKeyOf(t) { return t.recurringLink || _txVendorKey(t) }
 
 const RECURRING_CADENCES = {
   weekly:    { days: 7,   label: 'כל שבוע' },
@@ -98,7 +105,7 @@ function _vendorRows() {
   const by = new Map()
   for (const t of getTransactions()) {
     if (!t.date || t.type === 'transfer' || t.ccPaymentForAccountId || t.transferAccountId || t.recurringGroupId || t.recurringExcludeFromAuto) continue
-    const key = _txVendorKey(t)
+    const key = _recurringKeyOf(t)
     if (!key) continue
     if (!by.has(key)) by.set(key, [])
     by.get(key).push(t)
@@ -107,11 +114,27 @@ function _vendorRows() {
   return by
 }
 
+// Fuel, groceries and cafés are habits: they repeat, but nobody is owed them. They
+// are never suggested; marking one by hand still works. A row without a category
+// goes by what the built-in list says about its vendor.
+const _HABIT_CATS = new Set(['cat_food', 'cat_fuel', 'cat_rest'])
+const _HABIT_NAME = /(?:^|\s)ו?(?:סופר(?:מרקט)?|מכולת|מזון|אוכל|דלק|תדלוק|קפה|בתי קפה|מסעדות?|מסעדה)(?:\s|$|,)/
+function _isHabit(rows, cadence) {
+  const last = rows[rows.length - 1]
+  if (last.amount > 0) return false
+  const id = last.categoryId || matchVendorToCategory(last.vendor, last.description)
+  if (_HABIT_CATS.has(id) || _HABIT_NAME.test(getCategoryById(id)?.name || '')) return true
+  // Every week, and never the same amount: shopping, not a bill.
+  return (cadence === 'weekly' || cadence === 'biweekly') && !_sameAmount(rows)
+}
+const _sameAmount = rows => rows.every(t => Math.abs(t.amount - rows[0].amount) <= Math.abs(rows[0].amount) * 0.02)
+
 function _recurringEntry(key, sourceKey, source, cadence, rows, last = rows[rows.length - 1]) {
   const { avg, periods } = _avgPerCadencePeriod(rows, cadence, getIgnoreOutliersSet().has(key))
+  const named = rows.filter(t => !t.recurringLink).pop() || last      // not the name of a row a rule tied here
   return {
     key, sourceKey, source, cadence, avgAmount: avg, periods, occurrences: rows.length,
-    vendor: resolveVendor(last.vendor, last.amount, getTxAliasDay(last)) || last.vendor || sourceKey,
+    vendor: resolveVendor(named.vendor, named.amount, getTxAliasDay(named)) || named.vendor || sourceKey,
     lastSeen: _chargedOn(last), accountId: last.accountId, categoryId: last.categoryId,
     // The exact rows this entry was built from — for a detected one, after the
     // outliers were dropped. Whoever reasons about "this charge over time"
@@ -120,33 +143,75 @@ function _recurringEntry(key, sourceKey, source, cadence, rows, last = rows[rows
   }
 }
 
+// Two subscriptions at one vendor, 12 and 40 a month, are two charges and not one
+// with outliers. A line is three or more charges of one fixed amount at even
+// distances. Lines that follow each other are one charge whose price changed;
+// lines that run side by side are separate.
+function _fixedLines(list) {
+  const near = []
+  for (const t of [...list].sort((a, b) => a.amount - b.amount)) {
+    const g = near[near.length - 1]
+    if (g && Math.abs(t.amount - g[0].amount) <= Math.abs(g[0].amount) * 0.02) g.push(t)
+    else near.push([t])
+  }
+  const steady = near.map(rows => rows.sort((a, b) => a.date.localeCompare(b.date))).filter(rows => rows.length >= 3 && _cadenceOf(rows))
+    .sort((a, b) => a[0].date.localeCompare(b[0].date))
+  const lines = []
+  for (const rows of steady) {
+    const before = lines.find(l => {
+      const end = l[l.length - 1], ratio = rows[0].amount / end.amount
+      return end.date < rows[0].date && ratio >= 0.5 && ratio <= 2
+    })
+    if (before) before.push(...rows)
+    else lines.push(rows)
+  }
+  return lines
+}
+
 function _detectedEntries(byVendor) {
-  const out = []
+  const out = [], approved = getApprovedRecurring()
   for (const [key, all] of byVendor) {
     // A plan has an end and its own entry; it says nothing about a subscription.
-    const list = _filterAmountOutliers(all.filter(t => !t.installmentTotal))
-    if (list.length < 3) continue
-    const median = list.map(t => t.amount).sort((a, b) => a - b)[Math.floor(list.length / 2)], usual = Math.abs(median)
-    const members = list.filter(t => Math.abs(t.amount - median) <= (usual * 0.2 || 5))
-    const cadence = members.length >= 3 && _cadenceOf(members)
-    if (!cadence) continue
-    // After a price rise the new charges are not members yet, but they are
-    // charges: without them the subscription would look as if it had stopped.
-    const charges = list.filter(t => t.amount * median > 0 && Math.abs(t.amount) >= usual / 2 && Math.abs(t.amount) <= usual * 2)
-    const entry = _recurringEntry(key, key, 'auto', cadence, members, charges[charges.length - 1])
-    // A price that never moved, and then two charges at another one: that is the
-    // price now. A bill that changes every time keeps its average.
-    const same = rows => rows.every(t => Math.abs(t.amount - rows[0].amount) <= Math.abs(rows[0].amount) * 0.02)
-    const newest = charges.slice(-2)
-    if (same(members) && same(newest) && !newest.some(t => members.includes(t))) {
-      const now = _mineNow(newest[1])
-      if (now !== entry.avgAmount) entry.oldPrice = entry.avgAmount
-      entry.avgAmount = now
-      entry.newPriceIds = newest.map(t => t.id)
+    const own = all.filter(t => !t.installmentTotal), lines = _fixedLines(own)
+    const found = lines.length > 1
+      // The first line keeps the vendor's own key, so what was set for it stays.
+      ? lines.map((rows, i) => _detectedEntry(i ? `${key}#${Math.round(Math.abs(rows[0].amount))}` : key, key, rows, true)).filter(Boolean)
+      : [_detectedEntry(key, key, own)].filter(Boolean)
+    // An approved charge does not vanish because the dates or the amounts moved.
+    for (const [k, a] of Object.entries(approved)) {
+      if ((k !== key && !k.startsWith(key + '#')) || found.some(r => r.key === k) || !RECURRING_CADENCES[a.cadence]) continue
+      const rows = own.filter(t => _inBand(t, a, 2) && (a.sign || -1) * t.amount > 0 && !found.some(r => r.memberIds.includes(t.id)))
+      if (rows.length) found.push(_recurringEntry(k, key, 'auto', a.cadence, rows))
     }
-    out.push(entry)
+    out.push(...found)
   }
   return out
+}
+
+function _detectedEntry(key, sourceKey, all, isLine = false) {
+  const list = isLine ? all : _filterAmountOutliers(all)
+  if (list.length < 3) return null
+  const median = list.map(t => t.amount).sort((a, b) => a - b)[Math.floor(list.length / 2)], usual = Math.abs(median)
+  const members = list.filter(t => Math.abs(t.amount - median) <= (usual * 0.2 || 5))
+  const cadence = members.length >= 3 && _cadenceOf(members)
+  if (!cadence) return null
+  // After a price rise the new charges are not members yet, but they are
+  // charges: without them the subscription would look as if it had stopped.
+  const charges = list.filter(t => t.amount * median > 0 && Math.abs(t.amount) >= usual / 2 && Math.abs(t.amount) <= usual * 2)
+  const entry = _recurringEntry(key, sourceKey, 'auto', cadence, members, charges[charges.length - 1])
+  // A price that never moved, and then two charges at another one: that is the
+  // price now. A bill that changes every time keeps its average.
+  const newest = charges.slice(-2)
+  if (_sameAmount(members) && _sameAmount(newest) && !newest.some(t => members.includes(t))) {
+    const now = _mineNow(newest[1])
+    if (now !== entry.avgAmount) entry.oldPrice = entry.avgAmount
+    entry.avgAmount = now
+    entry.newPriceIds = newest.map(t => t.id)
+  }
+  entry.isLine = isLine
+  entry.chargeIds = charges.map(t => t.id)
+  entry.habit = _isHabit(members, cadence)
+  return entry
 }
 
 // One marked transaction speaks for its vendor; the latest mark sets the cadence.
@@ -250,7 +315,7 @@ function migrateManualGroupVendorKeys_v1() {
 }
 
 // What a group leaves behind goes with it: its hidden mark and its own settings.
-const RECURRING_ENTRY_KEYS = ['finRecurringHidden', 'finRecurringIgnoreOutliers', 'finRecurringAmountOverride', 'finRecurringCadenceOverride']
+const RECURRING_ENTRY_KEYS = ['finRecurringHidden', 'finRecurringIgnoreOutliers', 'finRecurringAmountOverride', 'finRecurringCadenceOverride', 'finRecurringApproved']
 function unmergeManualRecurringGroup(groupId) {
   saveManualRecurringGroups(getManualRecurringGroups().filter(g => g.id !== groupId))
   const txs = getTransactions(), key = 'mgroup:' + groupId
@@ -277,6 +342,33 @@ function getIgnoreOutliersSet() { return new Set(DB.get('finRecurringIgnoreOutli
 // for a payment that keeps growing, like a mortgage that is still being drawn.
 function getRecurringAmountOverrides() { return DB.get('finRecurringAmountOverride', {}) }
 function getRecurringCadenceOverrides() { return DB.get('finRecurringCadenceOverride', {}) }
+
+// ===== APPROVAL AND THE RANGE OF THE AMOUNT =====
+// finRecurringApproved: entry key → { cadence, sign, min, max, at }. The range is of
+// the amounts as charged, before "what is mine", so it can be compared with a row.
+function getApprovedRecurring() { return DB.getObj('finRecurringApproved', {}) }
+function _inBand(t, band, slack = 1) { const abs = Math.abs(t.amount); return abs >= band.min / slack && abs <= band.max * slack }
+
+// From the lowest to the highest charge of the last year.
+function _bandOf(rows) {
+  const since = _averageSince('monthly'), recent = rows.filter(t => _chargedOn(t) >= since)
+  const sums = (recent.length ? recent : rows).map(t => Math.abs(t.amount))
+  return { min: Math.min(...sums), max: Math.max(...sums) }
+}
+
+function _approvalOf(r) {
+  const ids = new Set([...r.memberIds, ...(r.newPriceIds || [])]), rows = getTransactions().filter(t => ids.has(t.id))
+  const now = r.newPriceIds ? rows.filter(t => r.newPriceIds.includes(t.id)) : rows
+  return { cadence: r.cadence, sign: r.avgAmount > 0 ? 1 : -1, ..._bandOf(now.length ? now : rows), at: Date.now() }
+}
+
+// Approving is also taking back an earlier "not recurring".
+function approveRecurring(keys) {
+  const list = getAllRecurring().filter(r => keys.includes(r.key)), approved = getApprovedRecurring(), hidden = getHiddenRecurring()
+  list.forEach(r => { approved[r.key] = _approvalOf(r); hidden.delete(r.key) })
+  DB.set('finRecurringApproved', approved)
+  setHiddenRecurring(hidden)
+}
 
 // A vendor that was hidden and then merged into a group stays hidden as the group.
 function _migrateHiddenRecurringKeys() {
@@ -322,9 +414,12 @@ function _hasStopped(r, through) {
 // The cadence and the amount the user set come first; the rest follows from them.
 function _completeEntries(items) {
   const amounts = getRecurringAmountOverrides(), cadences = getRecurringCadenceOverrides(), through = _accountsThrough()
-  const monthEnd = _ym(new Date()) + '-31'
+  const monthEnd = _ym(new Date()) + '-31', approved = getApprovedRecurring()
+  const byId = new Map(getTransactions().map(t => [t.id, t]))
   for (const r of items) {
     r.foundCadence = r.cadence
+    r.approved = r.source !== 'auto' || r.key in approved || r.key in cadences || r.key in amounts
+    r.band = approved[r.key]?.max ? { min: approved[r.key].min, max: approved[r.key].max } : _bandOf(r.memberIds.map(id => byId.get(id)))
     if (RECURRING_CADENCES[cadences[r.key]]) r.cadence = cadences[r.key]
     const c = RECURRING_CADENCES[r.cadence]
     r.cadenceLabel = c.label
@@ -365,10 +460,16 @@ function getAllRecurring() {
   return _recurringCache
 }
 
-// Those that count: not hidden by the user, still being charged, and the user's own.
+// Those that count: approved, not hidden, still being charged, and the user's own.
 function activeRecurring() {
   const hidden = getHiddenRecurring()
-  return getAllRecurring().filter(r => !r.stopped && r.smoothedMonthly && !hidden.has(r.key))
+  return getAllRecurring().filter(r => r.approved && !r.stopped && r.smoothedMonthly && !hidden.has(r.key))
+}
+
+// Detected and waiting for the user's word.
+function suggestedRecurring() {
+  const hidden = getHiddenRecurring()
+  return getAllRecurring().filter(r => !r.approved && !r.habit && !r.stopped && r.smoothedMonthly && !hidden.has(r.key))
 }
 
 function recurringMonthlyTotals() {
@@ -381,11 +482,12 @@ function recurringMonthlyTotals() {
 // The transactions behind an entry, newest first.
 function recurringCharges(key) {
   const group = key.startsWith('mgroup:') ? key.slice(7) : '', vendorKey = _vendorKeyOf(key)
+  const r = getAllRecurring().find(x => x.key === key), line = r?.isLine ? new Set([...r.memberIds, ...r.chargeIds]) : null
   return getTransactions()
-    .filter(t => t.date && (group ? t.recurringGroupId === group : !t.recurringGroupId && t.type !== 'transfer' && _txVendorKey(t) === vendorKey))
+    .filter(t => t.date && (line ? line.has(t.id) : group ? t.recurringGroupId === group : !t.recurringGroupId && t.type !== 'transfer' && _recurringKeyOf(t) === vendorKey))
     .sort((a, b) => _chargedOn(b).localeCompare(_chargedOn(a)))
 }
-function _vendorKeyOf(key) { return key.replace(/^(mflag|installment):/, '') }
+function _vendorKeyOf(key) { return key.replace(/^(mflag|installment):/, '').replace(/#\d+$/, '') }
 
 // ===== SCREEN =====
 let _recTab = 'expense'      // 'expense' | 'income' | 'plans'
@@ -400,20 +502,27 @@ function renderRecurring() {
   if (!all.length) {
     el.innerHTML = emptyStateHTML({
       icon: uiIcon('refresh', 30, 'var(--text-muted)'), title: 'עוד לא זוהו הוצאות והכנסות קבועות',
-      text: 'הן מזוהות אחרי שלוש עסקאות דומות מאותו ספק, במרווחים קבועים. אפשר גם לסמן עסקה כקבועה בחלון העריכה שלה.',
+      text: 'אחרי שלוש עסקאות דומות מאותו ספק, במרווחים קבועים, תופיע כאן הצעה לאישור. אפשר גם לסמן עסקה כקבועה בחלון העריכה שלה.',
       actions: [{ label: 'לעסקאות', onclick: "navigate('transactions')", primary: true }],
     })
     return
   }
-  const inTab = tab => all.filter(r => tab === 'plans' ? r.plan : (r.smoothedMonthly > 0) === (tab === 'income'))
+  const known = all.filter(r => r.approved), waiting = suggestedRecurring(), habits = all.filter(r => !r.approved && r.habit && !r.stopped && !hidden.has(r.key))
+  const inTab = tab => known.filter(r => tab === 'plans' ? r.plan : (r.smoothedMonthly > 0) === (tab === 'income'))
   const isActive = r => !r.stopped && !hidden.has(r.key)
   const tabs = [['expense', 'הוצאות'], ['income', 'הכנסות'], ['plans', 'תשלומים']].filter(([tab]) => tab !== 'plans' || inTab(tab).length)
   if (!tabs.some(([tab]) => tab === _recTab)) _recTab = 'expense'
   const mine = inTab(_recTab), rows = list => list.map(r => _recurringRowHTML(r, all.indexOf(r), hidden.has(r.key))).join('')
-  const active = mine.filter(isActive), stopped = mine.filter(r => r.stopped && !hidden.has(r.key)), away = mine.filter(r => hidden.has(r.key))
+  const active = mine.filter(isActive), stopped = mine.filter(r => r.stopped && !hidden.has(r.key)), away = all.filter(r => hidden.has(r.key))
   const totals = recurringMonthlyTotals(), awayOpen = el.querySelector('.rc-away')?.open
   const sum = (label, value, cls) => `<div><span class="drill-stat-label">${label}</span><span class="drill-stat-val ${cls}">${value}</span></div>`
   el.innerHTML = `
+    ${waiting.length ? `<div class="card rc-wait">
+      <div class="card-title card-title-row"><span>${countOf(waiting.length, 'חיוב אחד מחכה לאישור', 'חיובים מחכים לאישור')}</span>
+        ${waiting.length > 1 ? '<button type="button" class="btn-ghost btn-sm" onclick="approveAllRecurring()">אישור כולם</button>' : ''}</div>
+      <p class="card-note">הם חוזרים בסכום ובמרווחים קבועים. רק מה שמאושר נספר בסכומים, בתקציב ובצפי.</p>
+      <div class="rc-list">${rows(waiting)}</div>
+    </div>` : ''}
     <div class="drill-stats rc-sums">
       ${sum('הוצאות בחודש', formatCurrency(-totals.expense), 'expense-color')}
       ${sum('הכנסות בחודש', formatCurrency(totals.income, { sign: true }), 'income-color')}
@@ -421,11 +530,13 @@ function renderRecurring() {
     </div>
     <div class="period-presets rc-tabs">${tabs.map(([tab, name]) =>
       `<button type="button" class="period-btn ${_recTab === tab ? 'active' : ''}" aria-pressed="${_recTab === tab}" onclick="setRecurringTab('${tab}')">${name} (${inTab(tab).filter(isActive).length})</button>`).join('')}</div>
-    <div class="rc-list">${rows(active) || `<p class="empty-line">${_recTab === 'income' ? 'אין הכנסות קבועות' : 'אין הוצאות קבועות'}</p>`}</div>
+    <div class="rc-list">${rows(active) || `<p class="empty-line">${_recTab === 'income' ? 'אין הכנסות קבועות שאושרו' : 'אין הוצאות קבועות שאושרו'}</p>`}</div>
     ${stopped.length ? `<h3 class="rc-head">כנראה הופסקו</h3>
       <p class="card-note">לא היה חיוב כבר שני מחזורים, ולכן הם לא נספרים בסכומים שלמעלה.</p>
       <div class="rc-list rc-dim">${rows(stopped)}</div>` : ''}
-    ${away.length ? `<details class="cat-more rc-away" ${awayOpen ? 'open' : ''}><summary>מוסתרים (${away.length})</summary><div class="rc-list rc-dim">${rows(away)}</div></details>` : ''}`
+    ${away.length ? `<details class="cat-more rc-away" ${awayOpen ? 'open' : ''}><summary>מוסתרים (${away.length})</summary><div class="rc-list rc-dim">${rows(away)}</div></details>` : ''}
+    ${habits.length ? `<details class="cat-more"><summary>הרגלים, לא נספרים כקבועות (${habits.length})</summary>
+      <p class="card-note">קניות שחוזרות, כמו סופר, דלק ובית קפה. אפשר לאשר גם אותן כחיוב קבוע.</p><div class="rc-list rc-dim">${rows(habits)}</div></details>` : ''}`
   if (IS_MOBILE_UI) el.querySelectorAll('.rc-row').forEach(row => UK_onSwipe(row, { onEnd: () => toggleRecurringHidden(all[row.dataset.i].key) }))
 }
 
@@ -447,9 +558,15 @@ function _recurringRowHTML(r, i, isHidden) {
       <span class="rc-text"><span class="rc-name">${escHtml(r.vendor)}</span><span class="rc-sub">${_recurringWhen(r)}</span></span>
       <span class="rc-amt ${r.smoothedMonthly > 0 ? 'income-color' : 'expense-color'}">${formatCurrency(r.smoothedMonthly, { sign: true })}${notes.length ? `<span class="rc-sub">${notes.join(' · ')}</span>` : ''}</span>
     </button>
-    <button type="button" class="btn-ghost btn-sm rc-hide" aria-label="${isHidden ? 'החזרה' : 'הסתרה'}: ${escAttr(r.vendor)}" onclick="toggleRecurringHidden(_recList[${i}].key)">${isHidden ? 'החזרה' : 'הסתרה'}</button>
+    ${r.approved || isHidden ? '' : `<button type="button" class="btn-primary btn-sm rc-hide" aria-label="אישור: ${escAttr(r.vendor)}" onclick="approveRecurringRow([_recList[${i}].key])">אישור</button>`}
+    ${r.habit && !r.approved && !isHidden ? '' : `<button type="button" class="btn-ghost btn-sm rc-hide" aria-label="${isHidden ? 'החזרה' : r.approved ? 'הסתרה' : 'לא קבוע'}: ${escAttr(r.vendor)}" onclick="toggleRecurringHidden(_recList[${i}].key)">${isHidden ? 'החזרה' : r.approved ? 'הסתרה' : 'לא קבוע'}</button>`}
   </div>`
 }
+
+function approveRecurringRow(keys) {
+  _changeRecurring(['finRecurringApproved', 'finRecurringHidden'], () => approveRecurring(keys), countOf(keys.length, 'החיוב אושר כקבוע', 'חיובים אושרו כקבועים'))
+}
+function approveAllRecurring() { approveRecurringRow(suggestedRecurring().map(r => r.key)) }
 
 function toggleRecurringHidden(key) {
   const hide = !getHiddenRecurring().has(key)
@@ -512,8 +629,9 @@ function _renderDrillModal() {
       name: escHtml(cat?.name || NO_CATEGORY), meta: _recurringWhen(r),
       amountHtml: `${formatCurrency(r.smoothedMonthly, { sign: true })}<small> בחודש</small>`, amountCls: r.smoothedMonthly > 0 ? 'income-color' : 'expense-color',
     }) : ''}
-    <p class="card-note">${basis}</p>
+    <p class="card-note">${basis}${r && r.approved && !r.plan && r.band.min !== r.band.max ? ` הטווח הרגיל: ${formatCurrency(r.band.min)} עד ${formatCurrency(r.band.max)}.` : ''}</p>
     <div class="rc-actions">
+      ${r && !r.approved ? '<button type="button" class="btn-primary btn-sm" onclick="approveRecurringRow([_drillKey])">אישור כקבוע</button>' : ''}
       ${r ? '<button type="button" class="btn-ghost btn-sm" onclick="editRecurring()">תדירות וסכום</button>' : ''}
       ${isGroup ? '' : `<button type="button" class="btn-ghost btn-sm" onclick="editRecurringVendor()">${findAliasForDrillKey(_vendorKeyOf(_drillKey)) ? 'עריכת האיחוד' : 'שינוי השם או איחוד עם ספק אחר'}</button>`}
       ${r || hidden ? `<button type="button" class="btn-ghost btn-sm" onclick="toggleRecurringHidden(_drillKey)">${hidden ? 'החזרה לרשימה' : 'הסתרה מהרשימה'}</button>` : ''}
@@ -544,9 +662,13 @@ async function editRecurring() {
         options: [['avg', plan ? 'התשלום האחרון' : 'ממוצע החיובים בשנה האחרונה'], ...(plan ? [] : [['usual', 'ממוצע, בלי חיובים חריגים']]), ['fixed', 'סכום קבוע']] },
       { key: 'sum', label: 'סכום של חיוב אחד', type: 'number', money: true, value: r.fixedAmount ? Math.abs(r.avgAmount) : '', show: x => x.mode === 'fixed',
         hint: 'מתאים לחיוב שהולך וגדל, כמו משכנתא, כי הממוצע נמוך ממה שיורד היום.' },
+      ...(plan ? [] : [
+        { key: 'min', label: 'הסכום הנמוך הרגיל', type: 'number', money: true, half: true, value: r.band.min },
+        { key: 'max', label: 'הסכום הגבוה הרגיל', type: 'number', money: true, half: true, value: r.band.max, hint: 'חיוב מעל הסכום הזה יופיע כהתייקרות.' },
+      ]),
     ],
     remove: group ? 'פירוק הקבוצה' : marked ? 'ביטול הסימון' : '',
-    check: x => group && !x.label ? 'צריך שם' : x.mode === 'fixed' && !x.sum ? 'צריך סכום' : '',
+    check: x => group && !x.label ? 'צריך שם' : x.mode === 'fixed' && !x.sum ? 'צריך סכום' : !plan && !(x.min >= 0 && x.max > 0 && x.min <= x.max) ? 'צריך טווח: מהסכום הנמוך אל הגבוה' : '',
   })
   if (!v) return
   if (v.remove) {
@@ -563,6 +685,7 @@ async function editRecurring() {
     delete amounts[key]
     if (v.mode === 'fixed') amounts[key] = { mode: 'manual', amount: Math.abs(v.sum) * (r.avgAmount > 0 ? 1 : -1) }
     v.mode === 'usual' ? usual.add(key) : usual.delete(key)
+    if (!plan) DB.set('finRecurringApproved', { ...getApprovedRecurring(), [key]: { ..._approvalOf(r), cadence: v.cadence || r.foundCadence, min: Math.abs(v.min), max: Math.abs(v.max) } })
     DB.set('finRecurringCadenceOverride', cadences)
     DB.set('finRecurringAmountOverride', amounts)
     DB.set('finRecurringIgnoreOutliers', [...usual])

@@ -1388,10 +1388,58 @@ function _defaultRulePatternHits(pattern, vendor, text) {
 function getCategoryRules() { return DB.get('finCategoryRules', []) }
 function saveCategoryRules(list) { DB.set('finCategoryRules', list) }
 
-function addCategoryRule(pattern, categoryId) {
+// A rule of the user's: a text in the row, and what to do with such rows. All of
+// these are things the user can also do by hand to one transaction.
+//   categoryId   the category
+//   cardId       the row is a bank payment of this card
+//   share        { mode, value, side: 'in' | 'out' | 'both' }: how much of it is theirs
+//   recurring    the recurring charge it belongs to: 'mgroup:<id>', or a vendor key
+function addCategoryRule(pattern, does) {
   const rules = getCategoryRules()
-  rules.push({ id: genId(), pattern: String(pattern).trim(), categoryId, createdAt: Date.now() })
+  rules.push({ id: genId(), pattern: String(pattern).trim(), ...(typeof does === 'string' ? { categoryId: does } : does), createdAt: Date.now() })
   saveCategoryRules(rules)
+}
+
+function _ruleHits(rule, t) {
+  const needle = String(rule.pattern || '').toLowerCase().trim()
+  return !!needle && ((t.vendor || '') + ' ' + (t.description || '')).toLowerCase().includes(needle)
+}
+
+// Everything but the category, which has its own order of precedence. Runs on the
+// rows of an import, and on the rows already here when a rule is saved. Never
+// over something the user decided for the row itself. Changes the rows it was
+// given and returns how many; `shareFrom` keeps closed months as they were.
+function applyRuleActions(rows, { rules = getCategoryRules(), shareFrom = '' } = {}) {
+  const active = rules.filter(r => r.cardId || r.share || r.recurring)
+  if (!active.length) return 0
+  const accounts = new Map(getAccounts().map(a => [a.id, a]))
+  const groups = new Set(DB.get('finManualRecurringGroups', []).map(g => 'mgroup:' + g.id))
+  let n = 0
+  for (const t of rows) {
+    const hits = active.filter(r => _ruleHits(r, t))
+    if (!hits.length) continue
+    let changed = false
+    const card = hits.find(r => accounts.get(r.cardId)?.type === 'credit_card')
+    if (card && t.amount < 0 && !t.ccLinkManual && t.ccPaymentForAccountId !== card.cardId && PL_ACCOUNT_TYPES.has(accounts.get(t.accountId)?.type)) {
+      t.ccPaymentForAccountId = card.cardId
+      t.type = 'expense'
+      delete t.transferAccountId
+      changed = true
+    }
+    const share = hits.find(r => r.share && (r.share.side || 'both') !== (shareSide(t) === 'in' ? 'out' : 'in'))?.share
+    if (share && !t.share && t.type !== 'transfer' && !t.ccPaymentForAccountId && getTxEffectiveMonth(t) >= shareFrom && txShare(t).mode === 'all') {
+      t.share = share.mode === 'none' ? { mode: 'none' } : { mode: share.mode, value: share.value }
+      changed = true
+    }
+    const link = hits.find(r => r.recurring && (!r.recurring.startsWith('mgroup:') || groups.has(r.recurring)))?.recurring
+    if (link && !t.recurringGroupId && t.recurringLink !== link) {
+      if (link.startsWith('mgroup:')) { t.recurringGroupId = link.slice(7); delete t.recurringLink }
+      else t.recurringLink = link
+      changed = true
+    }
+    if (changed) n++
+  }
+  return n
 }
 
 function deleteCategoryRule(id) {
@@ -1415,7 +1463,7 @@ function matchVendorToCategory(vendor, description, { builtIn = true } = {}) {
   const text = ((vendor || '') + ' ' + (description || '')).toLowerCase().trim()
   if (!text) return ''
 
-  const own = [...getCategoryRules().map(r => ({ patterns: [r.pattern], categoryId: r.categoryId })), ..._accountDerivedRules()]
+  const own = [...getCategoryRules().filter(r => r.categoryId).map(r => ({ patterns: [r.pattern], categoryId: r.categoryId })), ..._accountDerivedRules()]
   for (const rule of own) {
     for (const p of rule.patterns) {
       const needle = String(p).toLowerCase().trim()
@@ -1565,13 +1613,16 @@ function carryVendorRename(oldName, newName) {
 function carryShownName(oldName, newName) {
   const oldKey = normalizeVendorForAutocat(oldName), newKey = normalizeVendorForAutocat(newName)
   if (!oldKey || !newKey || oldKey === newKey) return
-  const pairs = ['', 'mflag:', 'installment:'].map(p => [p + oldKey, p + newKey])
+  // One of several charges of a vendor is kept as "key#amount" (recurring.js).
+  const lines = Object.keys(DB.get('finRecurringApproved', {})).concat(DB.get('finRecurringHidden', []), Object.keys(DB.get('finRecurringAmountOverride', {})), Object.keys(DB.get('finRecurringCadenceOverride', {})))
+    .filter(k => k.startsWith(oldKey + '#'))
+  const pairs = ['', 'mflag:', 'installment:'].map(p => [p + oldKey, p + newKey]).concat([...new Set(lines)].map(k => [k, newKey + k.slice(oldKey.length)]))
   for (const store of ['finRecurringHidden', 'finRecurringIgnoreOutliers']) {
     const list = DB.get(store, [])
     const add = pairs.filter(([o, n]) => list.includes(o) && !list.includes(n)).map(([, n]) => n)
     if (add.length) DB.set(store, [...list, ...add])
   }
-  for (const store of ['finRecurringAmountOverride', 'finRecurringCadenceOverride']) {
+  for (const store of ['finRecurringAmountOverride', 'finRecurringCadenceOverride', 'finRecurringApproved']) {
     const map = DB.get(store, {})
     const add = pairs.filter(([o, n]) => o in map && !(n in map))
     if (add.length) { add.forEach(([o, n]) => { map[n] = map[o] }); DB.set(store, map) }
@@ -1581,6 +1632,11 @@ function carryShownName(oldName, newName) {
   if (grown.length) { grown.forEach(g => g.vendorKeys.push(newKey)); DB.set('finManualRecurringGroups', groups) }
   const shares = getShareRules(), moved = shares.filter(r => r.key === oldKey && !shares.some(x => x.key === newKey && x.side === r.side))
   if (moved.length) DB.set('finShareRules', [...shares, ...moved.map(r => ({ ...r, id: genId(), key: newKey, vendor: newName }))])
+  // Rows and rules tied by hand to the recurring charge of that vendor.
+  const rules = getCategoryRules(), tied = rules.filter(r => r.recurring === oldKey)
+  if (tied.length) { tied.forEach(r => { r.recurring = newKey }); saveCategoryRules(rules) }
+  const txs = getTransactions(), linked = txs.filter(t => t.recurringLink === oldKey)
+  if (linked.length) { linked.forEach(t => { t.recurringLink = newKey }); DB.set('finTransactions', txs) }
   const hiddenTop = DB.get('finHiddenTopVendors', [])
   if (hiddenTop.includes(oldName) && !hiddenTop.includes(newName)) DB.set('finHiddenTopVendors', [...hiddenTop, newName])
 }

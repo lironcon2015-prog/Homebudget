@@ -614,6 +614,7 @@ function setTxCategory(txId, catId) {
       showPropagateToast(n, back)
     },
   } })
+  if (cat && !similar) offerRule(txId, 'category')
 }
 
 // ===== BULK ACTIONS =====

@@ -1270,6 +1270,9 @@ function saveImport() {
   // identifiers (learnAccountIdentifier) — the detector must see them.
   if (typeof invalidateCcLumpDetectCache === 'function') invalidateCcLumpDetectCache()
   if (typeof invalidateAccountCache === 'function') invalidateAccountCache()
+  // The user's own rules first: what they link, the text does not decide again.
+  const written = getTransactions(), ids = new Set(newTx.map(t => t.id))
+  if (applyRuleActions(written.filter(t => ids.has(t.id)))) DB.set('finTransactions', written)
   if (typeof autoLinkTransfersByPattern === 'function') autoLinkTransfersByPattern()
 
   if (typeof recordSourceDoc === 'function' && _importDoc?.contentHash) {

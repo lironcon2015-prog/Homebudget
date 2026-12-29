@@ -538,6 +538,7 @@ const BACKUP_FIELDS = [
   ['recurringIgnoreOut',       'finRecurringIgnoreOutliers',   []],
   ['recurringAmountOverride',  'finRecurringAmountOverride',   {}],
   ['recurringCadenceOverride', 'finRecurringCadenceOverride',  {}],
+  ['recurringApproved',        'finRecurringApproved',         {}],
   ['hiddenTopVendors',         'finHiddenTopVendors',          []],
   ['checkedNames',             'finCheckedNames',              []],
   ['property',                 'finProperty',                  null],
@@ -1026,6 +1027,7 @@ function saveEditModal() {
   if (invalid) { toast('חסרים פרטים בשדות המסומנים', { type: 'error' }); return }
   const destId = document.getElementById('editDestAccount').value
   const newRecurringFlag = document.getElementById('editRecurringFlag')?.value || ''
+  let cardChosen = false, catChosen = false
   if (_editIsNew) {
     const fresh = {
       id: _editId,
@@ -1055,7 +1057,7 @@ function saveEditModal() {
     txs[idx].type       = newType
     txs[idx].categoryId = document.getElementById('editCategory').value
     if (txs[idx].categoryId !== _prevCatId) {
-      if (txs[idx].categoryId) txs[idx].categorySource = 'manual'
+      if (txs[idx].categoryId) { txs[idx].categorySource = 'manual'; catChosen = true }
       else delete txs[idx].categorySource
     }
     txs[idx].notes      = document.getElementById('editNotes').value
@@ -1083,7 +1085,7 @@ function saveEditModal() {
       const _ccNext = _editCcLinkValue(newType, _ccPrev)
       // An explicit change through the picker is the user's decision: mark it
       // so the auto-linker never silently overwrites it later.
-      if (_ccNext !== _ccPrev && document.getElementById('editCcLink')) txs[idx].ccLinkManual = true
+      if (_ccNext !== _ccPrev && document.getElementById('editCcLink')) { txs[idx].ccLinkManual = true; cardChosen = !!_ccNext }
       txs[idx].ccPaymentForAccountId = _ccNext
     }
   }
@@ -1117,10 +1119,13 @@ function saveEditModal() {
     propagated = propagateCategoryToSimilar(txs, edited.vendor, edited.categoryId, edited.id)
     if (propagated) DB.set('finTransactions', txs)
   })
+  const editedId = edited?.id
   closeEditModal()
   UK_rerenderActiveScreen()
   if (propagated > 0) showPropagateToast(propagated, undo)
   else toast(isNew ? 'העסקה נוספה' : 'העסקה נשמרה', { type: 'success', action: { label: 'בטל', onClick: undoSave } })
+  if (cardChosen) offerRule(editedId, 'card')
+  else if (catChosen && !propagated && !oneOff) offerRule(editedId, 'category')
 }
 
 function propagateCategoryToSimilar(txs, vendor, categoryId, skipId) {
@@ -1607,7 +1612,7 @@ function cleanupOrphanedStateKeys() {
     const hidden = DB.get('finRecurringHidden', [])
     const keptHidden = hidden.filter(liveGroupKey)
     if (keptHidden.length !== hidden.length) DB.set('finRecurringHidden', keptHidden)
-    for (const key of ['finRecurringAmountOverride', 'finRecurringCadenceOverride']) {
+    for (const key of ['finRecurringAmountOverride', 'finRecurringCadenceOverride', 'finRecurringApproved']) {
       const ov = DB.get(key, {})
       const dead = Object.keys(ov).filter(k => !liveGroupKey(k))
       if (dead.length) { dead.forEach(k => delete ov[k]); DB.set(key, ov) }

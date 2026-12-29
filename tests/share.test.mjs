@@ -87,6 +87,7 @@ test('the balance carried into the next budget leaves out the money of others', 
 test('a fixed charge counts at today\'s share, and a new rule is not a new price', () => {
   const rows = [7, 8, 9, 10, 11, 12].map(m => tx('שכירות', `2026-${String(m).padStart(2, '0')}-05`, -4000))
   const c = app(rows, [rule('שכירות', 'out', '2026-12', 'percent', 50)])
+  c.approveRecurring(c.getAllRecurring().map(r => r.key))
   assert.equal(c.recurringMonthlyTotals().expense, 2000)
   assert.equal(c.getAllRecurring()[0].oldPrice, undefined)
   deepEq(c.ANOM_detect().map(a => a.rule), [])

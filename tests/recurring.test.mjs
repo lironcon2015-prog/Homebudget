@@ -28,6 +28,8 @@ test('a subscription with no charge for two cycles has stopped, and leaves the m
   const c = load([...monthly('שכירות', 1, 12, -5000), ...monthly('מנוי', 3, 6, -50), ...monthly('חדר כושר', 3, 11, -200)])
   assert.equal(entry(c, 'מנוי').stopped, true)
   assert.equal(entry(c, 'חדר כושר').stopped, false, 'one missed month is late, not stopped')
+  assert.equal(c.recurringMonthlyTotals().expense, 0, 'nothing is counted before it is approved')
+  c.approveRecurring(c.getAllRecurring().map(r => r.key))
   assert.equal(c.recurringMonthlyTotals().expense, 5200)
   deepEq(c.activeRecurring().map(r => r.vendor), ['שכירות', 'חדר כושר'])
 })
@@ -105,4 +107,41 @@ test('settings of a recurring charge follow the name on screen', () => {
   const DB = c._eval('DB')
   deepEq([DB.get('finRecurringHidden'), DB.get('finManualRecurringGroups')[0].vendorKeys, DB.get('finRecurringCadenceOverride')],
     [['mflag:ישן', 'mflag:חדש'], ['ישן', 'חדש'], { ישן: 'annual', חדש: 'annual' }])
+})
+
+test('fuel, groceries and cafes are habits: never suggested, and only the user can count them', () => {
+  const rows = [
+    ...monthly('פז', 1, 12, -300, '03', { categoryId: 'cat_fuel' }), ...monthly('שופרסל', 1, 12, -900, '04', { categoryId: '' }),
+    ...monthly('הוראת קבע ועד', 1, 12, -200, '05'), ...monthly('שכר', 1, 12, 9000, '01'),
+    ...[180, 220, 205, 190, 230, 200].map((x, i) => row('ירקן', `2026-11-${String(1 + i * 7).padStart(2, '0')}`.replace(/-(3[1-9])$/, '-30'), -x)),
+  ]
+  const c = load(rows)
+  deepEq(c.suggestedRecurring().map(r => r.vendor), ['שכר', 'הוראת קבע ועד'])
+  deepEq(c.recurringMonthlyTotals(), { income: 0, expense: 0, net: 0, count: 0 })
+  c.approveRecurring(['פז'])
+  assert.equal(c.recurringMonthlyTotals().expense, 300)
+})
+
+test('two steady amounts at one vendor are two charges; a price that moved is one', () => {
+  const apple = [...monthly('Apple', 1, 12, -12, '05'), ...monthly('Apple', 1, 12, -40, '19'), row('Apple', '2026-06-22', -250)]
+  const c = load(apple), two = c.getAllRecurring()
+  deepEq(two.map(r => [r.key, r.avgAmount, r.occurrences]), [['apple#40', -40, 12], ['apple', -12, 12]])
+  deepEq([c.recurringCharges('apple#40').length, c.recurringCharges('apple').length], [12, 12])
+  c.approveRecurring(['apple', 'apple#40'])
+  assert.equal(c.recurringMonthlyTotals().expense, 52)
+  c.carryShownName('Apple', 'אפל')
+  assert.ok('אפל#40' in c._eval('DB').get('finRecurringApproved'))
+  deepEq(load([...monthly('מנוי', 1, 6, -40), ...monthly('מנוי', 7, 12, -55)]).getAllRecurring().map(r => r.key), ['מנוי'])
+})
+
+test('an approved charge stays when its dates move, and what the user set is approval', () => {
+  const rows = monthly('ועד', 6, 12, -200), c = load(rows)
+  c.approveRecurring(['ועד'])
+  const kept = c._eval('DB').get('finRecurringApproved')
+  deepEq([kept['ועד'].min, kept['ועד'].max, kept['ועד'].cadence], [200, 200, 'monthly'])
+  const late = load([row('ועד', '2026-10-01', -200), row('ועד', '2026-11-20', -210)], { seed: { finRecurringApproved: kept } })
+  deepEq(late.activeRecurring().map(r => [r.key, r.cadence]), [['ועד', 'monthly']])
+  assert.equal(load(rows, { seed: { finRecurringCadenceOverride: { ועד: 'bimonthly' } } }).recurringMonthlyTotals().expense, 100)
+  c._eval('DB').set('finRecurringHidden', ['ועד'])
+  assert.equal(c.recurringMonthlyTotals().count, 0)
 })

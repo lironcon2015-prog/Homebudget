@@ -137,7 +137,7 @@ async function deleteAccount(id) {
     ? `למחוק את החשבון "${name}" ואת ${countOf(owned, 'העסקה האחת', 'העסקאות')} שלו?`
     : `למחוק את החשבון "${name}"?`
   if (!await confirmDialog(msg, { danger: true, confirmText: 'מחיקה' })) return
-  const undo = undoable(['finTransactions', 'finAccounts', 'finImportTemplates', 'finSourceDocs', 'finReconciliation'], () => {
+  const undo = undoable(['finTransactions', 'finAccounts', 'finImportTemplates', 'finSourceDocs', 'finReconciliation', 'finCategoryRules'], () => {
     // Drop tx on the deleted account, and scrub stale cross-account links.
     const remainingTx = getTransactions().filter(t => t.accountId !== id)
     remainingTx.forEach(t => {
@@ -150,6 +150,7 @@ async function deleteAccount(id) {
     // gone, and its known layout is tied to nowhere.
     saveTemplates(getTemplates().map(t => t.accountId === id ? { ...t, accountId: null } : t))
     saveSourceDocs(getSourceDocs().filter(d => d.accountId !== id))
+    saveCategoryRules(getCategoryRules().map(({ cardId, ...r }) => cardId && cardId !== id ? { ...r, cardId } : r).filter(r => r.categoryId || r.cardId || r.share || r.recurring))
     const { [id]: _gone, ...rest } = getReconciliationData()
     setReconciliationData(rest)
     invalidateAllCaches()
@@ -412,7 +413,12 @@ function _moveCategoryRefs(gone, toId = '') {
   saveBudgets(kept)
 
   const rules = getCategoryRules()
-  saveCategoryRules(toId ? rules.map(r => gone(r.categoryId) ? { ...r, categoryId: toId } : r) : rules.filter(r => !gone(r.categoryId)))
+  saveCategoryRules(rules.flatMap(r => {
+    if (!r.categoryId || !gone(r.categoryId)) return [r]
+    if (toId) return [{ ...r, categoryId: toId }]
+    const { categoryId: _gone, ...rest } = r
+    return rest.cardId || rest.share || rest.recurring ? [rest] : []
+  }))
 
   const p = DB.get('finProperty', null)
   if (p) {
@@ -492,6 +498,7 @@ async function openShareForm(txId) {
   if (text && _editId === txId) text.innerHTML = shareSummary(now)
   UK_rerenderActiveScreen()
   toast(v.scope === 'vendor' ? 'הכלל נשמר' : 'העסקה עודכנה', { type: 'success', action: { label: 'בטל', onClick: undo } })
+  if (v.scope === 'tx') offerRule(txId, 'share')
 }
 
 function renderShareRules() {
@@ -525,34 +532,92 @@ function renderRulesList() {
     const c = getCategoryById(id)
     return c ? `${catIconHTML(c)} ${escHtml(c.name)}` : 'קטגוריה שנמחקה'
   }
+  const also = r => [
+    r.cardId ? `תשלום של ${escHtml(getAccounts().find(a => a.id === r.cardId)?.name || 'כרטיס שנמחק')}` : '',
+    r.share ? shareLabel(r.share) : '',
+    r.recurring ? `שייך ל${escHtml(_recurringLinkName(r.recurring))}` : '',
+  ].filter(Boolean).join(' · ')
   _fillList('rulesList', getCategoryRules().map(r => _setRow({
-    key: r.id, name: escHtml(r.pattern), end: catLabel(r.categoryId), open: `openRuleForm('${r.id}')`,
+    key: r.id, name: escHtml(r.pattern), sub: also(r), end: r.categoryId ? catLabel(r.categoryId) : '', open: `openRuleForm('${r.id}')`,
   })).join(''), 'עוד אין כללים שלך. הכללים המובנים פועלים.')
   _fillList('defaultRulesList', DEFAULT_CATEGORY_RULES.map(r =>
     _setRow({ name: catLabel(r.categoryId), sub: escHtml(defaultRulePatternLabels(r).join(' · ')) })).join(''))
 }
 
-async function openRuleForm(id) {
-  const rule = getCategoryRules().find(r => r.id === id) || {}
+// The charge a rule ties its rows to, by the name on screen.
+function _recurringLinkName(link) {
+  return getAllRecurring().find(r => link === r.key || link === r.sourceKey)?.vendor
+    || (link.startsWith('mgroup:') ? 'קבוצה שפורקה' : link)
+}
+
+// The third time the same thing is done by hand to one vendor, it is a rule the app
+// was not told about. Returns the rule to offer, or null.
+const RULE_OFFER_AFTER = 3
+function repeatedFix(tx, what) {
+  if (!tx || isNamelessPayment(tx.vendor)) return null
+  const key = shareVendorKey(tx), side = shareSide(tx)
+  if (!key) return null
+  const same = getTransactions().filter(t => shareSide(t) === side && shareVendorKey(t) === key)
+  const times = test => same.filter(test).length
+  const covered = getCategoryRules().filter(r => _ruleHits(r, tx))
+  const pattern = String(tx.vendor || '').replace(/[\s\d./*#-]+$/, '').trim() || tx.vendor
+  if (what === 'category' && tx.categoryId && !covered.some(r => r.categoryId)
+    && times(t => t.categorySource === 'manual' && t.categoryId === tx.categoryId) === RULE_OFFER_AFTER) return { pattern, categoryId: tx.categoryId }
+  if (what === 'card' && tx.ccPaymentForAccountId && !covered.some(r => r.cardId)
+    && times(t => t.ccLinkManual && t.ccPaymentForAccountId === tx.ccPaymentForAccountId) >= RULE_OFFER_AFTER) return { pattern, cardId: tx.ccPaymentForAccountId }
+  if (what === 'share' && tx.share && tx.share.mode !== 'all' && !covered.some(r => r.share)
+    && times(t => t.share?.mode === tx.share.mode && t.share.value === tx.share.value) >= RULE_OFFER_AFTER) return { pattern, share: { ...tx.share, side } }
+  return null
+}
+function offerRule(txId, what) {
+  const tx = getTransactions().find(t => t.id === txId), preset = repeatedFix(tx, what)
+  if (!preset) return false
+  toast(`${resolveVendor(tx.vendor, tx.amount, getTxAliasDay(tx))} תוקן ידנית כבר ${RULE_OFFER_AFTER} פעמים. אפשר לקבוע כלל, והוא יפעל בכל ייבוא.`,
+    { type: 'info', duration: 9000, action: { label: 'קביעת כלל', onClick: () => openRuleForm('', preset) } })
+  return true
+}
+
+const _RULE_SHARE_SIDES = [['out', 'כסף שיוצא'], ['in', 'כסף שנכנס'], ['both', 'שניהם']]
+// `preset` fills a new rule from what the user has just done by hand.
+async function openRuleForm(id, preset = {}) {
+  const rule = getCategoryRules().find(r => r.id === id) || preset
+  const cards = getAccounts().filter(a => a.type === 'credit_card')
+  const charges = getAllRecurring().filter(r => r.approved && r.source !== 'installment').map(r => [r.groupId ? r.key : r.sourceKey, r.vendor])
+  if (rule.recurring && !charges.some(([k]) => k === rule.recurring)) charges.push([rule.recurring, _recurringLinkName(rule.recurring)])
   const v = await formDialog({
     title: id ? 'עריכת כלל' : 'כלל חדש',
     fields: [
-      { key: 'pattern', label: 'הטקסט שמופיע בעסקה', value: rule.pattern, placeholder: 'למשל: שופרסל' },
-      { key: 'categoryId', label: 'הקטגוריה', type: 'select', value: rule.categoryId, options: getCategoriesSorted().filter(c => c.type !== 'transfer').map(c => [c.id, c.name]) },
+      { key: 'pattern', label: 'הטקסט שמופיע בעסקה', value: rule.pattern, placeholder: 'למשל: שופרסל', hint: 'הכלל פועל בכל ייבוא, וגם על העסקאות שכבר כאן.' },
+      { key: 'categoryId', label: 'קטגוריה', type: 'select', value: rule.categoryId || '', options: [['', 'בלי לקבוע'], ...getCategoriesSorted().filter(c => c.type !== 'transfer').map(c => [c.id, c.name])] },
+      ...(cards.length ? [{ key: 'cardId', label: 'תשלום של כרטיס', type: 'select', value: rule.cardId || '', options: [['', 'לא'], ...cards.map(a => [a.id, a.name])],
+        hint: 'השורה בעו״ש היא התשלום המרוכז של הכרטיס, והקניות עצמן נספרות מהדוח שלו.' }] : []),
+      ..._shareFields(rule.share || SHARE_ALL),
+      { key: 'side', label: 'על איזה כסף', type: 'select', value: rule.share?.side || 'out', options: _RULE_SHARE_SIDES, show: x => x.mode !== 'all', hint: 'חל מהחודש הזה והלאה, ועל כל עסקה שתיובא מעכשיו.' },
+      ...(charges.length ? [{ key: 'recurring', label: 'שייך לחיוב קבוע', type: 'select', value: rule.recurring || '', options: [['', 'לא'], ...charges] }] : []),
     ],
     remove: id ? 'מחיקת הכלל' : '',
-    check: x => x.pattern ? '' : 'צריך טקסט לזיהוי',
+    check: x => !x.pattern ? 'צריך טקסט לזיהוי'
+      : x.mode === 'amount' && !(x.amount > 0) ? 'צריך סכום' : x.mode === 'percent' && !(x.percent > 0 && x.percent < 100) ? 'צריך אחוז בין 0 ל-100'
+      : x.categoryId || x.cardId || x.recurring || x.mode !== 'all' ? '' : 'צריך לבחור מה הכלל עושה',
   })
   if (!v) return
-  let changed = 0
+  let sorted = 0, changed = 0
   const undo = undoable(['finCategoryRules', 'finTransactions'], () => {
     if (v.remove) { deleteCategoryRule(id); return }
-    if (id) saveCategoryRules(getCategoryRules().map(r => r.id === id ? { ...r, ...v } : r))
-    else addCategoryRule(v.pattern, v.categoryId)
-    changed = applyRulesToUncategorized()
+    const does = {
+      ...(v.categoryId ? { categoryId: v.categoryId } : {}), ...(v.cardId ? { cardId: v.cardId } : {}),
+      ...(v.mode !== 'all' ? { share: { ..._shareChoice(v), side: v.side } } : {}), ...(v.recurring ? { recurring: v.recurring } : {}),
+    }
+    if (id) saveCategoryRules(getCategoryRules().map(r => r.id === id ? { id, pattern: v.pattern, createdAt: r.createdAt, ...does } : r))
+    else addCategoryRule(v.pattern, does)
+    const txs = getTransactions()
+    changed = applyRuleActions(txs, { rules: [{ pattern: v.pattern, ...does }], shareFrom: _ym(new Date()) })
+    if (changed) DB.set('finTransactions', txs)
+    sorted = applyRulesToUncategorized()
   })
-  renderRulesList()
-  toast(v.remove ? 'הכלל נמחק' : _joinHebrew(['הכלל נשמר', ...(changed ? [countOf(changed, 'עסקה אחת קיבלה קטגוריה', 'עסקאות קיבלו קטגוריה')] : [])]),
+  UK_rerenderActiveScreen()
+  toast(v.remove ? 'הכלל נמחק' : _joinHebrew(['הכלל נשמר', ...(sorted ? [countOf(sorted, 'עסקה אחת קיבלה קטגוריה', 'עסקאות קיבלו קטגוריה')] : []),
+    ...(changed ? [countOf(changed, 'עסקה אחת עודכנה', 'עסקאות עודכנו')] : [])]),
     { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
