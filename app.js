@@ -1,4 +1,4 @@
-const APP_VERSION = '1.57.0'
+const APP_VERSION = '1.57.1'
 
 // ===== STORAGE =====
 // Hot keys are cached as parsed objects: getTransactions() etc. used to
@@ -106,6 +106,12 @@ function formatCurrency(n, opts) {
 // came from formatCurrencyPlain(): an alert's reason, the text of a question.
 function moneyHTML(text) {
   return escHtml(text).replace(/\u2066?[−+]?₪[\d,]+(?:\.\d+)?\u2069?/g, m => `<span class="cur">${m}</span>`)
+}
+// A percent whose sign stays on its left, like the amounts above.
+function signedPct(n, digits = 0, plus = '') {
+  const abs = Math.abs(n).toFixed(digits)
+  const mark = !/[1-9]/.test(abs) ? '' : n < 0 ? '−' : plus
+  return mark ? `\u2066${mark}${abs}%\u2069` : abs + '%'
 }
 // Whole shekels for chart axes, where "₪0k" said nothing.
 function formatAxisMoney(v) {

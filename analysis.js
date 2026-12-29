@@ -48,7 +48,7 @@ function _renderFigures(periodTx) {
   const f = periodFigures(periodTx)
   const kept = f.hiddenSavings > 0 || f.capitalIncome > 0
   const sign = v => v >= 0 ? 'income' : 'expense'
-  const pct = v => (v * 100).toFixed(1) + '%'
+  const pct = v => signedPct(v * 100, 1)
   const ofIncome = f.income > 0 ? f.net / f.income : 0
   const cards = [
     { label: 'הכנסות', text: formatCurrency(f.income), tone: 'income', icon: 'trendingup' },

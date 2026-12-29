@@ -60,6 +60,7 @@ function detect(transactions, { accounts = ACCOUNTS, categories = CATEGORIES, db
     formatDate: s => s,
     formatCurrency: v => `₪${Math.round(v)}`,
     formatCurrencyPlain: v => `₪${Math.round(v)}`,
+    signedPct: v => `${Math.round(v)}%`,
     uiIcon: () => '',
   })
   // The 25-alert display cap would mask a rule that fires 300 times.

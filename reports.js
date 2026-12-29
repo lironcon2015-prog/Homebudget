@@ -375,7 +375,7 @@ function printReport() {
     ['הוצאות', f(d.expenses)],
   ]
   if (d.refunds > 0) kpis.push(['החזרים', f(d.refunds)])
-  kpis.push(['נטו', f(d.net)], ['אחוז חיסכון', savingsRate + '%'])
+  kpis.push(['נטו', f(d.net)], ['אחוז חיסכון', signedPct(savingsRate)])
 
   const refundsBlock = d.refundBreakdownTotal > 0
     ? _reportBlock('החזרים לפי קטגוריה', `

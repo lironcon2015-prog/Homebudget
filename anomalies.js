@@ -359,7 +359,7 @@ function ANOM_detect() {
           key: `recurring-spike:${last.t.id}`, rule: 'recurring-spike', txId: last.t.id, vendorKey: r.sourceKey || r.key,
           confidence: 0.72,
           vendor: r.vendor, amount: last.t.amount, date: last.date,
-          title: 'קפיצה בהוצאה קבועה', detail: `+${pct}% מהממוצע (${formatCurrencyPlain(avg)})`,
+          title: 'קפיצה בהוצאה קבועה', detail: `${signedPct(pct, 0, '+')} מהממוצע (${formatCurrencyPlain(avg)})`,
         })
         continue
       }
@@ -554,7 +554,7 @@ function ANOM_detect() {
           key: `category-spike:${c}:${curMonth}`, rule: 'category-spike', confidence: 0.57,
           navCat: c === '__none__' ? '' : c, vendorKey: `cat:${c}`,
           vendor: cat ? cat.name : NO_CATEGORY, amount: -cur, date: todayIso,
-          title: 'הוצאה גבוהה בקטגוריה', detail: `+${Math.round((cur / base - 1) * 100)}% מהחציון של ${vals.length} חודשים`,
+          title: 'הוצאה גבוהה בקטגוריה', detail: `${signedPct((cur / base - 1) * 100, 0, '+')} מהחציון של ${vals.length} חודשים`,
         })
       }
     }

@@ -454,6 +454,9 @@ html:not(.m-ui) .stack .period-selector, .stack-inner > .gap-note { margin-block
 }
 .card-title { font-size: .95rem; font-weight: 800; margin-bottom: 1rem; }
 .card-title-row { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+/* Safari reports the leftover width of a block canvas in RTL as its margin, and
+   Chart.js then sizes the chart by it. At full width there is no leftover. */
+:is(.chart-box, .donut, .m-chart-wrap) > canvas { width: 100% !important; }
 .chart-box { position: relative; height: 270px; }
 .chart-box-low { height: 200px; margin-top: 1.25rem; }
 
@@ -543,7 +546,7 @@ html:not(.m-ui) .stack .period-selector, .stack-inner > .gap-note { margin-block
 }
 .bento-stat-icon svg { width: 15px; height: 15px; }
 .bento-stat-label { font-size: .72rem; color: var(--text-muted); letter-spacing: .02em; line-height: 1.2; }
-.bento-stat-value { font-size: 1.08rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.bento-stat-value { white-space: nowrap; font-size: 1.08rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .tone-income { background: var(--income-bg); color: var(--income); }
 .tone-expense { background: var(--expense-bg); color: var(--expense); }
 .tone-refund { background: var(--refund-bg); color: var(--refund); }

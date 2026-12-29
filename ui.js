@@ -631,7 +631,7 @@ function catBarHTML({ catId, name, color, total }, whole, tag = '') {
 function _catSharePct(total, whole) {
   if (!(whole > 0)) return ''
   const pct = total / whole * 100
-  return pct > 0 && pct < 0.1 ? '<0.1%' : pct.toFixed(1) + '%'
+  return pct > 0 && pct < 0.1 ? '\u2066<0.1%\u2069' : pct.toFixed(1) + '%'
 }
 
 // Two right answers to "how much did I spend": what left the bank, and what was
