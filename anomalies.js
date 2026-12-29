@@ -252,7 +252,7 @@ async function ANOM_askAI() {
 
 ${lines}`
   try {
-    const body = { contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 8192 } }
+    const body = { contents: [{ parts: [{ text: prompt }] }] }
     const data = await callGemini(apiKey, body)
     const allParts = data.candidates?.[0]?.content?.parts || []
     let text = ''

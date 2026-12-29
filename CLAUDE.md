@@ -107,9 +107,8 @@ git checkout origin/main -- invest/dist invest/version.json
 - Transfers משפיעים על יתרת שני הצדדים (ראו `getAccountBalance`), אבל לא נספרים כהכנסה/הוצאה ב-P&L.
 - Refund עם `amount > 0` מקטין הוצאות, לא נספר כהכנסה.
 - UI בעברית RTL, מטבע ILS, Chart.js לגרפים, Gemini ל-parsing של דוחות.
-- Gemini fallback cascade (`getGeminiModels()` ב-`app.js`, ניתן לעריכה בהגדרות;
-  ברירת המחדל `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite`). ראו "מפל המודלים"
-  למטה — `callGemini` מנסה שוב באותו מודל לפני שהיא מדלגת.
+- Gemini: `callGemini(key, body, { task })` ב-`app.js`, ברירת המחדל `gemini-helium` → `gemini-3.8-flash` →
+  `gemini-3.5-flash-lite` (ניתן לעריכה בהגדרות). ראו "מפל המודלים" למטה.
 
 ## Design principles (not obvious from code)
 
@@ -147,6 +146,11 @@ git checkout origin/main -- invest/dist invest/version.json
   (הקיבולת חוזרת מעצמה, ורענון מחזיר למודל המועדף הזדמנות), הרחקה **דוחפת
   לסוף התור ולא מוחקת** — מפל לא יכול להתרוקן — וקריאה מוצלחת (או בדיקה ידנית
   מוצלחת ב-`testGeminiModels`) מנקה אותה.
+- **`task` קובע מי נשאל ראשון, כמה הוא חושב וכמה מחכים** (`GEMINI_TASKS`, מאז 1.58.0): `small` (זיהוי, סיווג) מתחיל ב-Flash-Lite,
+  `chat` ו-`text` בראש הרשימה, ו-`statement` במודל שנבחר בהגדרות (`getStatementModel`, ברירת מחדל 3.8, עד שהמשתמש ישווה דוח
+  אמיתי). מודל שלא ברשימה של המשתמש לא נשאל. מודל שלא ענה עד סוף הזמן לא נשאל שוב.
+- **בגוף הבקשה:** בלי `temperature` (המודלים החדשים מתעלמים או דוחים), בלי `maxOutputTokens` נמוך (החשיבה נספרת בו), תשובה קצרה
+  ב-`responseSchema`, ובקשה לא נגמרת בתור של `model`. Helium קורא PDF כתמונה אלא אם מבקשים גם טקסט (`_geminiBody`).
 - **המשתמש רואה מה קרה:** טוסט בכל נפילה למודל הבא, והשגיאה הסופית מונה כל
   מודל וסיבתו במקום "כל המודלים עמוסים". טסטים: `tests/gemini.test.mjs`.
 
@@ -232,7 +236,7 @@ overlay מטושטש. **צבע חדש הוא טוקן לשני המראים, ו�
 | הרשימה, הסכום, המועד הבא, מתי הופסק | `docs/dev/recurring.md` | `recurring.js`, `getAllRecurring`, `recurringMonthlyTotals`, `tests/recurring.test.mjs` |
 | סנכרון Drive · מה נשמר בגיבוי · שחזור · מיגרציות · שני חלונות פתוחים | `docs/dev/sync.md` | `drive.js`, `backupLocal.js`, `BACKUP_FIELDS`, `applyBackupData`, `MIGRATIONS` |
 | סכומים ותאריכים · ניסוח · ביטול פעולה · ניווט · חלונות ומקלדת · צבע · נייד | `docs/dev/ui.md` | כל מסך: `ui.js`, `uikit.js`, `palette.js`, `mobile/`, `style.css`, `index.html` |
-| הצעות לאישור · סיווג עם AI · הצ'אט | `docs/dev/agent.md` | `agent.js`, `autocat.js`, הצ'אט ב-`analysis.js`, `tests/agent.test.mjs` |
+| הצעות לאישור · סיווג עם AI · הצ'אט | `docs/dev/agent.md` | `agent.js`, `chat.js`, `autocat.js`, `tests/agent.test.mjs`, `tests/chat.test.mjs` |
 | עסקאות חשודות | `docs/dev/anomalies.md` | `anomalies.js`, `tests/anomalies.test.mjs` |
 | Property documents · חיפוש מסמכים · שיוך מסמך לתשלום · תשלומים ומשכנתא | `docs/dev/property-docs.md` | `propertyDocs.js`, `property.js`, `drive.js` |
 | דוחות — שתי ספריות SheetJS · PDF — כותרת | `docs/dev/reports.md` | `reports.js`, ייצוא Excel ו-PDF |

@@ -17,10 +17,13 @@ function makeCtx(script, models = ['gemini-3.7-flash', 'gemini-2.5-flash', 'gemi
   const ctx = loadApp(['app.js'], {
     performance,
     // No real waiting: the backoff is exercised, not slept through.
-    setTimeout: (fn) => { fn(); return 0 },
+    // The long one is the request's own time limit.
+    setTimeout: (fn, ms) => { if (ms < 60000) fn(); return 0 },
+    AbortController,
     clearTimeout: () => {},
     toast: (msg) => toasts.push(msg),
-    fetch: async (url) => {
+    fetch: async (url, init) => {
+      ctx._bodies.push(JSON.parse(init.body))
       const step = script[Math.min(i, script.length - 1)]
       i++
       calls.push(String(url).match(/models\/([^:]+):/)[1])
@@ -34,6 +37,7 @@ function makeCtx(script, models = ['gemini-3.7-flash', 'gemini-2.5-flash', 'gemi
   })
   ctx.localStorage.setItem('geminiModels', JSON.stringify(models))
   ctx._calls = calls
+  ctx._bodies = []
   ctx._toasts = toasts
   return ctx
 }
@@ -149,4 +153,31 @@ test('errorText: our own words stay, the browser and the libraries are translate
   assert.match(errorText(new Error('ECMA-376 Encrypted file missing /Version')), /מוגן בסיסמה/)
   assert.strictEqual(errorText(named('TypeError', 'Failed to fetch')), 'אין חיבור לאינטרנט')
   assert.strictEqual(errorText(named('TypeError', 'x is not a function'), 'הקובץ לא נקרא'), 'הקובץ לא נקרא')
+})
+
+const LIST = ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']
+test('each kind of request starts with its own model and level, from the list only', async () => {
+  const ctx = makeCtx([OK], LIST), level = i => ctx._bodies[i].generationConfig.thinkingConfig.thinkingLevel
+  for (const task of ['small', 'statement', 'chat', 'text']) await ctx.callGemini('k', { contents: [] }, { task })
+  assert.deepStrictEqual(ctx._calls, ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-helium', 'gemini-helium'])
+  assert.deepStrictEqual([0, 1, 2, 3].map(level), ['low', 'medium', 'high', 'medium'])
+  ctx.localStorage.setItem('geminiStatementModel', 'gemini-helium')
+  await ctx.callGemini('k', { contents: [] }, { task: 'statement' })
+  assert.strictEqual(ctx._calls[4], 'gemini-helium')
+  const own = makeCtx([OK], ['my-model'])
+  await own.callGemini('k', {}, { task: 'small' })
+  assert.deepStrictEqual(own._calls, ['my-model'], 'a model that is not on the list is not asked')
+})
+
+test('Helium is asked for the text of a PDF too, and only Helium', async () => {
+  const ctx = makeCtx([OK], LIST), body = { contents: [{ parts: [{ text: 'x' }, { inline_data: { mime_type: 'application/pdf', data: '' } }] }] }
+  await ctx.callGemini('k', body, { task: 'text' }); await ctx.callGemini('k', body, { task: 'statement' })
+  assert.deepStrictEqual(ctx._bodies.map(b => b.contents[0].parts.map(p => !!p.documentMetadata)), [[false, true], [false, false]])
+  assert.strictEqual(body.contents[0].parts[1].documentMetadata, undefined)
+})
+
+test('a model that does not know thinking levels is asked again without them', async () => {
+  const ctx = makeCtx([{ status: 400, body: { error: { status: 'INVALID_ARGUMENT', message: 'Thinking level is not supported for this model.' } } }, OK], ['old-model'])
+  await ctx.callGemini('k', { contents: [] })
+  assert.deepStrictEqual([ctx._bodies.length, ctx._bodies[1].generationConfig], [2, undefined])
 })

@@ -144,7 +144,8 @@ function closeAutocatModal() {
 // Only when asked for: sends the vendor names that have no category (names, no
 // amounts) and gets a category for each, which the user approves (agent.js). The
 // local rules above come first.
-async function runGeminiCategorize() {
+// `quiet`: after an import, by the setting. It says nothing unless there is something to approve.
+async function runGeminiCategorize({ quiet = false } = {}) {
   const apiKey = getApiKey()
   if (!apiKey) { toast('לסיווג עם AI צריך מפתח Gemini', { type: 'error', action: { label: 'להגדרות', onClick: () => openSettingsTab('api') } }); return }
 
@@ -154,37 +155,41 @@ async function runGeminiCategorize() {
     const key = t.vendor && needsCategory(t, detail) && !isNamelessPayment(t.vendor) ? normalizeVendorForAutocat(t.vendor) : ''
     if (key && !vendors.has(key)) vendors.set(key, t.vendor)
   }
-  if (!vendors.size) { toast('לכל העסקאות כבר יש קטגוריה', { type: 'info' }); return }
-  if (vendors.size > 200 && !(await confirmDialog(`יש ${vendors.size} ספקים בלי קטגוריה. הסיווג יכול לקחת כמה דקות.`, { confirmText: 'להתחיל' }))) return
+  if (!vendors.size) { if (!quiet) toast('לכל העסקאות כבר יש קטגוריה', { type: 'info' }); return }
+  if (vendors.size > 200 && !quiet && !(await confirmDialog(`יש ${vendors.size} ספקים בלי קטגוריה. הסיווג יכול לקחת כמה דקות.`, { confirmText: 'להתחיל' }))) return
 
-  const cats = getCategories()
+  const cats = getCategories(), names = [...vendors.values()], keys = [...vendors.keys()]
   const prompt = `סווג כל שם ספק לאחת מהקטגוריות הבאות.
-החזר JSON בלבד בפורמט {"vendor_name":"category_id"} — ללא טקסט נוסף, ללא backticks.
-אם אין התאמה ברורה, השמט את הספק. השתמש ב-id המדויק מהרשימה (cat_...).
+לכל ספק: n הוא המספר שלו ברשימה, id הוא ה-id המדויק של הקטגוריה.
+אם אין התאמה ברורה, השמט את הספק.
 
 קטגוריות זמינות:
 ${cats.filter(c => c.type === 'expense' || c.type === 'income').map(c => `- ${c.name} (id=${c.id}, ${c.type === 'expense' ? 'הוצאה' : 'הכנסה'})`).join('\n')}
 
 ספקים לסיווג:
-${[...vendors.values()].map(v => `- ${v}`).join('\n')}`
+${names.map((v, i) => `${i + 1}. ${v}`).join('\n')}`
 
   const btns = document.querySelectorAll('button[onclick="runGeminiCategorize()"]')
   btns.forEach(b => { b.disabled = true })
-  toast('שמות הספקים נשלחו לסיווג', { type: 'info' })
+  if (!quiet) toast('שמות הספקים נשלחו לסיווג', { type: 'info' })
   try {
-    const data = await callGemini(apiKey, { contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.1, maxOutputTokens: 32768 } })
+    const data = await callGemini(apiKey, { contents: [{ parts: [{ text: prompt }] }], generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: { type: 'ARRAY', items: { type: 'OBJECT', required: ['n', 'id'], properties: { n: { type: 'INTEGER' }, id: { type: 'STRING' } } } },
+    } }, { task: 'small' })
     const answer = (data.candidates?.[0]?.content?.parts || []).filter(p => !p.thought && p.text).map(p => p.text).join('')
-    const from = answer.indexOf('{'), to = answer.lastIndexOf('}')
     let found
-    try { found = JSON.parse(answer.slice(from, to + 1)) } catch { throw new Error('התשובה לא התקבלה במבנה הנכון. אפשר לנסות שוב.') }
+    try { found = JSON.parse(answer.slice(answer.indexOf('['), answer.lastIndexOf(']') + 1)) } catch { throw new Error('התשובה לא התקבלה במבנה הנכון. אפשר לנסות שוב.') }
     const known = new Set(cats.map(c => c.id)), byVendor = new Map()
-    for (const [vendor, id] of Object.entries(found)) if (known.has(id)) byVendor.set(normalizeVendorForAutocat(vendor), id)
+    for (const { n, id } of found) if (known.has(id) && keys[n - 1]) byVendor.set(keys[n - 1], id)
     DB.set('finAiCategories', Object.fromEntries(byVendor))
-    if (aiCategoryRows().length) openAiCategories()
+    const got = aiCategoryRows().length
+    if (quiet) { if (got) toast(`${countOf(got, 'ספק אחד סווג', 'ספקים סווגו')} עם AI`, { type: 'info', duration: 9000, action: { label: 'בדיקה ואישור', onClick: openAiCategories } }) }
+    else if (got) openAiCategories()
     else toast('לא נמצאה קטגוריה מתאימה לאף ספק', { type: 'info' })
   } catch (err) {
     console.error('Gemini categorize error:', err)
-    toast('הסיווג לא הושלם. ' + errorText(err), { type: 'error', duration: 6000 })
+    if (!quiet) toast('הסיווג לא הושלם. ' + errorText(err), { type: 'error', duration: 6000 })
   } finally {
     btns.forEach(b => { b.disabled = false })
   }

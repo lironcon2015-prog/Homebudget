@@ -352,7 +352,7 @@
         <input id="chatInput" placeholder="מה לבדוק?" aria-label="שאלה על הנתונים" autocomplete="off">
         <button class="btn-primary">שליחה</button>
       </form>
-      <label class="chat-deep"><input type="checkbox" onchange="toggleChatDeep(this)"> ניתוח מעמיק, על שנתיים אחורה (שולח יותר נתונים ל-Gemini)</label>
+      <p class="card-note">לכל שאלה נשלחים ל-Gemini רק הנתונים שהיא צריכה. שינוי שמוצע בתשובה נשמר רק אחרי אישור.</p>
     </div>
   </section>
 
@@ -512,7 +512,7 @@
           </div>
           <div class="card">
             <h2 class="card-title">מודלים</h2>
-            <p class="card-note">מודל אחד בכל שורה. כשהראשון עמוס, הבקשה עוברת לבא אחריו.</p>
+            <p class="card-note">מודל אחד בכל שורה. כשהראשון עמוס, הבקשה עוברת לבא אחריו. זיהוי חשבון וסיווג פונים קודם למודל המהיר שברשימה.</p>
             <textarea id="modelsInput" rows="4" dir="ltr" class="settings-code" aria-label="מודלים"></textarea>
             <div class="settings-save">
               <button class="btn-primary" onclick="saveGeminiModelsFromUI()">שמירה</button>
@@ -521,6 +521,10 @@
               <span class="settings-msg" id="modelsMsg" role="status"></span>
             </div>
             <div id="modelsTestResult"></div>
+            <label class="form-label" for="statementModel">מי קורא דוחות קודם</label>
+            <select id="statementModel" dir="ltr" onchange="saveStatementModel(this.value)"></select>
+            <p class="card-note">כדי להשוות: מייבאים דוח, מחליפים כאן מודל, ומייבאים אותו דוח שוב. עסקאות שזוהו לא נשמרות פעמיים, וההבדלים מופיעים בסקירה.</p>
+            <label class="chat-deep"><input type="checkbox" id="aiAfterImport" onchange="saveAiAfterImport(this.checked)"> להציע קטגוריות עם AI אחרי כל ייבוא. נשלחים שמות הספקים בלבד</label>
           </div>
           <div class="card">
             <h2 class="card-title">הנחיות לקריאת קבצים</h2>
@@ -867,6 +871,7 @@
 <script src="palette.js?v=1.57.1"></script>
 <script src="insights.js?v=1.57.1"></script>
 <script src="agent.js?v=1.57.1"></script>
+<script src="chat.js?v=1.57.1"></script>
 <script src="anomalies.js?v=1.57.1"></script>
 
 <!-- MOBILE LAYER (Dark Glass) — activates only on mobile via IS_MOBILE_UI / html.m-ui -->

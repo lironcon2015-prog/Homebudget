@@ -39,7 +39,7 @@ const ASSETS = [
   './feedback.js',
   './scrollMirror.js',
   './palette.js',
-  './insights.js', './agent.js',
+  './insights.js', './agent.js', './chat.js',
   './anomalies.js',
   './vendor/chart-4.6.3.min.js',
   './vendor/xlsx-0.20.3.min.js',

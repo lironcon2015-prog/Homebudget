@@ -30,7 +30,7 @@ function M_renderAnalysis() {
         <input id="chatInput" placeholder="מה לבדוק?" aria-label="שאלה על הנתונים" autocomplete="off">
         <button class="btn-primary">שליחה</button>
       </form>
-      <label class="chat-deep"><input type="checkbox" onchange="toggleChatDeep(this)" ${_chatDeepMode ? 'checked' : ''}> ניתוח מעמיק, על שנתיים אחורה</label>`)}
+      <p class="card-note">לכל שאלה נשלחים ל-Gemini רק הנתונים שהיא צריכה. שינוי שמוצע בתשובה נשמר רק אחרי אישור.</p>`)}
   `
   M_renderPeriodBar('mAnPeriod', () => _drawAnalysis())
   _drawAnalysis()

@@ -10,7 +10,7 @@ const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
 function app(seed = {}, today = '2026-12-24') {
   class Clock extends Date { constructor(...a) { a.length ? super(...a) : super(`${today}T10:00:00`) } }
   const toasts = []
-  const ctx = loadApp(['app.js', 'core.js', 'budget.js', 'property.js', 'templates.js', 'source.js', 'ui.js', 'settings.js', 'analysis.js'], {
+  const ctx = loadApp(['app.js', 'core.js', 'budget.js', 'property.js', 'templates.js', 'source.js', 'ui.js', 'settings.js', 'analysis.js', 'chat.js'], {
     Date: Clock, window: { addEventListener: () => {} }, setTimeout: () => 0, uiIcon: () => '', catIconHTML: () => '',
     UK_rerenderActiveScreen: () => {},
   })

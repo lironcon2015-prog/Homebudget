@@ -847,6 +847,8 @@ function renderGeminiSettings() {
   document.getElementById('apiKeyInput').value = getApiKey()
   document.getElementById('modelsInput').value = getGeminiModels().join('\n')
   document.getElementById('modelsTestResult').innerHTML = ''
+  _renderStatementModel()
+  document.getElementById('aiAfterImport').checked = localStorage.getItem('aiAfterImport') === '1'
   document.getElementById('promptInput').value = getPrompt()
   _settingsMsg('apiKeyMsg', getApiKey() ? '✓ יש מפתח שמור' : 'עוד אין מפתח')
   _settingsMsg('modelsMsg', '')
@@ -860,6 +862,21 @@ function saveApiKey() {
   _settingsMsg('apiKeyMsg', key ? '✓ המפתח נשמר' : 'המפתח נמחק')
 }
 
+function _renderStatementModel() {
+  const now = getStatementModel()
+  document.getElementById('statementModel').innerHTML = [...new Set([now, ...getGeminiModels()])].map(m => `<option ${m === now ? 'selected' : ''}>${escHtml(m)}</option>`).join('')
+}
+function saveStatementModel(model) {
+  localStorage.setItem('geminiStatementModel', model)
+  _onBackupKeyWrite('geminiStatementModel')
+  _settingsMsg('modelsMsg', '✓ נשמר')
+}
+// On this device only, like the key it needs.
+function saveAiAfterImport(on) {
+  if (on) localStorage.setItem('aiAfterImport', '1')
+  else localStorage.removeItem('aiAfterImport')
+}
+
 function _parseModelsInput() {
   return document.getElementById('modelsInput').value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
 }
@@ -868,6 +885,7 @@ function saveGeminiModelsFromUI() {
   const list = _parseModelsInput()
   if (!list.length) { _settingsMsg('modelsMsg', 'צריך לפחות מודל אחד', false); return }
   setGeminiModels(list)
+  _renderStatementModel()
   _settingsMsg('modelsMsg', '✓ נשמר')
 }
 

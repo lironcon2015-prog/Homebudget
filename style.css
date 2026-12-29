@@ -759,6 +759,9 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
 .chat-msg ul, .chat-msg ol { padding-inline-start: 1.25rem; }
 .chat-msg table { border-collapse: collapse; font-size: .82rem; }
 .chat-msg th, .chat-msg td { border: 1px solid var(--border); padding: .3rem .6rem; text-align: start; }
+.chat-step { font-size: .78rem; color: var(--text-muted); }
+.chat-card { display: flex; flex-direction: column; gap: .35rem; padding: .7rem .8rem; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-surface); }
+.chat-card span, .chat-card em { font-size: .78rem; font-style: normal; color: var(--text-secondary); }
 .chat-input-row { display: flex; gap: .75rem; }
 .chat-input-row input { flex: 1; min-width: 0; }
 .chat-deep { display: flex; align-items: center; gap: .45rem; margin-top: .75rem; font-size: .8rem; color: var(--text-secondary); cursor: pointer; }

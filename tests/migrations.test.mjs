@@ -120,12 +120,14 @@ test('retired AI models leave a saved list, the user\'s own ones stay first', ()
     const a = app()
     if (saved) a.localStorage.setItem('geminiModels', JSON.stringify(saved))
     a.migrateGeminiModels_v1()
+    a.migrateGeminiModels_v2()
     return a.getGeminiModels()
   }
-  const now = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
+  const now = ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']
+  deepEq(list(['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']), now)
   deepEq(list(null), now)
   deepEq(list(['gemini-2.5-flash', 'gemini-2.5-flash-lite']), now)
-  deepEq(list(['my-model', 'gemini-2.5-flash', 'gemini-3.6-flash']), ['my-model', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'])
+  deepEq(list(['my-model', 'gemini-2.5-flash', 'gemini-3.6-flash']), ['my-model', ...now])
 })
 
 test('a new version keeps a copy from before it changed anything, once', () => {

@@ -202,6 +202,8 @@ function _finishImport() {
   document.getElementById('importDoneMsg').textContent = one ? _importResults[0].text
     : saved ? `${saved === 1 ? 'נשמרה' : 'נשמרו'} ${countOf(saved, 'עסקה אחת', 'עסקאות')} מ-${countOf(_importResults.filter(r => r.saved).length, 'קובץ אחד', 'קבצים')}`
     : 'לא נוספו עסקאות'
+  // Only when the user asked for it in the settings; it proposes, and writes nothing.
+  if (saved && localStorage.getItem('aiAfterImport') === '1' && getApiKey()) runGeminiCategorize({ quiet: true })
   document.getElementById('importDoneList').innerHTML = one ? '' : _importResults.map((r, i) => {
     const acc = getAccounts().find(a => a.id === r.account)
     return `<div class="import-result">
@@ -445,8 +447,7 @@ async function readStatementWithAi(apiKey, source, onPart = () => {}) {
       if (part > 1) onPart(part)
       const data = await callGemini(apiKey, {
         contents: [{ parts: part === 1 ? source : [...source, { text: _aiContinuePrompt(rows) }] }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 65536 },
-      })
+      }, { task: 'statement' })
       const answer = data.candidates?.[0]
       const all = (answer?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('')
       if (!all.trim()) { console.warn('Empty answer:', answer?.finishReason); throw new Error('ה-AI החזיר תשובה ריקה. כדאי לנסות שוב') }
@@ -545,8 +546,8 @@ async function _aiIdentifyAccount(preamble, filename) {
   try {
     const data = await callGemini(apiKey, {
       contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0, maxOutputTokens: 256 },
-    })
+      generationConfig: { responseMimeType: 'application/json', responseSchema: { type: 'OBJECT', properties: { cardLast4: { type: 'STRING' }, accountNumber: { type: 'STRING' } } } },
+    }, { task: 'small' })
     const parts = data.candidates?.[0]?.content?.parts || []
     const raw = parts.filter(p => !p.thought).map(p => p.text || '').join('')
       .replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()

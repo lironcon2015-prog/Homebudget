@@ -366,7 +366,7 @@ const DEFAULT_PROMPT = `אתה מנתח דוחות בנק ישראלים. נתח
 
 function getPrompt() { return localStorage.getItem('geminiPrompt') || DEFAULT_PROMPT }
 
-const DEFAULT_GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
+const DEFAULT_GEMINI_MODELS = ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']
 function getGeminiModels() {
   try {
     const stored = JSON.parse(localStorage.getItem('geminiModels'))
@@ -380,6 +380,19 @@ function getGeminiModels() {
 function setGeminiModels(list) {
   localStorage.setItem('geminiModels', JSON.stringify(list))
   if (typeof _onBackupKeyWrite === 'function') _onBackupKeyWrite('geminiModels')
+}
+
+// What a request is for decides which model on the list is asked first, how much it
+// thinks, and how long it is waited for. A model the user took off the list is not
+// asked. Statements have a setting of their own: reading them is the one place where
+// a different model means different data.
+const GEMINI_STATEMENT_MODEL = 'gemini-3.8-flash'
+function getStatementModel() { return localStorage.getItem('geminiStatementModel') || GEMINI_STATEMENT_MODEL }
+const GEMINI_TASKS = {
+  small:     { first: () => 'gemini-3.5-flash-lite', level: 'low',    minutes: 2 },    // one short, checked answer
+  text:      { first: () => '',                      level: 'medium', minutes: 5 },
+  statement: { first: getStatementModel,             level: 'medium', minutes: 15 },
+  chat:      { first: () => '',                      level: 'high',   minutes: 5 },
 }
 
 // Cascade tuning. A freshly released model answers 503 "currently experiencing
@@ -416,9 +429,10 @@ function _geminiIsModelFault(httpStatus, apiStatus) {
 
 // Models to try, in order, with cooled-down ones pushed to the back rather than
 // dropped — a cooldown must never be able to empty the cascade.
-function _geminiModelOrder() {
+function _geminiModelOrder(first = '') {
   const now = Date.now()
-  const all = getGeminiModels()
+  const own = getGeminiModels()
+  const all = own.includes(first) ? [first, ...own.filter(m => m !== first)] : own
   const hot = all.filter(m => (_geminiCooldown.get(m) || 0) <= now)
   return hot.length ? [...hot, ...all.filter(m => !hot.includes(m))] : all
 }
@@ -435,28 +449,49 @@ function _geminiErrorText(httpStatus, apiStatus, msg = '') {
   return `Gemini לא קיבל את הבקשה (קוד ${httpStatus})`
 }
 
-async function callGemini(apiKey, body) {
+// The request as this model takes it. `plain` leaves out what an older model on the
+// user's own list may not know.
+function _geminiBody(body, model, level, plain) {
+  if (plain) return body
+  const out = { ...body, generationConfig: { maxOutputTokens: 65536, ...body.generationConfig, thinkingConfig: { thinkingLevel: level } } }
+  // Helium looks at a PDF as pictures unless its text is asked for as well.
+  if (model === 'gemini-helium') out.contents = body.contents?.map(c => ({ ...c, parts: c.parts?.map(p =>
+    (p.inline_data?.mime_type || p.inlineData?.mimeType) === 'application/pdf' ? { ...p, documentMetadata: { contentLayers: ['PAGE_IMAGE', 'PAGE_TEXT'] } } : p) }))
+  return out
+}
+
+async function _geminiFetch(apiKey, model, body, minutes) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), minutes * 60000)
+  try {
+    // API key travels in a header, not the query string — URLs get logged
+    // by proxies/CDNs; headers don't.
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body: JSON.stringify(body), signal: stop.signal })
+    let data = null
+    // Non-JSON error bodies (proxy/HTML 5xx) must not abort the cascade.
+    try { data = await res.json() } catch (e) { if (stop.signal.aborted) throw e }
+    return { res, data }
+  } catch (e) {
+    // A thrown fetch (offline, DNS, connection reset) used to escape the
+    // loop and kill the cascade before the next model was ever tried.
+    console.warn('Gemini request failed:', e)
+    return { res: null, data: null, late: stop.signal.aborted }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// No `temperature` in any body: the current models ignore it or refuse the request.
+async function callGemini(apiKey, body, { task = 'text' } = {}) {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('אין חיבור לאינטרנט')
-  const models = _geminiModelOrder()
+  const { first, level, minutes } = GEMINI_TASKS[task]
+  const models = _geminiModelOrder(first())
   const failures = []
   for (let mi = 0; mi < models.length; mi++) {
     const model = models[mi]
+    let plain = false
     for (let attempt = 1; attempt <= GEMINI_MAX_ATTEMPTS; attempt++) {
-      let res = null, data = null
-      try {
-        // API key travels in a header, not the query string — URLs get logged
-        // by proxies/CDNs; headers don't.
-        res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-          { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body: JSON.stringify(body) }
-        )
-        // Non-JSON error bodies (proxy/HTML 5xx) must not abort the cascade.
-        try { data = await res.json() } catch {}
-      } catch (e) {
-        // A thrown fetch (offline, DNS, connection reset) used to escape the
-        // loop and kill the cascade before the next model was ever tried.
-        console.warn('Gemini request failed:', e)
-      }
+      const { res, data, late } = await _geminiFetch(apiKey, model, _geminiBody(body, model, level, plain), minutes)
       if (res && res.ok && data) {
         _geminiCooldown.delete(model)
         return data
@@ -468,11 +503,16 @@ async function callGemini(apiKey, body) {
         failures.push(`${model}: לא זמין (${httpStatus})`)
         break
       }
+      if (httpStatus === 400 && !plain && /think|document_?metadata|content_?layers|max_?output/i.test(data?.error?.message || '')) {
+        plain = true; attempt--
+        continue
+      }
       if (!_geminiIsTransient(httpStatus, apiStatus)) {
         // Bad key, bad request: every model in the list would answer the same.
         throw new Error(_geminiErrorText(httpStatus, apiStatus, data?.error?.message))
       }
-      if (attempt < GEMINI_MAX_ATTEMPTS) {
+      // One that did not answer in all that time is not asked again.
+      if (attempt < GEMINI_MAX_ATTEMPTS && !late) {
         await _geminiSleep(GEMINI_RETRY_BASE_MS * Math.pow(2, attempt - 1) + Math.random() * 300)
         continue
       }
@@ -480,6 +520,7 @@ async function callGemini(apiKey, body) {
       // pay the same retries again, and fall through.
       _geminiCooldown.set(model, Date.now() + GEMINI_COOLDOWN_MS)
       failures.push(`${model}: ${httpStatus ? `עומס (${httpStatus})` : 'אין תגובה'}`)
+      attempt = GEMINI_MAX_ATTEMPTS
       if (mi < models.length - 1 && typeof toast === 'function') {
         toast(`${model} ${httpStatus ? 'עמוס' : 'לא עונה'}, עובר ל-${models[mi + 1]}`, { type: 'info' })
       }
@@ -558,7 +599,7 @@ const BACKUP_FIELDS = [
   ['dismissedAnomalies',       'finDismissedAnomalies',        []],
 ]
 // Stored raw rather than through DB: empty means "the app's default".
-const BACKUP_RAW_FIELDS = [['geminiPrompt', 'geminiPrompt'], ['geminiModels', 'geminiModels']]
+const BACKUP_RAW_FIELDS = [['geminiPrompt', 'geminiPrompt'], ['geminiModels', 'geminiModels'], ['geminiStatementModel', 'geminiStatementModel']]
 
 function collectBackupData() {
   const data = {}
@@ -1835,6 +1876,18 @@ function migrateGeminiModels_v1() {
   localStorage.setItem('migration_gemini_models_v1', '1')
 }
 
+// Gemini Helium joined and 3.6 left. A list that only repeats an old default follows
+// the current one from now on; names the user typed stay first.
+function migrateGeminiModels_v2() {
+  if (localStorage.getItem('migration_gemini_models_v2') === '1') return
+  if (localStorage.getItem('geminiModels')) {
+    const known = new Set(['gemini-3.6-flash', 'gemini-3.7-flash', ...DEFAULT_GEMINI_MODELS]), own = getGeminiModels().filter(m => !known.has(m))
+    if (own.length) setGeminiModels([...own, ...DEFAULT_GEMINI_MODELS])
+    else { localStorage.removeItem('geminiModels'); if (typeof _onBackupKeyWrite === 'function') _onBackupKeyWrite('geminiModels') }
+  }
+  localStorage.setItem('migration_gemini_models_v2', '1')
+}
+
 // Reads again the bit/paybox names the old detector damaged ("מיכ כהן" for
 // מיכאל כהן). The original text is still in `description`, so most of them come
 // back; what has no description is listed in the settings for the user to fix
@@ -1908,6 +1961,7 @@ const MIGRATIONS = [
   ['migration_balance_adjustments_v1',            '',           () => migrateBalanceAdjustments_v1()],
   ['migration_gemini_models_v1',                  '',           () => migrateGeminiModels_v1()],
   ['migration_card_row_types_v1',                 '',           () => migrateCardRowTypes_v1()],
+  ['migration_gemini_models_v2',                  '',           () => migrateGeminiModels_v2()],
 ]
 
 // The first start of a new version rewrites stored data. How it was goes into the

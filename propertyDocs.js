@@ -272,8 +272,7 @@ async function _pdExtractText(meta, blob) {
   const base64 = await _pdBlobBase64(blob)
   const data = await callGemini(getApiKey(), {
     contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: meta.mime, data: base64 } }] }],
-    generationConfig: { temperature: 0, maxOutputTokens: 2048 },
-  })
+  }, { task: 'small' })
   const raw = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('')
   const list = getPropertyDocs()
   const doc = list.find(x => x.id === meta.id)
@@ -336,9 +335,11 @@ async function _pdClassify(meta, blob) {
   const base64 = await _pdBlobBase64(blob)
   const body = {
     contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: meta.mime, data: base64 } }] }],
-    generationConfig: { temperature: 0.1, maxOutputTokens: 4096 },
+    generationConfig: { responseMimeType: 'application/json', responseSchema: { type: 'OBJECT', required: ['docType', 'title', 'summary'], properties: {
+      docType: { type: 'STRING' }, title: { type: 'STRING' }, docDate: { type: 'STRING' }, amount: { type: 'NUMBER' }, paymentNumber: { type: 'INTEGER', nullable: true }, summary: { type: 'STRING' },
+    } } },
   }
-  const data = await callGemini(getApiKey(), body)
+  const data = await callGemini(getApiKey(), body, { task: 'small' })
   const text = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('')
   const m = text.match(/\{[\s\S]*\}/)
   if (!m) throw new Error('no JSON in AI reply')
