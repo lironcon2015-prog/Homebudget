@@ -28,6 +28,7 @@ const ASSETS = [
   './import.js',
   './analysis.js',
   './settings.js',
+  './merge.js',
   './drive.js',
   './backupLocal.js',
   './autocat.js',

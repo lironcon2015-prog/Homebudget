@@ -224,7 +224,7 @@ async function _driveDownload(file) {
 
 async function _driveUpload(file) {
   const seq = _driveChangeSeq
-  const payload = JSON.stringify(collectBackupData(), null, 2)
+  const payload = JSON.stringify(collectBackupData())
   let r
   if (file) {
     r = await _driveReq('PATCH', `${DRIVE_UPLOAD_URL}/${file.id}?uploadType=media&fields=id,modifiedTime`, payload, 'application/json')
@@ -236,7 +236,7 @@ async function _driveUpload(file) {
   }
   if (!r.ok) throw await _driveHttpError(r)
   const saved = await r.json()
-  _driveSetBase({ id: saved.id, modifiedTime: saved.modifiedTime || new Date().toISOString() })
+  await _driveSetBase({ id: saved.id, modifiedTime: saved.modifiedTime || new Date().toISOString() }, payload)
   localStorage.setItem('driveLastUploadAt', new Date().toISOString())
   // A change made while the upload was in flight is not in it.
   if (seq === _driveChangeSeq) _driveSetDirty(false)
@@ -247,10 +247,12 @@ async function _driveUpload(file) {
 // "newer than us" is measured against it, so every path that ends with the two
 // sides equal has to set it — the manual backup didn't, and the next automatic
 // sync then blamed "another device" for it.
-function _driveSetBase(file) {
+// The data itself is kept too: a merge starts from what both devices last had.
+async function _driveSetBase(file, json = JSON.stringify(collectBackupData())) {
   localStorage.setItem('driveBackupFileId', file.id)
   localStorage.setItem('driveBackupAt', file.modifiedTime)
   localStorage.setItem('driveLastPullAt', file.modifiedTime)
+  if (typeof saveSyncBase === 'function') await saveSyncBase(file.modifiedTime, json)
 }
 
 async function _driveApplyRemote(file, data, snapshotReason) {
@@ -260,8 +262,8 @@ async function _driveApplyRemote(file, data, snapshotReason) {
   if (!driveUntracked(() => applyBackupData(data))) {
     throw _driveError('אין מספיק מקום בדפדפן לנתונים שבענן. שום דבר לא הוחלף.', 'quota')
   }
-  _driveSetBase(file)
   _driveSetDirty(false)
+  await _driveSetBase(file)
   _driveCancelTimers()
   _updateDriveLastInfo()
 }
@@ -273,7 +275,7 @@ async function _driveApplyRemote(file, data, snapshotReason) {
 //
 //   cloud unchanged, local changes   → upload
 //   cloud newer,     no local change → download
-//   cloud newer,     local changes   → ask; closing the question decides nothing
+//   cloud newer,     local changes   → merge; ask only about what changed on both
 //   neither                          → nothing
 //
 // "Local changes" is the persisted flag above. Without it a change made while
@@ -432,6 +434,8 @@ async function _driveSyncOnce({ interactive, force }) {
     // Untracked = an install from before the flag: anything it changed while
     // disconnected never went up. Nobody else wrote since, so send it now.
     if (hasLocal && (dirty || !tracked || force)) await _driveUpload(file)
+    // An install from before merging has nothing to start from yet.
+    else if (!await _driveMergeBase()) await _driveSetBase(file)
     return 'idle'
   }
 
@@ -445,10 +449,12 @@ async function _driveSyncOnce({ interactive, force }) {
     return 'idle'
   }
   if (_driveSamePayload(data, collectBackupData())) {
-    _driveSetBase(file)
     _driveSetDirty(false)
+    await _driveSetBase(file)
     return 'idle'
   }
+  const common = await _driveMergeBase()
+  if (common) return _driveMerge(file, data, common, { interactive, force })
   if (!interactive && (_driveConflictDeferred || document.visibilityState === 'hidden')) return 'conflict'
   const choice = await _askDriveConflict(file, data)
   _driveConflictDeferred = !choice
@@ -463,6 +469,38 @@ async function _driveSyncOnce({ interactive, force }) {
     return 'idle'
   }
   return 'conflict'
+}
+
+// What both sides had when they last agreed, or null when it is not known.
+async function _driveMergeBase() {
+  const at = localStorage.getItem('driveLastPullAt')
+  const saved = at && typeof loadSyncBase === 'function' ? await loadSyncBase() : null
+  try { return saved?.at === at ? JSON.parse(saved.json) : null } catch (e) { return null }
+}
+
+async function _driveMerge(file, data, common, opts) {
+  let choices = {}, merged
+  // Asked again if something changed here while the question was open.
+  while ((merged = mergeBackups(common, collectBackupData(), data, choices)).asks.length) {
+    if (!opts.interactive && (_driveConflictDeferred || document.visibilityState === 'hidden')) return 'conflict'
+    const picked = await askMergeChoices(merged.asks)
+    _driveConflictDeferred = !picked
+    if (!picked) return 'conflict'
+    if (!Object.keys(choices).length && typeof writeLocalSnapshot === 'function') await writeLocalSnapshot('cloud-replaced', data)
+    choices = { ...choices, ...picked }
+  }
+  const seq = _driveChangeSeq
+  if (typeof writeLocalSnapshot === 'function') await writeLocalSnapshot('pre-merge')
+  if (seq !== _driveChangeSeq) return _driveMerge(file, data, common, opts)
+  if (!driveUntracked(() => applyBackupData(merged.data))) {
+    throw _driveError('אין מספיק מקום בדפדפן לנתונים של שני המכשירים. שום דבר לא הוחלף.', 'quota')
+  }
+  // Nothing went up yet. From here it is an ordinary change on top of this cloud
+  // version, and if the other device saved meanwhile, it is merged again.
+  _driveSetDirty(true)
+  await _driveSetBase(file, JSON.stringify(data))
+  _driveRefreshScreen()
+  return _driveSyncOnce(opts)
 }
 
 function _driveRefreshScreen() {

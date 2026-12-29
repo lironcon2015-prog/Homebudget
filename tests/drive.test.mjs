@@ -48,10 +48,10 @@ function makeCloud(files = []) {
 }
 
 // One device. Pass the same `storage` again to model closing and reopening.
-function makeDevice(cloud, { storage = makeLocalStorageStub(), answer = null, silentOk = true, online = true } = {}) {
+function makeDevice(cloud, { storage = makeLocalStorageStub(), answer = null, silentOk = true, online = true, bases = null, choose = null } = {}) {
   const log = { asked: 0, snapshots: [], toasts: [] }
   let tokens = 0
-  const ctx = loadApp(['app.js', 'core.js', 'drive.js'], {
+  const ctx = loadApp(['app.js', 'core.js', 'merge.js', 'drive.js'], {
     localStorage: storage,
     navigator: { onLine: online },
     fetch: (url, opts) => cloud.fetch(url, opts),
@@ -68,12 +68,15 @@ function makeDevice(cloud, { storage = makeLocalStorageStub(), answer = null, si
         else cfg.callback({ access_token: cloud.validToken || 't' + (++tokens) })
       } }),
     } } },
+    // `bases`: this browser keeps what the devices last agreed on.
+    ...(bases ? { saveSyncBase: async (at, json) => { bases.last = { at, json } }, loadSyncBase: async () => bases.last } : {}),
     uiIcon: () => '', toast: m => log.toasts.push(m),
     confirmDialog: async () => true,
     choiceDialog: async () => { log.asked++; return typeof answer === 'function' ? answer() : answer },
     writeLocalSnapshot: async (reason, data) => { log.snapshots.push({ reason, tx: (data || ctx.collectBackupData()).transactions.length }) },
   })
   ctx.navigate = () => {}
+  ctx.askMergeChoices = async asks => { log.asks = asks; return choose && choose(asks) }
   ctx.console = { ...console, error: () => {} }
   ctx._log = log
   ctx.connect = () => { storage.setItem('driveAutoSync', '1'); return ctx._driveConnect().then(() => ctx._eval('_syncState')) }
@@ -289,6 +292,74 @@ test('re-saving identical data is not a change', async () => {
   assert.strictEqual(dev.localStorage.getItem('driveDirty'), '0')
   dev.DB_set('finTransactions', dev.getTransactions())
   assert.strictEqual(dev.localStorage.getItem('driveDirty'), '0')
+})
+
+// ---------- merging ----------
+async function twoDevices(seed = {}) {
+  const cloud = makeCloud(), make = () => { const bases = {}, storage = makeLocalStorageStub(); return opts => makeDevice(cloud, { storage, bases, ...opts }) }
+  const phone = make(), desk = make(), a = phone()
+  a.addTx('t1'); a.addTx('t2')
+  for (const [k, v] of Object.entries(seed)) a.DB_set(k, v)
+  await a.connect(); await desk().connect()
+  return { cloud, phone, desk }
+}
+const edit = (d, id, change) => d.DB_set('finTransactions', d.getTransactions().map(t => t.id === id ? { ...t, ...change } : t))
+const sorted = d => [...d.ids()].sort()
+
+test('merge: both devices added, edited and deleted, and nobody is asked', async () => {
+  const { cloud, phone, desk } = await twoDevices({ finBudgets: [{ id: 'b1', categoryId: 'c', monthKey: '2026-12', amount: 5 }] })
+  const p = phone(), d = desk()
+  p.addTx('phone'); edit(p, 't1', { categoryId: 'food' })
+  d.addTx('desk'); d.DB_set('finTransactions', d.getTransactions().filter(t => t.id !== 't2')); d.DB_set('finBudgets', [])
+  assert.strictEqual(await p.connect(), 'idle')
+  assert.strictEqual(await d.connect(), 'idle')
+  assert.strictEqual(await phone().connect(), 'idle')
+  for (const x of [phone(), desk()]) {
+    deepEq(sorted(x), ['desk', 'phone', 't1'])
+    assert.strictEqual(x.getTransactions().find(t => t.id === 't1').categoryId, 'food')
+    deepEq(x.collectBackupData().budgets, [])
+  }
+  assert.strictEqual(cloud.data.transactions.length, 3)
+  assert.strictEqual(d._log.asked + p._log.asked, 0)
+  deepEq(d._log.snapshots.at(-1), { reason: 'pre-merge', tx: 2 })
+})
+
+test('merge: the same transaction changed on both sides is the only question, and closing it changes nothing', async () => {
+  const { cloud, phone, desk } = await twoDevices()
+  const p = phone(), d = desk()
+  edit(p, 't1', { categoryId: 'food' }); await p.connect()
+  edit(d, 't1', { categoryId: 'fuel' }); d.addTx('desk')
+  assert.strictEqual(await d.connect(), 'conflict')
+  deepEq(d._log.asks.map(a => a.id), ['transactions:t1'])
+  assert.strictEqual(cloud.data.transactions.length, 2)
+  deepEq(sorted(d), ['desk', 't1', 't2'])
+  const again = desk({ choose: asks => Object.fromEntries(asks.map(a => [a.id, 'remote'])) })
+  assert.strictEqual(await again.connect(), 'idle')
+  assert.strictEqual(cloud.data.transactions.find(t => t.id === 't1').categoryId, 'food')
+  deepEq(cloud.data.transactions.map(t => t.id).sort(), ['desk', 't1', 't2'])
+  deepEq(again._log.snapshots.map(s => s.reason), ['cloud-replaced', 'pre-merge'])
+})
+
+test('merge: a third save while merging is not overwritten', async () => {
+  const { cloud, phone, desk } = await twoDevices()
+  const p = phone(), d = desk()
+  p.addTx('phone'); await p.connect()
+  d.addTx('desk')
+  const real = d.applyBackupData
+  d.applyBackupData = data => { d.applyBackupData = real; cloud.otherDeviceWrites({ ...cloud.data, transactions: [...cloud.data.transactions, { id: 'late', amount: -1 }] }); return real(data) }
+  assert.strictEqual(await d.connect(), 'idle')
+  deepEq(cloud.data.transactions.map(t => t.id).sort(), ['desk', 'late', 'phone', 't1', 't2'])
+})
+
+test('merge: an upload that fails leaves the merged data here, to be sent later', async () => {
+  const { cloud, phone, desk } = await twoDevices()
+  const p = phone(), d = desk()
+  p.addTx('phone'); await p.connect()
+  d.addTx('desk'); cloud.status.PATCH = 500
+  assert.strictEqual(await d.connect(), 'error')
+  deepEq(sorted(d), ['desk', 'phone', 't1', 't2'])
+  assert.strictEqual(await desk().connect(), 'idle')
+  assert.strictEqual(cloud.data.transactions.length, 4)
 })
 
 // ---------- the payload ----------

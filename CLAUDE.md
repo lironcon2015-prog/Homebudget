@@ -234,7 +234,7 @@ overlay מטושטש. **צבע חדש הוא טוקן לשני המראים, ו�
 | החזרים הם זרם שלישי (refunds) · מה שלי · Cross-account mirror pattern · Category flags · מדדי התקופה · השוואה לתקופה אחרת · Analysis scope ≠ Dashboard scope · נטרול קטגוריות בניתוח · יתרה מחודש קודם · תקציב ומה נחשב חריגה · רצועת המדדים בלוח הבקרה · דוח התזרים · התאמת יתרה | `docs/dev/calculations.md` | `core.js`, `dashboard.js`, `analysis.js`, `budget.js`, `reports.js` — כל חישוב של הכנסה, הוצאה, יתרה או חיסכון |
 | Import = reconciliation · פורמט מדד התשלומים · תשלומים — מחזור החיוב · שיוך ידני לחודש (`monthOverride`) · date מול billingMonth · כשאין מזהה בדוח · `txmExplain` · תבניות קיימות · זיהוי חשבון מהדוח | `docs/dev/import.md` | `import.js`, `source.js`, `txmatch.js`, `detect.js`, `transactions.js`, `templates.js`, `getTxEffectiveMonth` |
 | הרשימה, הסכום, המועד הבא, מתי הופסק | `docs/dev/recurring.md` | `recurring.js`, `getAllRecurring`, `recurringMonthlyTotals`, `tests/recurring.test.mjs` |
-| סנכרון Drive · מה נשמר בגיבוי · שחזור · מיגרציות · שני חלונות פתוחים | `docs/dev/sync.md` | `drive.js`, `backupLocal.js`, `BACKUP_FIELDS`, `applyBackupData`, `MIGRATIONS` |
+| סנכרון Drive · מה נשמר בגיבוי · שחזור · מיגרציות · שני חלונות פתוחים | `docs/dev/sync.md` | `drive.js`, `merge.js`, `backupLocal.js`, `BACKUP_FIELDS`, `applyBackupData`, `MIGRATIONS` |
 | סכומים ותאריכים · ניסוח · ביטול פעולה · ניווט · חלונות ומקלדת · צבע · נייד | `docs/dev/ui.md` | כל מסך: `ui.js`, `uikit.js`, `palette.js`, `mobile/`, `style.css`, `index.html` |
 | הצעות לאישור · סיווג עם AI · הצ'אט | `docs/dev/agent.md` | `agent.js`, `chat.js`, `autocat.js`, `tests/agent.test.mjs`, `tests/chat.test.mjs` |
 | עסקאות חשודות | `docs/dev/anomalies.md` | `anomalies.js`, `tests/anomalies.test.mjs` |

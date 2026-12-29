@@ -114,7 +114,7 @@ async function _snapPrune(db) {
   inWindow.slice(0, SNAP_KEEP_RECENT).forEach(m => keep.add(m.id))
   const seenDays = new Set()
   for (const m of inWindow) {
-    if (/^(pre-restore|pre-dates|pre-update|cloud-replaced)/.test(String(m.reason || ''))) { keep.add(m.id); continue }
+    if (/^(pre-restore|pre-dates|pre-update|pre-merge|cloud-replaced)/.test(String(m.reason || ''))) { keep.add(m.id); continue }
     const day = new Date(m.createdAt).toDateString()
     if (!seenDays.has(day)) { seenDays.add(day); keep.add(m.id) }
   }
@@ -136,6 +136,26 @@ function _onLocalSnapshotKeyWrite(key) {
   if (_snapDebounceTimer) clearTimeout(_snapDebounceTimer)
   _snapDebounceTimer = setTimeout(() => { _snapDebounceTimer = null; writeLocalSnapshot('auto') }, SNAP_DEBOUNCE_MS)
 }
+
+// ===== WHAT BOTH DEVICES LAST HAD =====
+// The data as of the last sync, the starting point of a merge (merge.js). A database
+// of its own: it is not a copy to restore from, and is not thinned with them.
+function _syncBaseStore(mode, act) {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') { reject(new Error('IndexedDB unavailable')); return }
+    const open = indexedDB.open('finSyncBase', 1)
+    open.onupgradeneeded = () => open.result.createObjectStore('base')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const tx = open.result.transaction('base', mode), req = act(tx.objectStore('base'))
+      tx.oncomplete = () => { open.result.close(); resolve(req.result) }
+      tx.onerror = tx.onabort = () => { open.result.close(); reject(tx.error) }
+    }
+  })
+}
+// Without it the next conflict is a choice between two whole versions, as it used to be.
+const saveSyncBase = (at, json) => _syncBaseStore('readwrite', s => s.put({ at, json }, 'last')).catch(e => console.warn('sync base not saved:', e))
+const loadSyncBase = () => _syncBaseStore('readonly', s => s.get('last')).catch(() => null)
 
 // ===== RESTORE =====
 async function restoreLocalSnapshot(id) {
@@ -162,7 +182,7 @@ async function restoreLocalSnapshot(id) {
 const _SNAP_REASON_LABEL = {
   'auto': 'אוטומטי', 'manual': 'ידני', 'exit': 'ביציאה',
   'pre-restore-drive': 'לפני שחזור מהענן', 'pre-restore-local': 'לפני שחזור מקובץ או מגיבוי מקומי',
-  'pre-pull': 'לפני עדכון מהענן', 'cloud-replaced': 'הגרסה שהוחלפה בענן',
+  'pre-pull': 'לפני עדכון מהענן', 'pre-merge': 'לפני מיזוג עם המכשיר האחר', 'cloud-replaced': 'הגרסה שהוחלפה בענן',
   'pre-billing-month-migration': 'לפני עדכון מבנה הנתונים', 'pre-update': 'לפני עדכון גרסה', 'pre-dates': 'לפני תיקון תאריכים מקובצי אקסל',
 }
 
