@@ -9,8 +9,6 @@ function dashFigures(periodTx) {
   ]
   if (f.refunds > 0) tiles.push(tile('החזרים', f.refunds, 'refund', 'undo', 'כסף שחזר בתקופה. הוא לא מנוכה מההוצאות'))
   if (f.hiddenSavings > 0 || f.capitalIncome > 0) tiles.push(tile('נשמר בחיסכון', saved, '', 'vault', 'הפקדות לחיסכון שנספרו כהוצאה, פחות כסף שנמשך ממנו ודיבידנדים'))
-  const rec = recurringMonthlyTotals()
-  if (rec.count > 0) tiles.push(tile('נשאר אחרי הקבועות', rec.net, '', 'refresh', `${countOf(rec.count, 'תנועה קבועה אחת', 'תנועות קבועות')}: ההכנסות פחות ההוצאות, בממוצע לחודש`))
   return { net: f.net, refunds: f.refunds, tiles }
 }
 
