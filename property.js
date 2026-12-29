@@ -53,19 +53,31 @@ function _propertyTotals() {
   const p = getProperty()
   const pays = getPropertyPayments()
   
-  // סך העלויות הנוספות
-  const addCosts = (p.additionalCosts || []).reduce((s, c) => s + (Number(c.amount) || 0), 0)
-  const basePrice = Number(p.basePrice) || 0
-  
-  // מחיר כולל = חוזה + עלויות נוספות (ללא סכימה אוטומטית של מס רכישה מהטבלה)
-  const totalDue = basePrice + addCosts
+  // The price has three parts, and a payment lowers only the part it paid. The
+  // purchase tax may be written in the table, in the extra costs or in both, and
+  // is one tax: the larger of the two. What was paid on something that is not in
+  // the price leaves the debt as it is.
+  const sum = (list, get) => list.reduce((s, x) => s + (Number(get(x)) || 0), 0)
+  const costs = p.additionalCosts || [], isTax = c => /מס[\s_-]*רכישה/.test(c.name || '')
+  const taxRows = pays.filter(x => x.type === 'tax'), otherRows = pays.filter(x => x.type === 'other')
+  const contractRows = pays.filter(x => x.type !== 'tax' && x.type !== 'other')
+  const paidOf = x => Number(x.paidAmount) || 0
+  const part = (due, paid) => ({ due, paid: Math.min(due, paid) })
+  const taxCosts = costs.filter(isTax), otherCosts = costs.filter(c => !isTax(c))
+  const parts = [
+    part(Number(p.basePrice) || 0, sum(contractRows, paidOf)),
+    part(Math.max(sum(taxCosts, c => c.amount), sum(taxRows, x => Math.max(Number(x.amount) || 0, paidOf(x)))),
+      Math.max(sum(taxCosts.filter(c => c.paid), c => c.amount), sum(taxRows, paidOf))),
+    part(sum(otherCosts, c => c.amount), sum(otherCosts.filter(c => c.paid), c => c.amount) + sum(otherRows, paidOf)),
+  ]
+  const totalDue = sum(parts, x => x.due), paidOfPrice = sum(parts, x => x.paid)
 
   const totalPaid       = pays.reduce((s, x) => s + (Number(x.paidAmount) || 0), 0)
   const totalEquity     = pays.reduce((s, x) => s + (Number(x.equity) || 0), 0)
   const totalMortgage   = pays.reduce((s, x) => s + (Number(x.mortgage) || 0), 0)
   const denominator     = totalEquity + totalMortgage
   const equityRatio     = denominator > 0 ? totalEquity / denominator : 0
-  const remaining       = totalDue - totalPaid
+  const remaining       = totalDue - paidOfPrice
   
   // Oldest first: a payment that is late comes before the one that is next.
   const today = _iso(new Date())
@@ -74,7 +86,7 @@ function _propertyTotals() {
   const overdue = open.filter(x => x.dueDate < today)
   const nextPayment = open.find(x => x.dueDate >= today) || null
 
-  return { p, pays, totalDue, totalPaid, totalEquity, totalMortgage, equityRatio, remaining, nextPayment, overdue }
+  return { p, pays, totalDue, totalPaid, paidOfPrice, totalEquity, totalMortgage, equityRatio, remaining, nextPayment, overdue }
 }
 
 // Either an amount or a date says that a row was paid; people fill in only one.
@@ -205,6 +217,7 @@ function updatePropCost(idx, field, value) {
   const p = getProperty()
   if (p.additionalCosts && p.additionalCosts[idx]) {
     if (field === 'amount') p.additionalCosts[idx][field] = parseFloat(value) || 0
+    else if (field === 'paid') p.additionalCosts[idx].paid = !!value
     else p.additionalCosts[idx][field] = value
     saveProperty(p)
     renderProperty()
@@ -249,6 +262,7 @@ function _propSetupCard(p, cats) {
     <div style="display:flex; gap:0.5rem; margin-bottom: 0.35rem; align-items:center;">
       <input type="text" class="form-input" placeholder="למשל מס רכישה" aria-label="שם העלות" value="${escAttr(c.name || '')}" onchange="updatePropCost(${i}, 'name', this.value)">
       ${_propMoneyInput(c.amount, `updatePropCost(${i},'amount',n)`, 'aria-label="סכום העלות" style="width:110px;flex-shrink:0"')}
+      <label class="editm-check" style="flex-shrink:0"><input type="checkbox" ${c.paid ? 'checked' : ''} onchange="updatePropCost(${i}, 'paid', this.checked)"><span>שולם</span></label>
       <button type="button" class="btn-ghost" onclick="removePropCost(${i})" style="padding: 0.2rem 0.5rem; color: var(--expense);" title="מחיקת העלות" aria-label="מחיקת העלות">✕</button>
     </div>
   `).join('')
@@ -322,7 +336,7 @@ function _propEmptyCard() {
 function _propSummaryCards(t) {
   const ratioPct = (t.equityRatio * 100).toFixed(1)
   const financed = t.totalEquity + t.totalMortgage > 0
-  const paidPct = t.totalDue > 0 ? Math.min(100, (t.totalPaid / t.totalDue) * 100) : 0
+  const paidPct = t.totalDue > 0 ? t.paidOfPrice / t.totalDue * 100 : 0
   const late = t.overdue.length
   const next = t.overdue[0] || t.nextPayment
   const today = _iso(new Date())
@@ -343,9 +357,9 @@ function _propSummaryCards(t) {
       </div>
       <div class="prop-summary-card">
         <div class="prop-summary-label">שולם בפועל</div>
-        <div class="prop-summary-val income-color">${formatCurrency(t.totalPaid)}</div>
+        <div class="prop-summary-val income-color">${formatCurrency(t.paidOfPrice)}</div>
         <div class="prop-progress-track"><div class="prop-progress-fill" style="width:${paidPct}%"></div></div>
-        <div class="prop-summary-sub">${paidPct.toFixed(1)}% מסך ההתחייבות</div>
+        <div class="prop-summary-sub">${paidPct.toFixed(1)}% מהמחיר הכולל</div>
       </div>
       <div class="prop-summary-card">
         <div class="prop-summary-label">יתרה לתשלום</div>

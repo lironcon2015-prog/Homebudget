@@ -154,3 +154,20 @@ test('a new payment that was left blank does not stay in the table', () => {
   ctx._propDropBlank('b'); ctx._propDropBlank('a')
   deepEq(stored(ctx).map(r => r.id), ['a'])
 })
+
+test('the purchase tax lowers the debt once, wherever it is written', () => {
+  const flat = { id: 'c', type: 'payment', amount: 2000000, paidAmount: 1000000 }, tax = { id: 'x', type: 'tax', amount: 80000, paidAmount: 80000 }
+  const cost = { id: 'k', name: 'מס רכישה', amount: 80000 }
+  const left = (payments, additionalCosts) => app({ payments, property: { basePrice: 2000000, additionalCosts } })._propertyTotals()
+  assert.equal(left([flat, tax], []).remaining, 1000000)
+  assert.equal(left([flat], [{ ...cost, paid: true }]).remaining, 1000000)
+  assert.equal(left([flat, tax], [cost]).remaining, 1000000)
+  assert.equal(left([flat, tax], [cost]).totalDue, 2080000)
+  assert.equal(left([flat], [cost]).remaining, 1080000)      // not paid yet
+})
+
+test('a payment on something outside the price does not lower the debt', () => {
+  const rows = [{ id: 'c', type: 'payment', amount: 500000, paidAmount: 500000 }, { id: 'o', type: 'other', amount: 30000, paidAmount: 30000 }]
+  assert.equal(app({ payments: rows })._propertyTotals().remaining, 500000)
+  assert.equal(app({ payments: rows, property: { additionalCosts: [{ name: 'תיווך', amount: 40000 }] } })._propertyTotals().remaining, 510000)
+})
