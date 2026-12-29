@@ -226,6 +226,10 @@ html.m-ui .chat-input-row input { font-size: 16px; }
 
 /* ===== Recurring ===== */
 html.m-ui .rc-hide { display: none; }   /* a swipe, or the button inside */
+/* What waits for an answer shows both answers, under the row. */
+html.m-ui .rc-wait .rc-row { flex-wrap: wrap; gap: 0 .6rem; padding-bottom: .7rem; }
+html.m-ui .rc-wait .rc-open { flex-basis: 100%; }
+html.m-ui .rc-wait .rc-hide { display: inline-flex; flex: 1; }
 html.m-ui .rc-sums { gap: .4rem; }
 html.m-ui .rc-sums > div { min-width: 0; padding: .6rem .45rem; }
 html.m-ui .rc-sums .drill-stat-val { font-size: clamp(.74rem, 3.6vw, .92rem); white-space: nowrap; }

@@ -104,13 +104,13 @@ const _MERGE_NAMES = {
 function _mergeSides({ field, local, remote }) {
   const cat = id => [...getCategories()].find(c => c.id === id)?.name || NO_CATEGORY, any = local || remote || {}
   const SHOWN = {
-    vendor: ['ספק', String], amount: ['סכום', v => formatCurrency(v)], date: ['תאריך', formatDate], categoryId: ['קטגוריה', cat], type: ['סוג', v => ({ income: 'הכנסה', expense: 'הוצאה', refund: 'החזר', transfer: 'העברה' })[v] || v],
+    vendor: ['ספק', String], amount: ['סכום', formatCurrencyPlain], date: ['תאריך', formatDate], categoryId: ['קטגוריה', cat], type: ['סוג', v => ({ income: 'הכנסה', expense: 'הוצאה', refund: 'החזר', transfer: 'העברה' })[v] || v],
     accountId: ['חשבון', v => getAccounts().find(a => a.id === v)?.name || ''], notes: ['הערה', String], monthOverride: ['חודש', formatMonth], name: ['שם', String], displayName: ['שם', String], title: ['שם', String],
   }
   const say = (x, other) => {
     if (x === undefined) return 'נמחק'
     if (typeof x !== 'object' || !x) return String(x)
-    const parts = Object.entries(SHOWN).filter(([k]) => k in x || (other && k in other)).filter(([k]) => !other || !_mergeEqual(x[k], other[k])).map(([k, [label, show]]) => `${label}: ${x[k] == null || x[k] === '' ? (k === 'categoryId' ? NO_CATEGORY : 'ריק') : show(x[k])}`)
+    const parts = Object.entries(SHOWN).filter(([k]) => field !== 'budgets' || k === 'amount').filter(([k]) => k in x || (other && k in other)).filter(([k]) => !other || !_mergeEqual(x[k], other[k])).map(([k, [label, show]]) => `${label}: ${x[k] == null || x[k] === '' ? (k === 'categoryId' ? NO_CATEGORY : 'ריק') : show(x[k])}`)
     return parts.join(' · ') || 'שינוי אחר בפרטים'
   }
   const name = field === 'transactions' ? `${any.vendor || ''}, ${formatDate(any.date)}` : field === 'budgets' ? `תקציב ${cat(any.categoryId)}, ${formatMonth(any.monthKey)}`

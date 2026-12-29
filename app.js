@@ -1,4 +1,4 @@
-const APP_VERSION = '1.57.1'
+const APP_VERSION = '1.58.0'
 
 // ===== STORAGE =====
 // Hot keys are cached as parsed objects: getTransactions() etc. used to
