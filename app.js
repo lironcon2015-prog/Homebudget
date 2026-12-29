@@ -90,9 +90,11 @@ function invalidateAllCaches() {
 // `sign: true` adds a plus to positive amounts; never glue a sign on from
 // outside, it lands on the wrong side.
 const _moneyFmt = new Intl.NumberFormat('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-function formatCurrencyPlain(n, { sign = false } = {}) {
+// `whole: true` drops the agorot, for a screen that answers and does not account.
+const _wholeFmt = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 0 })
+function formatCurrencyPlain(n, { sign = false, whole = false } = {}) {
   const num = Number(n) || 0
-  const abs = _moneyFmt.format(Math.abs(num))
+  const abs = (whole ? _wholeFmt : _moneyFmt).format(Math.abs(num))
   const mark = !/[1-9]/.test(abs) ? '' : num < 0 ? '−' : sign ? '+' : ''
   return mark ? `\u2066${mark}₪${abs}\u2069` : '₪' + abs
 }
@@ -1596,7 +1598,7 @@ function migrateRecurringCriteriaToAliases_v1() {
 function cleanupOrphanedStateKeys() {
   try {
     const txIds = new Set(getTransactions().map(t => t.id))
-    const TX_RULES = new Set(['dup-month', 'dup-near', 'large-expense', 'recurring-spike',
+    const TX_RULES = new Set(['dup', 'price-rise', 'dup-month', 'dup-near', 'large-expense', 'recurring-spike',
       'price-creep', 'vendor-spike', 'dormant', 'new-vendor'])
     const dismissed = DB.get('finDismissedAnomalies', [])
     const keptDismissed = dismissed.filter(k => {

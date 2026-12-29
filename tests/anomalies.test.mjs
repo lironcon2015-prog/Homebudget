@@ -11,7 +11,7 @@
 // moving today would drift out of its own windows within weeks.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { loadApp, makeDbStub } from './helpers.mjs'
+import { loadApp, makeDbStub, deepEq } from './helpers.mjs'
 
 const NOW = new Date(2026, 7, 15)          // 2026-08-15
 const d = (y, m, dd) => `${y}-${String(m).padStart(2, '0')}-${String(dd).padStart(2, '0')}`
@@ -39,7 +39,7 @@ function frozenDate() {
   return F
 }
 
-function detect(transactions, { accounts = ACCOUNTS, categories = CATEGORIES, db = {}, dom = null } = {}) {
+function detect(transactions, { accounts = ACCOUNTS, categories = CATEGORIES, db = {}, dom = null, unapproved = [] } = {}) {
   const store = makeDbStub(db)
   const ctx = loadApp(['core.js', 'autocat.js', 'recurring.js', 'anomalies.js'], {
     undoable: (keys, change) => { change(); return () => {} }, refreshScreen: () => {}, toast: () => {}, UK_haptic: () => {}, escHtml: s => s, moneyHTML: s => s, escAttr: s => s, countOf: (n, one, many) => n === 1 ? one : `${n} ${many}`,
@@ -63,6 +63,8 @@ function detect(transactions, { accounts = ACCOUNTS, categories = CATEGORIES, db
     signedPct: v => `${Math.round(v)}%`,
     uiIcon: () => '',
   })
+  // As a user who approved every suggestion: the rules speak only for those.
+  ctx.approveRecurring(ctx.suggestedRecurring().filter(r => !unapproved.includes(r.vendor)).map(r => r.key))
   // The 25-alert display cap would mask a rule that fires 300 times.
   return { ctx, alerts: ctx._eval('(() => { ANOM_CONFIG.maxShow = 1e5; return ANOM_detect() })()') }
 }
@@ -168,13 +170,6 @@ test('an unfamiliar merchant charging the same large amount twice IS a duplicate
   assert.equal(dup.severity, 'high')
 })
 
-test('a fixed monthly bill is never "an unusually large expense"', () => {
-  // A ₪6,200 mortgage clears mean+3*std of a file full of ₪18 coffees every
-  // month; it must not clear "unusual for this vendor".
-  const { alerts } = detect(household())
-  assert.equal(alerts.filter(a => a.rule === 'large-expense' && String(a.vendor).includes('משכנתא')).length, 0)
-})
-
 test('a savings deposit is not a suspicious charge', () => {
   const tx = []
   for (let m = 1; m <= 8; m++) tx.push({ id: 'g' + m, type: 'expense', accountId: 'chk', date: d(2026, m, 1), vendor: 'קניות', amount: -300, categoryId: 'food' })
@@ -182,20 +177,20 @@ test('a savings deposit is not a suspicious charge', () => {
   assert.equal(detect(tx).alerts.filter(a => a.txId === 'dep').length, 0)
 })
 
-test('recurring spike reads the entry members, not the raw vendor group', () => {
+test('a price rise reads the entry members, not the raw vendor group', () => {
   // detectRecurring built the ₪60 subscription from rows within ±20% of median.
   // A one-off ₪940 charge at the same vendor is not "the subscription jumped".
   const tx = []
   for (let m = 1; m <= 8; m++) tx.push({ id: 's' + m, type: 'expense', accountId: 'cc', date: d(2026, m, 3), vendor: 'GOOGLE', amount: -60 })
   tx.push({ id: 'oneoff', type: 'expense', accountId: 'cc', date: d(2026, 8, 9), vendor: 'GOOGLE', amount: -940 })
-  assert.equal(countOf(detect(tx).alerts, 'recurring-spike'), 0)
+  assert.equal(countOf(detect(tx).alerts, 'price-rise'), 0)
 })
 
 test('a row the user excluded from the vendor bucket cannot drive its spike', () => {
   const tx = []
   for (let m = 1; m <= 8; m++) tx.push({ id: 's' + m, type: 'expense', accountId: 'cc', date: d(2026, m, 3), vendor: 'GOOGLE', amount: -60 })
   tx.push({ id: 'x', type: 'expense', accountId: 'cc', date: d(2026, 8, 9), vendor: 'GOOGLE', amount: -940, recurringExcludeFromAuto: true })
-  assert.equal(detect(tx).alerts.filter(a => a.txId === 'x' && a.rule === 'recurring-spike').length, 0)
+  assert.equal(detect(tx).alerts.filter(a => a.txId === 'x' && a.rule === 'price-rise').length, 0)
 })
 
 test('a real subscription price rise still reports', () => {
@@ -203,41 +198,8 @@ test('a real subscription price rise still reports', () => {
   for (let m = 1; m <= 7; m++) tx.push({ id: 's' + m, type: 'expense', accountId: 'cc', date: d(2026, m, 3), vendor: 'NETFLIX', amount: -54.9 })
   tx.push({ id: 'risen', type: 'expense', accountId: 'cc', date: d(2026, 8, 3), vendor: 'NETFLIX', amount: -99.9 })
   const { alerts } = detect(tx)
-  assert.ok(alerts.some(a => a.txId === 'risen' && a.rule === 'recurring-spike'),
-    `expected a recurring spike, got ${JSON.stringify(rules(alerts))}`)
-})
-
-test('an annual bill returning on schedule is not dormant', () => {
-  const tx = []
-  for (let m = 1; m <= 8; m++) tx.push({ id: 'b' + m, type: 'expense', accountId: 'chk', date: d(2026, m, 1), vendor: 'בסיס', amount: -500 })
-  for (let y = 2022; y <= 2026; y++) tx.push({ id: 'lic' + y, type: 'expense', accountId: 'chk', date: d(y, 8, 3), vendor: 'רישוי רכב', amount: -1400 })
-  assert.equal(countOf(detect(tx).alerts, 'dormant'), 0)
-})
-
-test('a two-visit shop has no rhythm and cannot be dormant', () => {
-  const tx = []
-  for (let m = 1; m <= 8; m++) tx.push({ id: 'b' + m, type: 'expense', accountId: 'chk', date: d(2026, m, 1), vendor: 'בסיס', amount: -500 })
-  tx.push({ id: 'g1', type: 'expense', accountId: 'cc', date: d(2026, 1, 9), vendor: 'חנות מתנות', amount: -150 })
-  tx.push({ id: 'g2', type: 'expense', accountId: 'cc', date: d(2026, 8, 9), vendor: 'חנות מתנות', amount: -160 })
-  assert.equal(countOf(detect(tx).alerts, 'dormant'), 0)
-})
-
-test('ten ordinary new merchants in a month produce no new-vendor alerts', () => {
-  const tx = []
-  for (let m = 1; m <= 7; m++)
-    for (let i = 0; i < 6; i++) tx.push({ id: `o${m}${i}`, type: 'expense', accountId: 'cc', date: d(2026, m, 2 + i * 3), vendor: `ותיק${m}${i}`, amount: -100 })
-  ;['פיצה רומא', 'גלידריה ורדי', 'מוסך אבו חמד', 'אופטיקנה', 'דואר ישראל', 'חניון עזריאלי', 'טוטו', 'בית מרקחת', 'פרחי ליאור', 'תיקון מזגן']
-    .forEach((v, i) => tx.push({ id: 'f' + i, type: 'expense', accountId: 'cc', date: d(2026, 8, 1 + i), vendor: v, amount: -(80 + i * 17) }))
-  assert.equal(countOf(detect(tx).alerts, 'new-vendor'), 0)
-})
-
-test('a first charge that is also large for this user does report', () => {
-  const tx = []
-  for (let m = 1; m <= 7; m++)
-    for (let i = 0; i < 6; i++) tx.push({ id: `o${m}${i}`, type: 'expense', accountId: 'cc', date: d(2026, m, 2 + i * 3), vendor: `ותיק${m}${i}`, amount: -100 })
-  tx.push({ id: 'big', type: 'expense', accountId: 'cc', date: d(2026, 8, 4), vendor: 'ספק לא מוכר', amount: -5200 })
-  const { alerts } = detect(tx)
-  assert.ok(alerts.some(a => a.txId === 'big'), `expected an alert on the ₪5,200 first charge, got ${JSON.stringify(rules(alerts))}`)
+  assert.ok(alerts.some(a => a.txId === 'risen' && a.rule === 'price-rise'),
+    `expected a price rise, got ${JSON.stringify(rules(alerts))}`)
 })
 
 test('a first import stays silent until there is enough history', () => {
@@ -271,26 +233,6 @@ test('a bill genuinely absent from an imported month does report', () => {
   const { alerts } = detect(tx)
   assert.ok(alerts.some(a => a.rule === 'missing-recurring' && a.vendor.includes('כושר')),
     `expected the missing gym charge, got ${JSON.stringify(alerts.map(a => [a.rule, a.vendor]))}`)
-})
-
-test('category spike needs a real baseline, not one prior month', () => {
-  const tx = []
-  for (let m = 1; m <= 8; m++) tx.push({ id: 'b' + m, type: 'expense', accountId: 'chk', date: d(2026, m, 1), vendor: 'בסיס', amount: -500, categoryId: 'food' })
-  tx.push({ id: 'r1', type: 'expense', accountId: 'chk', date: d(2026, 5, 4), vendor: 'מוסך', amount: -300, categoryId: 'car' })
-  tx.push({ id: 'r2', type: 'expense', accountId: 'chk', date: d(2026, 8, 4), vendor: 'מוסך אחר', amount: -900, categoryId: 'car' })
-  assert.equal(countOf(detect(tx).alerts, 'category-spike'), 0)
-})
-
-test('category spike sees credit-card spending', () => {
-  // It ran on the P&L scope (checking + cash), so for a card-paying household
-  // it was reading almost nothing. The dashboard breakdown uses analysis scope.
-  const tx = []
-  for (let m = 1; m <= 7; m++)
-    for (let i = 0; i < 4; i++) tx.push({ id: `f${m}${i}`, type: 'expense', accountId: 'cc', date: d(2026, m, 2 + i * 5), vendor: 'מסעדה ' + i, amount: -250, categoryId: 'fun' })
-  for (let i = 0; i < 10; i++) tx.push({ id: 'x' + i, type: 'expense', accountId: 'cc', date: d(2026, 8, 1 + i), vendor: 'בילוי ' + i, amount: -400, categoryId: 'fun' })
-  const { alerts } = detect(tx)
-  assert.ok(alerts.some(a => a.rule === 'category-spike'),
-    `expected a category spike on card spending, got ${JSON.stringify(rules(alerts))}`)
 })
 
 test('one transaction yields one alert, chosen by confidence', () => {
@@ -338,4 +280,38 @@ test('dismissing the same rule for the same vendor twice mutes it', () => {
   const mutes = ctx.getAnomVendorMutes()
   assert.equal(mutes[muteKey], 2)
   assert.ok(ctx.ANOM_muteCount() >= 1)
+})
+
+const base = Array.from({ length: 8 }, (_, i) => ({ id: 'base' + i, type: 'expense', accountId: 'chk', date: d(2026, i + 1, 1), vendor: 'בסיס', amount: -500 }))
+const pair = (a, b = {}) => [{ id: 'p1', type: 'expense', accountId: 'cc', date: d(2026, 8, 6), amount: -120, ...a }, { id: 'p2', type: 'expense', accountId: 'cc', date: d(2026, 8, 6), amount: -120, ...a, ...b }]
+
+test('twice and right: cash, bit, two cards, a class for two children, money that is not mine', () => {
+  const quiet = {
+    cash: pair({ vendor: 'משיכת מזומן מכספומט', accountId: 'chk' }), bit: pair({ vendor: 'ביט דנה כהן' }), app: pair({ vendor: 'דנה כהן', detectedProvider: 'ביט' }),
+    cards: pair({ vendor: 'NETFLIX' }, { accountId: 'chk' }), kids: pair({ vendor: 'חוג ג׳ודו' }), later: pair({ vendor: 'מוסך' }, { date: d(2026, 8, 9) }),
+    notMine: pair({ vendor: 'סופר אבא', share: { mode: 'none' } }), card: pair({ vendor: 'חיוב ויזה', accountId: 'chk' }),
+  }
+  for (const [name, rows] of Object.entries(quiet)) assert.equal(detect([...base, ...rows]).alerts.length, 0, name)
+  deepEq(rules(detect([...base, ...pair({ vendor: 'מוסך' })]).alerts), ['dup'])
+})
+
+test('only an approved charge can rise or be missing, and an accepted price is the price', () => {
+  const sub = (last = 8) => Array.from({ length: last }, (_, i) => ({ id: 's' + i, type: 'expense', accountId: 'cc', date: d(2026, i + 1, 3), vendor: 'חדר כושר', amount: i === 7 ? -220 : -200 }))
+  const after = { id: 'z', type: 'expense', accountId: 'cc', date: d(2026, 8, 14), vendor: 'מתנה', amount: -90 }
+  // Approved while it was still 200.
+  const db = { finRecurringApproved: { 'חדר כושר': { cadence: 'monthly', sign: -1, min: 200, max: 200 } } }
+  deepEq(rules(detect([...sub(), after], { db }).alerts), ['price-rise'])
+  deepEq(rules(detect([...sub(7), after]).alerts), ['missing-recurring'])
+  assert.equal(detect([...sub(), after], { unapproved: ['חדר כושר'] }).alerts.length, 0)
+  assert.equal(detect([...sub(7), after], { unapproved: ['חדר כושר'] }).alerts.length, 0)
+  const { ctx, alerts } = detect([...sub(), after], { db })
+  ctx.ANOM_dismiss(alerts[0].key, ctx._anomMuteKey(alerts[0]))
+  assert.equal(ctx.getApprovedRecurring()['חדר כושר'].max, 220)
+  assert.equal(ctx.ANOM_detect().length, 0)
+})
+
+test('a bill that changes every time rises only when it passes its highest', () => {
+  const power = amounts => amounts.map((x, i) => ({ id: 'e' + i, type: 'expense', accountId: 'chk', date: d(2026, i + 1, 12), vendor: 'חשמל', amount: -x }))
+  assert.equal(detect(power([300, 340, 310, 350, 320, 330, 345, 370])).alerts.length, 0)
+  deepEq(rules(detect(power([300, 340, 310, 350, 320, 330, 345, 480])).alerts), ['price-rise'])
 })

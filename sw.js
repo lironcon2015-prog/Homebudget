@@ -21,7 +21,7 @@ const ASSETS = [
   './templates.js',
   './wizard.js',
   './budget.js',
-  './budgetGen.js',
+  './budgetGen.js', './outlook.js',
   './recurring.js',
   './dashboard.js',
   './transactions.js',

@@ -479,13 +479,27 @@ function recurringMonthlyTotals() {
   return { income, expense, net: income - expense, count: active.length }
 }
 
+// Every row by the charge it can belong to: one pass for the whole list.
+let _rowsByCharge = null, _rowsByChargeRev = null
+function _chargeRows() {
+  const rev = _recurringRev()
+  if (_rowsByCharge && rev !== null && rev === _rowsByChargeRev) return _rowsByCharge
+  _rowsByCharge = new Map()
+  for (const t of getTransactions()) {
+    if (!t.date || (!t.recurringGroupId && t.type === 'transfer')) continue
+    const key = t.recurringGroupId ? 'mgroup:' + t.recurringGroupId : _recurringKeyOf(t)
+    if (!_rowsByCharge.has(key)) _rowsByCharge.set(key, [])
+    _rowsByCharge.get(key).push(t)
+  }
+  _rowsByChargeRev = rev
+  return _rowsByCharge
+}
+
 // The transactions behind an entry, newest first.
 function recurringCharges(key) {
-  const group = key.startsWith('mgroup:') ? key.slice(7) : '', vendorKey = _vendorKeyOf(key)
   const r = getAllRecurring().find(x => x.key === key), line = r?.isLine ? new Set([...r.memberIds, ...r.chargeIds]) : null
-  return getTransactions()
-    .filter(t => t.date && (line ? line.has(t.id) : group ? t.recurringGroupId === group : !t.recurringGroupId && t.type !== 'transfer' && _recurringKeyOf(t) === vendorKey))
-    .sort((a, b) => _chargedOn(b).localeCompare(_chargedOn(a)))
+  const rows = _chargeRows().get(key.startsWith('mgroup:') ? key : _vendorKeyOf(key)) || []
+  return rows.filter(t => !line || line.has(t.id)).sort((a, b) => _chargedOn(b).localeCompare(_chargedOn(a)))
 }
 function _vendorKeyOf(key) { return key.replace(/^(mflag|installment):/, '').replace(/#\d+$/, '') }
 

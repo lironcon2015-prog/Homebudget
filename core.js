@@ -397,7 +397,9 @@ function ccDetailByBill() {
     }
     for (const [key, sum] of out) if (sum <= 0) out.delete(key)
     const lumps = getTransactions().filter(t => t.id && ccLumpTargetForTx(t))
-    out.settled = new Map([..._settleCcLumps(lumps, out)].map(([t, s]) => [t.id, s]))
+    const settled = _settleCcLumps(lumps, out)
+    out.settled = new Map([...settled].map(([t, s]) => [t.id, s]))
+    out.settled.left = settled.left
   }
   if (rev !== null) { _ccDetailCache = out; _ccDetailCacheRev = rev }
   return out
@@ -476,6 +478,7 @@ function _settleCcLumps(lumps, detail) {
   loose.forEach(t => { if (out.get(t).open) take(t, maybe(t).map(a => a.id)) })
 
   out.forEach(s => { if (s.paid && s.counted <= CC_FEE_TOLERANCE) s.counted = 0 })
+  out.left = left      // of each bill, what no payment covers yet
   return out
 }
 

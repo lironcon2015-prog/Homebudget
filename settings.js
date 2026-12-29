@@ -407,7 +407,10 @@ function _moveCategoryRefs(gone, toId = '') {
   const kept = getBudgets().filter(b => !gone(b.categoryId))
   if (toId) getBudgets().filter(b => gone(b.categoryId)).forEach(b => {
     const there = kept.find(x => x.categoryId === toId && x.monthKey === b.monthKey)
-    if (there) there.amount = Math.round((there.amount + b.amount) * 100) / 100
+    if (there) {
+      if ('regular' in there || 'regular' in b) there.regular = Math.round(((there.regular ?? there.amount) + (b.regular ?? b.amount)) * 100) / 100
+      there.amount = Math.round((there.amount + b.amount) * 100) / 100
+    }
     else kept.push({ ...b, categoryId: toId })
   })
   saveBudgets(kept)

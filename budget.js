@@ -40,8 +40,31 @@ function _isCarryover(catId)   { return catId === CARRYOVER_INCOME_ID || catId =
 function getBudgets() { return DB.get('finBudgets', []) }
 function saveBudgets(b) { DB.set('finBudgets', b) }
 
+// A budget goes on until it is changed. A month without amounts of its own has
+// those of the last month that has them. The balance carried in is a fact about
+// one month and never goes on.
+//   regular   on a record: the amount that goes on, when this month is an exception
+//             (0: the exception adds or removes the category for this month only)
+const _isMonthlyAmount = b => !_isCarryover(b.categoryId)
+function budgetSourceMonth(monthKey, all = getBudgets()) {
+  return all.reduce((best, b) => _isMonthlyAmount(b) && b.monthKey <= monthKey && b.monthKey > best ? b.monthKey : best, '')
+}
+function _continued(all, monthKey) {
+  const from = budgetSourceMonth(monthKey, all)
+  if (!from || from === monthKey) return []
+  return all.filter(b => b.monthKey === from && _isMonthlyAmount(b) && (b.regular ?? b.amount) > 0)
+    .map(({ regular, ...b }) => ({ ...b, amount: regular ?? b.amount, monthKey }))
+}
+
 function getBudgetsForMonth(monthKey) {
-  return getBudgets().filter(b => b.monthKey === monthKey && _budgetCategoryProxy(b.categoryId))
+  const all = getBudgets()
+  return all.filter(b => b.monthKey === monthKey && !('regular' in b && !b.amount)).concat(_continued(all, monthKey))
+    .filter(b => _budgetCategoryProxy(b.categoryId))
+}
+
+// Before a change to a month that only continues another: the amounts become its own.
+function _ownAmounts(all, monthKey) {
+  return all.concat(_continued(all, monthKey).map(b => ({ ...b, id: genId(), createdAt: Date.now(), updatedAt: Date.now() })))
 }
 
 function migrateBudgetType_v1() {
@@ -66,7 +89,7 @@ function migrateBudgetMonthly_v2() {
 // Upsert by (categoryId, monthKey). If monthKey omitted, defaults to current month.
 function setBudget(categoryId, monthKey, amount, type = 'expense') {
   if (!monthKey) monthKey = _ym(new Date())
-  const all = getBudgets()
+  const all = _isCarryover(categoryId) ? getBudgets() : _ownAmounts(getBudgets(), monthKey)
   const idx = all.findIndex(b => b.categoryId === categoryId && b.monthKey === monthKey)
   // Agorot, never float dust. A balance summed out of hundreds of transaction
   // amounts lands on 8000.000000000002, and the number input then shows every
@@ -75,6 +98,7 @@ function setBudget(categoryId, monthKey, amount, type = 'expense') {
   const now = Date.now()
   if (idx >= 0) {
     all[idx] = { ...all[idx], amount: amt, type, updatedAt: now }
+    delete all[idx].regular
   } else {
     all.push({ id: genId(), categoryId, monthKey, amount: amt, type, createdAt: now, updatedAt: now })
   }
@@ -88,7 +112,21 @@ function deleteBudget(categoryId, monthKey) {
     saveBudgets(getBudgets().filter(b => b.categoryId !== categoryId))
     return
   }
-  saveBudgets(getBudgets().filter(b => !(b.categoryId === categoryId && b.monthKey === monthKey)))
+  const all = _isCarryover(categoryId) ? getBudgets() : _ownAmounts(getBudgets(), monthKey)
+  const kept = all.filter(b => !(b.categoryId === categoryId && b.monthKey === monthKey))
+  // The last amount of the month: an empty month would go back to the one before it.
+  if (kept.length < all.length && !_isCarryover(categoryId) && budgetSourceMonth(monthKey, kept) !== monthKey && budgetSourceMonth(monthKey, kept)) {
+    kept.push({ ...all.find(b => b.categoryId === categoryId && b.monthKey === monthKey), amount: 0, regular: 0 })
+  }
+  saveBudgets(kept)
+}
+
+// The change just made to an amount holds for this month alone; `was` goes on.
+function keepBudgetRegular(categoryId, monthKey, was, type) {
+  const all = getBudgets(), b = all.find(x => x.categoryId === categoryId && x.monthKey === monthKey)
+  if (b) b.regular = was
+  else all.push({ id: genId(), categoryId, monthKey, amount: 0, regular: was, type, createdAt: Date.now(), updatedAt: Date.now() })
+  saveBudgets(all)
 }
 
 // Rename excludeFromUnforeseen → excludeFromBudget. Old field only dropped
@@ -358,6 +396,13 @@ function budgetStatusText(actual, budget, isIncome) {
   return left > 0 ? `נותרו ${formatCurrency(left)}` : `חריגה של ${formatCurrency(-left)}`
 }
 
+// Where the month's spending is heading, from budgetOutlook().
+function budgetPaceText(o) {
+  const over = Math.round(o.over)
+  return `לפי הקצב עד עכשיו, החודש ייגמר בהוצאות של ${formatCurrency(Math.round(o.expected), { whole: true })}: ${over > 0
+    ? `<b class="expense-color">${formatCurrency(over, { whole: true })} מעל התקציב</b>` : `${formatCurrency(-over, { whole: true })} מתחת לתקציב`}.`
+}
+
 // ===== DASHBOARD CARD (aggregated totals only) =====
 // Deliberately does NOT list per-category rows — the budget screen owns that,
 // and the card's title links to it.
@@ -451,6 +496,8 @@ function renderBudgetScreen() {
         <div class="budget-val"><span class="${isIncome ? 'income' : 'expense'}-color">${formatCurrency(actual)}</span>${budget > 0 ? ` מתוך ${formatCurrency(budget)}` : ''}</div>
         <div class="budget-sub">${budgetStatusText(actual, budget, isIncome)}</div>
       </div>`
+  const pace = monthKey === currentKey ? budgetOutlook(monthKey) : null
+  const paceNote = !pace ? '' : `<p class="gap-note">${budgetPaceText(pace)}</p>`
   const summary = `
     <div class="budget-summary-grid">
       ${card('הוצאות', expActual, expBudget, false)}
@@ -464,20 +511,22 @@ function renderBudgetScreen() {
     </div>`
 
   const btn = (label, onclick, cls = 'btn-ghost', tip = '') => `<button type="button" class="${cls}" onclick="${onclick}" title="${tip}">${label}</button>`
+  const source = budgetSourceMonth(monthKey), earlier = budgetSourceMonth(shiftMonth(monthKey, -1))
   const filters = hasBudget ? btn(`חריגות (${_budgetFilterRows(monthKey, 'over').length})`, "openBudgetFilter('over')") + btn(`נוצלו מתחת לחצי (${_budgetFilterRows(monthKey, 'under').length})`, "openBudgetFilter('under')") : ''
   const edits = isPast ? '' : btn('הצעת תקציב', `openBudgetGenModal('${monthKey}')`, hasBudget ? 'btn-ghost' : 'btn-primary')
-    + btn('העתקה מחודש קודם', 'copyBudgetFromPrevMonth()')
     + btn('הוספת יתרה מחודש קודם', 'importCarryoverFromPrevMonth()', 'btn-ghost', 'קריאת היתרה שהייתה בחשבונות העו״ש והמזומן בסוף החודש הקודם, והוספתה כשורה בתקציב')
-    + (hasBudget ? btn('מחיקת תקציב החודש', 'clearBudgetForMonth()') : '')
-  const actions = hasBudget ? `<div class="btn-row budget-actions">${filters}${edits}</div>`
+    + (source !== monthKey ? '' : earlier ? btn(`חזרה לתקציב של ${_budgetFormatMonth(earlier)}`, 'clearBudgetForMonth()') : btn('מחיקת תקציב החודש', 'clearBudgetForMonth()'))
+  const goesOn = source && source !== monthKey && hasBudget
+    ? `<p class="gap-note">זה התקציב של ${_budgetFormatMonth(source)}, שממשיך.${isPast ? '' : ' סכום שמשנים כאן חל מהחודש הזה והלאה.'}</p>` : ''
+  const actions = hasBudget ? `<div class="btn-row budget-actions">${filters}${edits}</div>${goesOn}`
     : isPast ? `<p class="gap-note">לא הוגדר תקציב ל${monthName}.</p>`
     : `<div class="card">
-        <p class="budget-invite"><strong>עוד לא הוגדר תקציב ל${monthName}.</strong> אפשר להתחיל מהצעה לפי שלושת החודשים האחרונים, להעתיק את החודש הקודם או למלא סכומים בטבלה.</p>
+        <p class="budget-invite"><strong>עוד לא הוגדר תקציב ל${monthName}.</strong> אפשר להתחיל מהצעה לפי שלושת החודשים האחרונים, או למלא סכומים בטבלה. התקציב ממשיך מחודש לחודש עד שמשנים אותו.</p>
         <div class="btn-row budget-actions">${edits}</div>
       </div>`
 
   keepFocus(container, () => {
-    container.innerHTML = monthNav + summary + _budgetGapNote(monthKey, expActual) + actions + _renderBudgetScreenTable(monthKey, isPast, hasBudget)
+    container.innerHTML = monthNav + summary + paceNote + _budgetGapNote(monthKey, expActual) + actions + _renderBudgetScreenTable(monthKey, isPast, hasBudget)
   })
 }
 
@@ -543,6 +592,7 @@ function _budgetEnterKey(e) {
   ;(inputs[inputs.indexOf(e.target) + (e.shiftKey ? -1 : 1)] || e.target).focus()
 }
 
+const _budgetEmptyOpen = new Set()     // the redraw after each amount must not close the list
 function _renderBudgetScreenTable(monthKey, readOnly, hasBudget) {
   const cats = getCategoriesSorted()
   const rowByKey = new Map(computeBudgetStatus(monthKey).map(r => [r.categoryId + '|' + r.type, r]))
@@ -610,14 +660,24 @@ function _renderBudgetScreenTable(monthKey, readOnly, hasBudget) {
         <div class="budget-screen-bar"></div>
       </div>`
 
+  // A row for what is planned or happened. The empty ones wait under one line.
+  const group = type => {
+    const all = cats.filter(c => c.type === type), used = c => rowByKey.has(c.id + '|' + type) || own[type].get(c.id) > 0
+    const empty = all.filter(c => !used(c))
+    return all.filter(used).map(c => row(c, type)).join('') + (readOnly || !empty.length ? '' : `
+      <details class="budget-empty" data-key="empty|${type}" ${_budgetEmptyOpen.has(type) ? 'open' : ''} ontoggle="_budgetEmptyOpen[this.open ? 'add' : 'delete']('${type}')">
+        <summary>${countOf(empty.length, 'קטגוריה אחת', 'קטגוריות')} בלי ${type === 'income' ? 'יעד' : 'תקציב'} ובלי תנועה החודש</summary>
+        ${empty.map(c => row(c, type)).join('')}
+      </details>`)
+  }
   const section = (title, target, rows) => `
     <div class="card">
       <div class="card-title">${title}</div>
       <div class="budget-screen-list-head"><span>קטגוריה</span><span>בפועל</span><span>${target}</span><span></span></div>
       <div class="budget-screen-table" onkeydown="_budgetEnterKey(event)">${rows}</div>
     </div>`
-  return section('הוצאות', 'תקציב', cats.filter(c => c.type === 'expense').map(c => row(c, 'expense')).join('') + carriedOut + unforeseen + refundRow)
-    + section('הכנסות צפויות', 'יעד', cats.filter(c => c.type === 'income').map(c => row(c, 'income')).join('') + carriedIn + otherIncome)
+  return section('הוצאות', 'תקציב', group('expense') + carriedOut + unforeseen + refundRow)
+    + section('הכנסות צפויות', 'יעד', group('income') + carriedIn + otherIncome)
 }
 
 // Click-through from budget category → transactions view, scoped to that
@@ -634,19 +694,18 @@ function onBudgetScreenChange(input) {
   const [catId, type] = input.dataset.key.split('|'), monthKey = getBudgetScreenMonth()
   const text = input.value.trim(), val = text ? parseAmountValue(text) : 0
   if (!Number.isFinite(val) || val < 0) toast('צריך סכום במספרים', { type: 'error' })
-  else if (val === 0) deleteBudget(catId, monthKey)
-  else setBudget(catId, monthKey, val, type)
+  else {
+    const was = getBudgetsForMonth(monthKey).find(b => b.categoryId === catId && (b.type || 'expense') === type)?.amount || 0
+    if (val === 0) deleteBudget(catId, monthKey)
+    else setBudget(catId, monthKey, val, type)
+    if (!_isCarryover(catId) && val !== was && budgetSourceMonth(shiftMonth(monthKey, 1)) === monthKey) {
+      toast(`${_budgetCategoryProxy(catId).name}: ${val ? formatCurrencyPlain(val) : 'בלי תקציב'} מ-${formatMonth(monthKey)} והלאה`, {
+        type: 'success', duration: 6000,
+        action: { label: 'רק בחודש הזה', onClick: () => { keepBudgetRegular(catId, monthKey, was, type); renderBudgetScreen() } },
+      })
+    }
+  }
   setTimeout(renderBudgetScreen)
-}
-
-function copyBudgetFromPrevMonth() {
-  const monthKey = getBudgetScreenMonth(), prev = shiftMonth(monthKey, -1)
-  // Exclude carryover rows — they are month-specific and shouldn't be blindly copied.
-  const source = getBudgetsForMonth(prev).filter(b => !_isCarryover(b.categoryId))
-  if (source.length === 0) { toast(`אין תקציב ל${_budgetFormatMonth(prev)}`, { type: 'error' }); return }
-  const undo = undoable(['finBudgets'], () => source.forEach(b => setBudget(b.categoryId, monthKey, b.amount, b.type || 'expense')))
-  renderBudgetScreen()
-  toast(`${countOf(source.length, 'סכום אחד הועתק', 'סכומים הועתקו')} מ${_budgetFormatMonth(prev)}`, { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 // The balance a month carries IN — the carryover planning rows the user (or a
@@ -736,12 +795,12 @@ async function importCarryoverFromPrevMonth() {
   renderBudgetScreen()
 }
 
+// The month's own amounts go. When an earlier month has some, they go on here again.
 function clearBudgetForMonth() {
-  const monthKey = getBudgetScreenMonth(), count = getBudgetsForMonth(monthKey).length
-  if (count === 0) return
-  const undo = undoable(['finBudgets'], () => saveBudgets(getBudgets().filter(b => b.monthKey !== monthKey)))
+  const monthKey = getBudgetScreenMonth(), earlier = budgetSourceMonth(shiftMonth(monthKey, -1))
+  const undo = undoable(['finBudgets'], () => saveBudgets(getBudgets().filter(b => b.monthKey !== monthKey || (earlier && _isCarryover(b.categoryId)))))
   renderBudgetScreen()
-  toast(`התקציב של ${_budgetFormatMonth(monthKey)} נמחק`, { type: 'success', action: { label: 'בטל', onClick: undo } })
+  toast(earlier ? `חזר התקציב של ${_budgetFormatMonth(earlier)}` : `התקציב של ${_budgetFormatMonth(monthKey)} נמחק`, { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 // ===== BUDGET ROW EDITOR =====
