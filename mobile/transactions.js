@@ -151,6 +151,7 @@ function M_txListRow(tx, accountId = '') {
   if (typeof ccLumpNeedsLink === 'function' && ccLumpNeedsLink(tx, _mCcDetail)) {
     badges += `<span class="m-badge" title="נראית כתשלום מרוכז לכרטיס אשראי, אבל לא זוהה לאיזה כרטיס. בסיכומים נספר ממנה רק מה שהקניות בכרטיסים לא מסבירות. אפשר לקשר אותה בחלון העסקה.">${uiIcon('link', 11)} לא מקושר</span>`
   }
+  badges += shareTagHTML(tx, 'm-badge')
   const cat = getCategoryById(tx.categoryId)
   const isNonCounted = tx.type === 'transfer'
   // Seen from the other account, a card payment or a deposit is money coming in.

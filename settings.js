@@ -435,7 +435,92 @@ function migrateDeletedCategoryRefs_v1() {
 }
 
 // ===== CATEGORY RULES =====
+// ===== WHAT IS MINE =====
+// One form for a transaction and for a rule: tx is what the rule is about.
+function shareTagHTML(t, cls = 'type-badge type-transfer') {
+  const share = txShare(t)
+  if (share.mode === 'all') return ''
+  const text = share.mode === 'none' ? 'לא שלי' : `שלי ${formatCurrency(Math.abs(_shareOf(t.amount, share)))}`
+  return ` <span class="${cls}">${text}</span>`
+}
+
+function shareSummary(t) {
+  const share = txShare(t), byPurchase = t.type === 'refund' && t.refundForTxId
+  if (share.mode === 'all') return t.share ? 'הכול, בעסקה הזו' : 'הכול'
+  return shareLabel(share) + (t.share ? ', בעסקה הזו' : byPurchase ? ', לפי ההוצאה שהוחזרה' : `, לפי כלל מ-${formatMonth(shareRuleAt(t, getTxEffectiveMonth(t)).from)}`)
+}
+
+const _SHARE_MODES = [['all', 'הכול שלי'], ['none', 'לא שלי'], ['amount', 'סכום קבוע שלי'], ['percent', 'אחוז שלי']]
+function _shareFields(share) {
+  return [
+    { key: 'mode', label: 'כמה מזה שלי', type: 'select', value: share.mode, options: _SHARE_MODES },
+    { key: 'amount', label: 'הסכום שלי מכל עסקה', type: 'number', money: true, value: share.mode === 'amount' ? share.value : '', show: v => v.mode === 'amount' },
+    { key: 'percent', label: 'האחוז שלי', type: 'number', value: share.mode === 'percent' ? Math.round(share.value * 100) / 100 : '', show: v => v.mode === 'percent' },
+  ]
+}
+function _shareError(v) {
+  return v.mode === 'amount' && !(v.amount > 0) ? 'צריך סכום' : v.mode === 'percent' && !(v.percent > 0 && v.percent < 100) ? 'צריך אחוז בין 0 ל-100'
+    : v.scope !== 'tx' && !_myToIso(v.from) ? 'צריך חודש, למשל 01/2026' : ''
+}
+function _shareChoice(v) { return v.mode === 'amount' || v.mode === 'percent' ? { mode: v.mode, value: v[v.mode] } : { mode: v.mode } }
+
+async function openShareForm(txId) {
+  const tx = getTransactions().find(t => t.id === txId)
+  if (!tx) return
+  const name = resolveVendor(tx.vendor, tx.amount, getTxAliasDay(tx)) || tx.vendor, month = getTxEffectiveMonth(tx)
+  const rule = shareRuleAt(tx, month), byVendor = !!shareVendorKey(tx) && !isNamelessPayment(tx.vendor)
+  const v = await formDialog({
+    title: `${name}, ${formatCurrencyPlain(tx.amount)}`,
+    fields: [
+      ..._shareFields(txShare(tx)),
+      { key: 'scope', label: 'על מה זה חל', type: 'select', value: tx.share || !byVendor ? 'tx' : 'vendor',
+        options: [...(byVendor ? [['vendor', shareSide(tx) === 'in' ? `כל הכסף שנכנס בשם "${name}"` : `כל הכסף שיוצא בשם "${name}"`]] : []), ['tx', 'רק העסקה הזו']],
+        hint: byVendor ? '' : 'בשורה הזו אין שם של מקבל, ולכן אי אפשר לקבוע כלל לעסקאות הבאות.' },
+      { key: 'from', label: 'החל מחודש', value: formatMonth(rule?.from || month), placeholder: 'mm/yyyy', show: x => x.scope === 'vendor', hint: 'גם עסקאות שכבר נשמרו מהחודש הזה והלאה.' },
+    ],
+    check: _shareError,
+  })
+  if (!v) return
+  const undo = undoable(['finTransactions', 'finShareRules'], () => {
+    const txs = getTransactions(), row = txs.find(t => t.id === txId), choice = _shareChoice(v)
+    if (v.scope === 'vendor') { delete row.share; setShareRule(row, choice, _myToIso(v.from)) }
+    else if (choice.mode === 'all' && !rule && !row.refundForTxId) delete row.share
+    else row.share = choice
+    DB.set('finTransactions', txs)
+  })
+  const text = document.getElementById('editShareText'), now = getTransactions().find(t => t.id === txId)
+  if (text && _editId === txId) text.innerHTML = shareSummary(now)
+  UK_rerenderActiveScreen()
+  toast(v.scope === 'vendor' ? 'הכלל נשמר' : 'העסקה עודכנה', { type: 'success', action: { label: 'בטל', onClick: undo } })
+}
+
+function renderShareRules() {
+  const rules = [...getShareRules()].sort((a, b) => a.vendor.localeCompare(b.vendor, 'he') || a.side.localeCompare(b.side) || a.from.localeCompare(b.from))
+  _fillList('shareRulesList', rules.map(r => _setRow({
+    key: r.id, name: escHtml(r.vendor), sub: `${r.side === 'in' ? 'כסף שנכנס' : 'כסף שיוצא'}, מ-${formatMonth(r.from)}`, end: shareLabel(r), open: `openShareRuleForm('${r.id}')`,
+  })).join(''), 'עוד אין כללים.')
+}
+
+async function openShareRuleForm(id) {
+  const rule = getShareRules().find(r => r.id === id)
+  if (!rule) return
+  const v = await formDialog({
+    title: rule.vendor, remove: 'מחיקת הכלל', check: _shareError,
+    fields: [..._shareFields(rule), { key: 'from', label: 'החל מחודש', value: formatMonth(rule.from), placeholder: 'mm/yyyy' }],
+  })
+  if (!v) return
+  const undo = undoable(['finShareRules'], () => {
+    const from = v.remove ? '' : _myToIso(v.from), rest = getShareRules().filter(r => r.id !== id)
+    // Two rules of one vendor cannot start in the same month.
+    DB.set('finShareRules', v.remove ? rest : [...rest.filter(r => r.key !== rule.key || r.side !== rule.side || r.from !== from),
+      { id, key: rule.key, side: rule.side, vendor: rule.vendor, from, ..._shareChoice(v) }])
+  })
+  renderShareRules()
+  toast(v.remove ? 'הכלל נמחק' : 'הכלל נשמר', { type: 'success', action: { label: 'בטל', onClick: undo } })
+}
+
 function renderRulesList() {
+  renderShareRules()
   const catLabel = id => {
     const c = getCategoryById(id)
     return c ? `${catIconHTML(c)} ${escHtml(c.name)}` : 'קטגוריה שנמחקה'

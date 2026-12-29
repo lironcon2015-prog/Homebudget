@@ -69,13 +69,100 @@ function isCountedIncome(t)  { return isPLTransaction(t) && t.amount > 0 && t.ty
 function isCountedExpense(t) { return isPLTransaction(t) && t.amount < 0 && t.type !== 'transfer' }
 function isCountedRefund(t)  { return isPLTransaction(t) && t.type === 'refund' && t.amount > 0 }
 
-function countedExpenseAmount(t) { return isCountedExpense(t) ? -t.amount : 0 }
+// ===== WHAT IS MINE =====
+// Money can pass through the account and not be the user's: a relative's savings, a
+// purchase for someone else, a work expense that is paid back. A choice says how
+// much of a transaction is theirs, and every total counts that part only. The
+// amount itself, the balances and the statement never change.
+//
+//   choice: { mode: 'all' | 'none' | 'percent' | 'amount', value }
+//   tx.share        for this transaction alone; it wins
+//   finShareRules   { id, key, vendor, side: 'in' | 'out', from: 'YYYY-MM', ...choice }
+//                   for a vendor, from that month until its next rule
+//
+// Money in and money out of the same name are separate rules: what the relatives
+// send is not income, while a part of what goes out is an expense.
+const SHARE_ALL = { mode: 'all' }
+function getShareRules() { return DB.get('finShareRules', []) }
+function shareSide(t) { return t.amount > 0 && t.type !== 'refund' ? 'in' : 'out' }
+function shareVendorKey(t) {
+  return typeof normalizeVendorForAutocat === 'function' ? normalizeVendorForAutocat(resolveVendor(t.vendor, t.amount, getTxAliasDay(t))) : ''
+}
+
+// The vendor's rule in a given month.
+function shareRuleAt(t, month) {
+  const rules = getShareRules()
+  if (!rules.length) return null
+  const key = shareVendorKey(t), side = shareSide(t)
+  return rules.reduce((best, r) => key && r.key === key && r.side === side && r.from <= month && (!best || r.from > best.from) ? r : best, null)
+}
+
+let _shareMemo = null, _shareMemoRev = null
+function txShare(t) {
+  if (t.type === 'transfer') return SHARE_ALL
+  if (t.share) return t.share
+  const rev = typeof DB.rev === 'function' ? ['finTransactions', 'finShareRules', 'finVendorAliases', 'finAccounts'].map(k => DB.rev(k)).join(':') : null
+  if (rev === null || rev !== _shareMemoRev) { _shareMemo = new WeakMap(); _shareMemoRev = rev }
+  if (!_shareMemo.has(t)) _shareMemo.set(t, _findShare(t))
+  return _shareMemo.get(t)
+}
+function _findShare(t) {
+  // Money back on a purchase belongs to whoever paid for it, in the same parts.
+  const bought = t.type === 'refund' && t.refundForTxId ? getTransactions().find(x => x.id === t.refundForTxId && x.type !== 'refund' && x.amount) : null
+  if (bought) {
+    const share = txShare(bought)
+    return share.mode === 'amount' ? { mode: 'percent', value: _shareOf(bought.amount, share) / bought.amount * 100 } : share
+  }
+  return shareRuleAt(t, getTxEffectiveMonth(t)) || SHARE_ALL
+}
+
+function _shareOf(amount, share) {
+  if (share.mode === 'none') return 0
+  const abs = Math.abs(amount), value = Number(share.value)
+  const mine = share.mode === 'percent' && value >= 0 ? Math.round(abs * Math.min(value, 100)) / 100
+    : share.mode === 'amount' && value >= 0 ? Math.min(value, abs) : abs
+  return amount < 0 ? -mine : mine
+}
+
+// The user's part of a transaction, signed like its amount. A card payment has no
+// part of its own: it is made of the purchases it paid for.
+function mineAmount(t) {
+  const paid = t.amount < 0 && t.type !== 'transfer' ? ccDetailByBill().settled?.get(t.id) : null
+  if (!paid?.paid) return _shareOf(t.amount, txShare(t))
+  return paid.others - paid.paid + _shareOf(t.amount + paid.paid, txShare(t))
+}
+
+// Other people's money that is in the checking and cash accounts at the end of a day.
+function othersMoneyHeld(uptoDateISO) {
+  const held = getTransactions().reduce((s, t) => s + (t.date <= uptoDateISO && isPLTransaction(t) ? t.amount - mineAmount(t) : 0), 0)
+  return Math.max(0, Math.round(held * 100) / 100)
+}
+
+// From that month on: later rules of the same vendor give way, earlier ones stay
+// true for their time. "All mine" is kept only where it ends another rule.
+function setShareRule(t, choice, from) {
+  const key = shareVendorKey(t), side = shareSide(t), same = r => r.key === key && r.side === side
+  const kept = getShareRules().filter(r => !same(r) || r.from < from)
+  const before = kept.filter(same).sort((a, b) => a.from.localeCompare(b.from)).pop()
+  if (choice.mode !== 'all' || (before && before.mode !== 'all')) {
+    kept.push({ id: genId(), key, side, from, vendor: resolveVendor(t.vendor, t.amount, getTxAliasDay(t)) || t.vendor, ...choice })
+  }
+  DB.set('finShareRules', kept)
+}
+
+function shareLabel(share) {
+  return share.mode === 'none' ? 'לא שלי' : share.mode === 'percent' ? `${Math.round(share.value * 10) / 10}% שלי`
+    : share.mode === 'amount' ? `${formatCurrency(share.value)} שלי` : 'הכול שלי'
+}
+
+function countedIncomeAmount(t) { return isCountedIncome(t) ? mineAmount(t) : 0 }
+function countedExpenseAmount(t) { return isCountedExpense(t) ? -mineAmount(t) : 0 }
 
 // Positive = money that came back. A refund row with a NEGATIVE amount is a
 // mislabelled outflow and stays on the expense side (see countedExpenseAmount).
-function countedRefundAmount(t) { return isCountedRefund(t) ? t.amount : 0 }
+function countedRefundAmount(t) { return isCountedRefund(t) ? mineAmount(t) : 0 }
 
-function sumIncome(txs)   { return txs.filter(isCountedIncome).reduce((s,t)=>s+t.amount,0) }
+function sumIncome(txs)   { return txs.reduce((s,t)=>s+countedIncomeAmount(t),0) }
 function sumExpenses(txs) { return txs.reduce((s,t)=>s+countedExpenseAmount(t),0) }
 function sumRefunds(txs)  { return txs.reduce((s,t)=>s+countedRefundAmount(t),0) }
 
@@ -133,7 +220,7 @@ function isCapitalIncome(t) {
   return isCountedIncome(t) && t.categoryId && getCapitalIncomeCategoryIds().has(t.categoryId)
 }
 function sumCapitalIncome(txs) {
-  return txs.reduce((s, t) => s + (isCapitalIncome(t) ? t.amount : 0), 0)
+  return txs.reduce((s, t) => s + (isCapitalIncome(t) ? mineAmount(t) : 0), 0)
 }
 
 // ===== WORDS INSIDE FREE TEXT =====
@@ -165,7 +252,7 @@ function textHasWord(text, word, { open = false, glue = true } = {}) {
 // ===== CC LUMP DETECTION (shared by analysis & budget) =====
 // A "CC lump" is a bank-side aggregate payment that pays off a CC account.
 // Expense breakdowns count of it only what the purchases on that bill do not
-// explain (ccLumpCounted): all of it when there is no statement, nothing when
+// explain (spentAmount): all of it when there is no statement, nothing when
 // the statement is here, the difference when only a part of it is.
 //
 // Detection order (most specific → least):
@@ -296,15 +383,17 @@ function ccLumpTargetForTx(t) {
 let _ccDetailCache = null
 let _ccDetailCacheRev = null
 function ccDetailByBill() {
-  const rev = (typeof DB.rev === 'function') ? `${DB.rev('finTransactions')}:${DB.rev('finAccounts')}` : null
+  const rev = (typeof DB.rev === 'function') ? ['finTransactions', 'finAccounts', 'finShareRules', 'finVendorAliases'].map(k => DB.rev(k)).join(':') : null
   if (rev !== null && _ccDetailCache && _ccDetailCacheRev === rev) return _ccDetailCache
   const cards = new Set(getAccounts().filter(a => a.type === 'credit_card').map(a => a.id))
   const out = new Map()
+  out.others = new Map()       // of each bill, what is not the user's
   if (cards.size) {
     for (const t of getTransactions()) {
       if (!cards.has(t.accountId) || !t.amount || t.type === 'transfer') continue
       const key = t.accountId + '|' + getTxEffectiveMonth(t)
       out.set(key, (out.get(key) || 0) - t.amount)
+      out.others.set(key, (out.others.get(key) || 0) + _shareOf(t.amount, txShare(t)) - t.amount)
     }
     for (const [key, sum] of out) if (sum <= 0) out.delete(key)
     const lumps = getTransactions().filter(t => t.id && ccLumpTargetForTx(t))
@@ -332,6 +421,7 @@ function _ccLumpBillMonth(t, cardId) {
 // spending always comes out as the larger of the two: what was paid, or what was
 // bought. Nothing is counted twice and nothing disappears.
 //   counted — what of the payment no purchase explains
+//   others  — what of the purchases it paid for is not the user's
 //   open    — looks like a card payment, but the card or cards are not known
 //
 // A payment that names no single card is matched by its amount: the one set of
@@ -347,6 +437,7 @@ function _settleCcLumps(lumps, detail) {
       if (!used) continue
       left.set(k, left.get(k) - used)
       s.counted -= used; s.paid += used
+      s.others += Math.min(used, Math.max(0, (detail.others?.get(k) || 0) * used / detail.get(k)))
     }
   }
   // The only set of whole bills that adds up to what is left of the payment.
@@ -361,7 +452,7 @@ function _settleCcLumps(lumps, detail) {
   }
   const target = new Map(lumps.map(t => [t, ccLumpTargetForTx(t)]))
   const known = lumps.filter(t => target.get(t) !== _CC_LUMP_ANY), loose = lumps.filter(t => target.get(t) === _CC_LUMP_ANY)
-  lumps.forEach(t => out.set(t, { counted: Math.abs(t.amount), paid: 0, open: target.get(t) === _CC_LUMP_ANY }))
+  lumps.forEach(t => out.set(t, { counted: Math.abs(t.amount), paid: 0, others: 0, open: target.get(t) === _CC_LUMP_ANY }))
 
   known.forEach(t => take(t, [target.get(t)]))
   // One card is named, and the debit is for others as well.
@@ -393,17 +484,17 @@ function _ccLumpState(t, detail) {
   return ccLumpTargetForTx(t) ? _settleCcLumps([t], detail).get(t) : null
 }
 
-// What one outgoing row adds to spending by purchases: its amount, except for a
-// card payment.
-function ccLumpCounted(t, detail = ccDetailByBill()) {
+// What one outgoing row adds to the user's spending by purchases: their part of it,
+// and of a card payment only what no purchase explains.
+function spentAmount(t, detail = ccDetailByBill()) {
   const s = _ccLumpState(t, detail)
-  return s ? s.counted : Math.abs(t.amount)
+  return _shareOf(s ? s.counted : Math.abs(t.amount), txShare(t))
 }
 
 // Waiting for a category. A card payment whose purchases are listed is not: the
 // purchases carry the categories.
 function needsCategory(t, detail = ccDetailByBill()) {
-  return !t.categoryId && t.type !== 'transfer' && !shouldDropCcLump(t, detail)
+  return !t.categoryId && t.type !== 'transfer' && txShare(t).mode !== 'none' && !shouldDropCcLump(t, detail)
 }
 
 function monthPeriod(month) {
@@ -443,11 +534,11 @@ function _inAnalysisScope(t, savingsInvestIds, detail) {
 }
 function analysisExpenseAmount(t, savingsInvestIds, detail) {
   if (!_inAnalysisScope(t, savingsInvestIds, detail)) return 0
-  return t.amount < 0 ? ccLumpCounted(t, detail) : 0
+  return t.amount < 0 ? spentAmount(t, detail) : 0
 }
 function analysisRefundAmount(t, savingsInvestIds, detail) {
   if (!_inAnalysisScope(t, savingsInvestIds, detail)) return 0
-  return (t.type === 'refund' && t.amount > 0) ? t.amount : 0
+  return (t.type === 'refund' && t.amount > 0) ? mineAmount(t) : 0
 }
 function analysisExpenseSavingsInvestIds() {
   return new Set(getAccounts().filter(a => a.type === 'savings' || a.type === 'investment').map(a => a.id))
@@ -469,7 +560,7 @@ function expensesByCategory(txs) {
 }
 
 function incomeByCategory(txs) {
-  return _byCategory(txs, t => isCountedIncome(t) ? t.amount : 0)
+  return _byCategory(txs, countedIncomeAmount)
 }
 
 const NO_CATEGORY = 'ללא קטגוריה'
@@ -941,17 +1032,19 @@ function cashFlow(all, period) {
   const rows = filterByEffectivePeriod(all, period)
   const income = sumIncome(rows), expenses = sumExpenses(rows), refunds = sumRefunds(rows)
   const net = income - expenses + refunds
-  let counted = 0, transfers = 0, adjustments = 0
+  let counted = 0, transfers = 0, adjustments = 0, others = 0
   for (const t of filterByPeriod(all, period)) {
     const own = isPLTransaction(t) && t.type !== 'transfer' ? t.amount : 0
     const other = ids.reduce((s, id) => s + _accountTxDelta(t, id), 0) - own
-    counted += own
+    const mine = own && mineAmount(t)
+    counted += mine
+    others += own - mine       // passed through the account, and is not the user's
     if (t.balanceAdjustment) adjustments += other
     else transfers += other
   }
   return {
     opening: getCheckingCashBalance(_iso(new Date(y, m - 1, d - 1))), closing: getCheckingCashBalance(period.end),
-    income, expenses, refunds, net, transfers, adjustments, shifted: counted - net,
+    income, expenses, refunds, net, transfers, adjustments, others, shifted: counted - net,
   }
 }
 
@@ -1486,6 +1579,8 @@ function carryShownName(oldName, newName) {
   const groups = DB.get('finManualRecurringGroups', [])
   const grown = groups.filter(g => (g.vendorKeys || []).includes(oldKey) && !g.vendorKeys.includes(newKey))
   if (grown.length) { grown.forEach(g => g.vendorKeys.push(newKey)); DB.set('finManualRecurringGroups', groups) }
+  const shares = getShareRules(), moved = shares.filter(r => r.key === oldKey && !shares.some(x => x.key === newKey && x.side === r.side))
+  if (moved.length) DB.set('finShareRules', [...shares, ...moved.map(r => ({ ...r, id: genId(), key: newKey, vendor: newName }))])
   const hiddenTop = DB.get('finHiddenTopVendors', [])
   if (hiddenTop.includes(oldName) && !hiddenTop.includes(newName)) DB.set('finHiddenTopVendors', [...hiddenTop, newName])
 }

@@ -285,6 +285,7 @@ function _renderCashFlowStatement(all, period, exclActive) {
     ${line('החזרים', f.refunds, 'cf-refund')}
     <div class="cf-row cf-net"><span>הכנסות פחות הוצאות</span><span>${formatCurrency(f.net, { sign: true })}</span></div>
     ${line('העברות בין חשבונות', f.transfers)}
+    ${line('כסף של אחרים', f.others)}
     ${line('התאמות יתרה', f.adjustments)}
     ${line('עסקאות ששויכו לחודש אחר', f.shifted)}
     <div class="cf-row cf-total"><span>יתרת עו"ש ומזומן בסוף התקופה, ${formatDate(period.end)}</span><span>${formatCurrency(f.closing)}</span></div>
@@ -393,7 +394,7 @@ function _renderVendorDrill() {
   const raw = [...new Set(mine.map(t => (t.vendor || '').trim()).filter(Boolean))]
   const { start, end, error } = _vendorDrillPeriod()
   const rows = mine.filter(t => t.date && t.date >= start && t.date <= end).sort((a, b) => b.date.localeCompare(a.date))
-  const total = rows.reduce((s, t) => s + t.amount, 0)
+  const total = rows.reduce((s, t) => s + mineAmount(t), 0)
   const accounts = new Map(getAccounts().map(a => [a.id, a.name]))
   const alias = getVendorAliases().find(a => a.displayName === name)
   const stat = (label, value) => `<div><span class="drill-stat-label">${label}</span><span class="drill-stat-val">${value}</span></div>`
@@ -422,7 +423,7 @@ function _renderVendorDrill() {
         return `<tr>
           <td>${formatDate(t.date)}</td><td class="drill-raw">${escHtml(t.vendor || '—')}</td><td class="drill-acc">${escHtml(accounts.get(t.accountId) || '—')}</td>
           <td class="drill-cat">${cat ? `${catIconHTML(cat)} ${escHtml(cat.name)}` : NO_CATEGORY}</td>
-          <td class="num ${t.amount > 0 ? 'amount-inc' : 'amount-exp'}">${formatCurrency(t.amount, { sign: true })}</td>
+          <td class="num ${t.amount > 0 ? 'amount-inc' : 'amount-exp'}">${formatCurrency(t.amount, { sign: true })}${shareTagHTML(t)}</td>
         </tr>`
       }).join('')}</tbody>
     </table></div>`}`
@@ -524,7 +525,7 @@ function _buildChatContext(question) {
     const em = getTxEffectiveMonth(t)
     if (!em) continue
     if (!byMonth[em]) byMonth[em] = { income: 0, expense: 0, refund: 0, count: 0 }
-    if (isCountedIncome(t)) byMonth[em].income += t.amount
+    byMonth[em].income += countedIncomeAmount(t)
     byMonth[em].expense += countedExpenseAmount(t)
     byMonth[em].refund += countedRefundAmount(t)
     byMonth[em].count++
@@ -579,7 +580,7 @@ function _buildChatContext(question) {
   const cutoffIso = _iso(cutoff)
   const recentRaw = all.filter(t => t.date && t.date >= cutoffIso && t.type !== 'transfer')
   const recent = recentRaw
-    .filter(t => !shouldDropCcLump(t))
+    .filter(t => !shouldDropCcLump(t) && txShare(t).mode !== 'none')
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
     .slice(0, rowCap)
     .map(t => {
@@ -591,7 +592,7 @@ function _buildChatContext(question) {
       return {
         date: t.date,
         effMonth: getTxEffectiveMonth(t),
-        amount: Math.round(t.amount < 0 ? -ccLumpCounted(t) : t.amount),
+        amount: Math.round(t.amount < 0 ? -spentAmount(t) : mineAmount(t)),
         vendor: vendor,
         category: catName(t.categoryId),
         account: acc ? `${acc.name}/${acc.type}` : '—',

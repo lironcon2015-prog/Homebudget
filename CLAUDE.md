@@ -103,7 +103,7 @@ git checkout origin/main -- invest/dist invest/version.json
 
 - Vanilla JS, scripts קלאסיים (לא modules). משתנים ברמת הקובץ חשופים גלובלית — שימו לב להתנגשויות שמות.
 - אחסון: `localStorage` בלבד דרך `DB.get/set` ב-`app.js`.
-- `core.js` הוא source-of-truth לחישובי הכנסות/הוצאות/יתרות. אל תספרו `amount` ישירות ב-UI — השתמשו ב-`isCountedIncome`/`isCountedExpense`/`countedExpenseAmount`/`sumIncome`/`sumExpenses`.
+- `core.js` הוא source-of-truth לחישובי הכנסות/הוצאות/יתרות. אל תספרו `amount` ישירות ב-UI — השתמשו ב-`isCountedIncome`/`isCountedExpense`/`countedExpenseAmount`/`sumIncome`/`sumExpenses`, ול-`mineAmount` לסכום של עסקה אחת: רק החלק של המשתמש נספר.
 - Transfers משפיעים על יתרת שני הצדדים (ראו `getAccountBalance`), אבל לא נספרים כהכנסה/הוצאה ב-P&L.
 - Refund עם `amount > 0` מקטין הוצאות, לא נספר כהכנסה.
 - UI בעברית RTL, מטבע ILS, Chart.js לגרפים, Gemini ל-parsing של דוחות.
@@ -227,7 +227,7 @@ overlay מטושטש. **צבע חדש הוא טוקן לשני המראים, ו�
 
 | הסעיפים | הקובץ | בעיקר כשנוגעים ב- |
 |---|---|---|
-| החזרים הם זרם שלישי (refunds) · Cross-account mirror pattern · Category flags · מדדי התקופה · השוואה לתקופה אחרת · Analysis scope ≠ Dashboard scope · נטרול קטגוריות בניתוח · יתרה מחודש קודם · תקציב ומה נחשב חריגה · רצועת המדדים בלוח הבקרה · דוח התזרים · התאמת יתרה | `docs/dev/calculations.md` | `core.js`, `dashboard.js`, `analysis.js`, `budget.js`, `reports.js` — כל חישוב של הכנסה, הוצאה, יתרה או חיסכון |
+| החזרים הם זרם שלישי (refunds) · מה שלי · Cross-account mirror pattern · Category flags · מדדי התקופה · השוואה לתקופה אחרת · Analysis scope ≠ Dashboard scope · נטרול קטגוריות בניתוח · יתרה מחודש קודם · תקציב ומה נחשב חריגה · רצועת המדדים בלוח הבקרה · דוח התזרים · התאמת יתרה | `docs/dev/calculations.md` | `core.js`, `dashboard.js`, `analysis.js`, `budget.js`, `reports.js` — כל חישוב של הכנסה, הוצאה, יתרה או חיסכון |
 | Import = reconciliation · פורמט מדד התשלומים · תשלומים — מחזור החיוב · שיוך ידני לחודש (`monthOverride`) · date מול billingMonth · כשאין מזהה בדוח · `txmExplain` · תבניות קיימות · זיהוי חשבון מהדוח | `docs/dev/import.md` | `import.js`, `source.js`, `txmatch.js`, `detect.js`, `transactions.js`, `templates.js`, `getTxEffectiveMonth` |
 | הרשימה, הסכום, המועד הבא, מתי הופסק | `docs/dev/recurring.md` | `recurring.js`, `getAllRecurring`, `recurringMonthlyTotals`, `tests/recurring.test.mjs` |
 | סנכרון Drive · מה נשמר בגיבוי · שחזור · מיגרציות · שני חלונות פתוחים | `docs/dev/sync.md` | `drive.js`, `backupLocal.js`, `BACKUP_FIELDS`, `applyBackupData`, `MIGRATIONS` |

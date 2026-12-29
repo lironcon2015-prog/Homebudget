@@ -274,14 +274,17 @@ function _getFiltered() {
 function _txListSums(list, accountId) {
   const detail = ccDetailByBill()
   // Next to the purchases, a card payment adds only what they do not explain.
-  const amount = t => !accountId && t.amount < 0 ? -ccLumpCounted(t, detail) : _txViewAmount(t, accountId)
+  const amount = t => !accountId && t.amount < 0 ? -spentAmount(t, detail) : accountId ? _txViewAmount(t, accountId) : mineAmount(t)
   const rows = list.filter(t => t.type !== 'transfer').map(t => ({ t, amount: amount(t) }))
   const sum = pick => rows.reduce((s, r) => s + (pick(r.amount) ? r.amount : 0), 0)
   const income = sum(a => a > 0), expenses = -sum(a => a < 0)
+  // From inside one account every line counts as it is on its statement.
+  const others = side => accountId ? 0 : rows.reduce((s, r) => s + (r.t.amount * side > 0 ? (r.t.amount - _shareOf(r.t.amount, txShare(r.t))) * side : 0), 0)
+  const left = [[others(1), 'שנכנסו'], [others(-1), 'שיצאו']].filter(([sum]) => sum >= 1).map(([sum, how]) => `${formatCurrency(sum)} ${how}`)
   return {
     income, expenses, net: income - expenses,
     incomeLabel: rows.some(r => r.t.type === 'refund' && r.amount > 0) ? 'הכנסות והחזרים' : 'הכנסות',
-    note: _txHasFilters() ? '' : spendingGapNote(filterByEffectivePeriod(getTransactions(), getActivePeriod()), expenses),
+    note: (left.length ? `<p class="gap-note">כסף של אחרים, לא נספר כאן: ${left.join(', ')}.</p>` : '') + (_txHasFilters() ? '' : spendingGapNote(filterByEffectivePeriod(getTransactions(), getActivePeriod()), expenses)),
   }
 }
 
@@ -439,7 +442,7 @@ function _drawTxTable() {
               <div class="tx-vendor-cell" data-id="${tx.id}">
                 <div class="tx-avatar" style="background:${avatarBg}">${avatarIcon}</div>
                 <div>
-                  <div class="tx-vendor-name">${vendorName} ${typeBadge}${recurringFlagBadge}${installmentBadge}${standingOrderBadge}${groupBadge}${ccLinkBadge}</div>
+                  <div class="tx-vendor-name">${vendorName} ${typeBadge}${recurringFlagBadge}${installmentBadge}${standingOrderBadge}${groupBadge}${ccLinkBadge}${shareTagHTML(tx)}</div>
                   ${catLabel}${descLine}${refundLine}
                   <div class="tx-meta-mobile">${formatDate(tx.date)}</div>
                 </div>

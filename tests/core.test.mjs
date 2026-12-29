@@ -195,7 +195,7 @@ test('shouldDropCcLump drops a card payment only when that bill has its detail',
   const generic = { accountId: 'chk', date: '2026-08-10', amount: -900, type: 'expense', vendor: 'ישראכרט', description: '' }
   assert.equal(c.shouldDropCcLump(generic, bills({ 'cc|2026-08': 900 })), true)
   // A visa's bill of another sum says nothing about a payment to isracard.
-  assert.equal(c.ccLumpCounted(generic, bills({ 'cc|2026-08': 700 })), 900)
+  assert.equal(c.spentAmount(generic, bills({ 'cc|2026-08': 700 })), 900)
 })
 
 // Three months at once used to come out thousands short of the three months one
@@ -220,10 +220,10 @@ test('a period of several months adds up to its months', () => {
 test('a payment counts only what the purchases on its bill do not explain', () => {
   const c = core()
   const lump = { accountId: 'chk', date: '2026-08-10', amount: -4000, type: 'expense', vendor: 'ויזה 1234' }
-  assert.equal(c.ccLumpCounted(lump, bills({ 'cc|2026-08': 350 })), 3650)
-  assert.equal(c.ccLumpCounted(lump, bills({ 'cc|2026-08': 3900 })), 100)
-  assert.equal(c.ccLumpCounted(lump, bills({ 'cc|2026-08': 3988 })), 0)    // a card fee
-  assert.equal(c.ccLumpCounted(lump, bills({ 'cc|2026-08': 4300 })), 0)
+  assert.equal(c.spentAmount(lump, bills({ 'cc|2026-08': 350 })), 3650)
+  assert.equal(c.spentAmount(lump, bills({ 'cc|2026-08': 3900 })), 100)
+  assert.equal(c.spentAmount(lump, bills({ 'cc|2026-08': 3988 })), 0)    // a card fee
+  assert.equal(c.spentAmount(lump, bills({ 'cc|2026-08': 4300 })), 0)
 })
 
 test('a payment pushed over the month end by a weekend still finds its bill', () => {
@@ -289,7 +289,7 @@ test('two candidate cards are never guessed between — the lump is marked, not 
   const lump = { accountId: 'chk', amount: -3100, type: 'expense', vendor: 'ויזה', description: '' }
   assert.equal(c.ccLumpTargetForTx(lump), c._eval('_CC_LUMP_ANY'))
   const full = bills({ 'cc1|2026-08': 3100, 'cc2|2026-08': 3100 })
-  assert.equal(c.ccLumpCounted({ ...lump, date: '2026-08-10' }, full), 0)
+  assert.equal(c.spentAmount({ ...lump, date: '2026-08-10' }, full), 0)
   // ...and the UI is told to say so instead of listing it with no explanation.
   assert.equal(c.ccLumpNeedsLink({ ...lump, date: '2026-08-10' }, full), true)
 })

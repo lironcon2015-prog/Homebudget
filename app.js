@@ -1,4 +1,4 @@
-const APP_VERSION = '1.56.0'
+const APP_VERSION = '1.57.0'
 
 // ===== STORAGE =====
 // Hot keys are cached as parsed objects: getTransactions() etc. used to
@@ -524,6 +524,7 @@ const BACKUP_FIELDS = [
   ['categories',               'finCategories',                DEFAULT_CATEGORIES],
   ['budgets',                  'finBudgets',                   []],
   ['rules',                    'finCategoryRules',             []],
+  ['shareRules',               'finShareRules',                []],
   ['templates',                'finImportTemplates',           []],
   ['aliases',                  'finVendorAliases',             []],
   ['recurringGroups',          'finManualRecurringGroups',     []],
@@ -768,6 +769,10 @@ function openEditModal(id) {
       <select id="editCcLink"><option value="">— לא מקושר —</option>${ccOptions}</select>
       ${hint('בפירוט הקטגוריות ובתקציב נספרות הקניות שבכרטיס, ומהתשלום הזה רק מה שהן לא מסבירות. כך אותו כסף לא נספר פעמיים.')}
     </div>`}
+    ${_editIsNew ? '' : `<div class="modal-row" id="editShareRow" style="display:${type === 'transfer' ? 'none' : ''}">
+      <span class="form-label">כמה מזה שלי</span>
+      <div class="editm-cat-foot"><span id="editShareText">${shareSummary(tx)}</span><button type="button" class="link-btn" onclick="openShareForm('${tx.id}')">שינוי</button></div>
+    </div>`}
     <div class="modal-row"><label class="form-label" for="editNotes">הערות</label><input id="editNotes" value="${escAttr(tx.notes || '')}"></div>
     <details class="editm-more" ${moreOpen ? 'open' : ''}><summary>עוד אפשרויות</summary>
       <div class="modal-row"><label class="form-label" for="editMonthOverride">שייך לחודש</label><input id="editMonthOverride" type="text" inputmode="numeric" maxlength="7" placeholder="mm/yyyy" value="${formatMonth(tx.monthOverride)}" oninput="_onMonthMaskInput(this)">
@@ -808,6 +813,8 @@ function _showsCcLink(type, accountId) {
 function _onEditTypeChange() {
   const tp = document.getElementById('editType').value
   document.getElementById('editDestRow').style.display = tp === 'transfer' ? '' : 'none'
+  const sh = document.getElementById('editShareRow')
+  if (sh) sh.style.display = tp === 'transfer' ? 'none' : ''
   const rr = document.getElementById('editRefundRow')
   if (rr) rr.style.display = tp === 'refund' ? 'block' : 'none'
   const cc = document.getElementById('editCcLinkRow')
@@ -1051,6 +1058,7 @@ function saveEditModal() {
     // Made into anything else, or given a second account, it is no longer one.
     if (newType !== 'transfer' || destId) delete txs[idx].balanceAdjustment
     if (newType === 'transfer') {
+      delete txs[idx].share
       txs[idx].transferAccountId = destId || undefined
       // ccPaymentForAccountId follows the destination: set when it's a CC,
       // cleared otherwise (including when no destination was chosen).

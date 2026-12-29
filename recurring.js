@@ -44,6 +44,11 @@ function _chargedOn(t) {
   return t.chargeDate || `${getTxEffectiveMonth(t)}-${String(getAccounts().find(a => a.id === t.accountId)?.billingDay || 10).padStart(2, '0')}`
 }
 
+// The user's part of a charge by the vendor's rule of today, for old charges too: the
+// list says what is paid from now on, and a rule that began last month is not a
+// change of price.
+function _mineNow(t) { return _shareOf(t.amount, shareRuleAt(t, _ym(new Date())) || SHARE_ALL) }
+
 // Drops outliers whose |amount| exceeds 2 × mean(|amounts|). Returns the original
 // array when fewer than 3 would remain (not enough signal to call one an outlier).
 function _filterAmountOutliers(txs) {
@@ -66,7 +71,7 @@ function _avgPerCadencePeriod(txs, cadence, ignoreOutliers = false) {
     if (t.recurringExcludeMode === 'period' || _chargedOn(t) < since) continue
     const day = t.recurringPeriodOverride || _chargedOn(t)
     const key = months ? `${day.slice(0, 4)}-${Math.floor((Number(day.slice(5, 7)) - 1) / months)}` : day
-    sums[key] = (sums[key] || 0) + (t.recurringExcludeMode === 'amount' ? 0 : t.amount)
+    sums[key] = (sums[key] || 0) + (t.recurringExcludeMode === 'amount' ? 0 : _mineNow(t))
   }
   let values = Object.values(sums)
   if (ignoreOutliers && values.length >= 3) {
@@ -134,8 +139,9 @@ function _detectedEntries(byVendor) {
     const same = rows => rows.every(t => Math.abs(t.amount - rows[0].amount) <= Math.abs(rows[0].amount) * 0.02)
     const newest = charges.slice(-2)
     if (same(members) && same(newest) && !newest.some(t => members.includes(t))) {
-      entry.oldPrice = entry.avgAmount
-      entry.avgAmount = newest[1].amount
+      const now = _mineNow(newest[1])
+      if (now !== entry.avgAmount) entry.oldPrice = entry.avgAmount
+      entry.avgAmount = now
       entry.newPriceIds = newest.map(t => t.id)
     }
     out.push(entry)
@@ -183,8 +189,8 @@ function _planEntries(byVendor) {
     const plans = new Map()
     for (const t of rows) {
       const id = shiftMonth(getTxEffectiveMonth(t), 1 - t.installmentCurrent) + '|' + t.installmentTotal, plan = plans.get(id)
-      if (plan && plan.current === t.installmentCurrent) plan.amount += t.amount
-      else plans.set(id, { current: t.installmentCurrent, amount: t.amount })
+      if (plan && plan.current === t.installmentCurrent) plan.amount += _mineNow(t)
+      else plans.set(id, { current: t.installmentCurrent, amount: _mineNow(t) })
     }
     const entry = _recurringEntry('installment:' + key, key, 'installment', 'monthly', rows), last = rows[rows.length - 1]
     entry.avgAmount = [...plans.values()].reduce((s, p) => s + p.amount, 0)
@@ -338,7 +344,7 @@ function _completeEntries(items) {
 
 // Kept until something it is built from changes, or the day does ("today" sets the
 // average's window and what has stopped). The entries are shared: read only.
-const _RECURRING_REV_KEYS = ['finTransactions', 'finAccounts', 'finVendorAliases', 'finManualRecurringGroups', ...RECURRING_ENTRY_KEYS]
+const _RECURRING_REV_KEYS = ['finTransactions', 'finAccounts', 'finVendorAliases', 'finShareRules', 'finManualRecurringGroups', ...RECURRING_ENTRY_KEYS]
 let _recurringCache = null, _recurringCacheRev = null
 function _recurringRev() {
   return typeof DB.rev === 'function' ? new Date().toDateString() + '|' + _RECURRING_REV_KEYS.map(k => DB.rev(k)).join(':') : null
@@ -359,10 +365,10 @@ function getAllRecurring() {
   return _recurringCache
 }
 
-// Those that count: not hidden by the user, and still being charged.
+// Those that count: not hidden by the user, still being charged, and the user's own.
 function activeRecurring() {
   const hidden = getHiddenRecurring()
-  return getAllRecurring().filter(r => !r.stopped && !hidden.has(r.key))
+  return getAllRecurring().filter(r => !r.stopped && r.smoothedMonthly && !hidden.has(r.key))
 }
 
 function recurringMonthlyTotals() {

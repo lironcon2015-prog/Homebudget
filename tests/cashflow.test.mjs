@@ -12,7 +12,7 @@ let n = 0
 const tx = (accountId, date, amount, type, extra = {}) => ({ id: 't' + n++, accountId, date, amount, type, ...extra })
 const flow = (transactions, period = DEC) => {
   const f = loadCore({ accounts: ACCOUNTS, transactions }).cashFlow(transactions, period)
-  assert.ok(Math.abs(f.opening + f.net + f.transfers + f.adjustments + f.shifted - f.closing) < 1e-6, JSON.stringify(f))
+  assert.ok(Math.abs(f.opening + f.net + f.transfers + f.adjustments + f.others + f.shifted - f.closing) < 1e-6, JSON.stringify(f))
   return f
 }
 

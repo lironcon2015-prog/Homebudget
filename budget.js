@@ -115,7 +115,7 @@ function migrateExcludeFromUnforeseen_v1() {
 }
 
 // CC lump detection moved to core.js (ccLumpTargetForTx / ccDetailByBill
-// / ccLumpCounted) — shared by analysis & budget. Of a card payment, only what
+// / spentAmount) — shared by analysis & budget. Of a card payment, only what
 // the purchases on its bill do not explain is counted.
 
 // Pre-computed once per call so budgetExpenseAmount doesn't re-derive these for
@@ -136,7 +136,7 @@ function budgetExpenseAmount(t, ctx) {
   if (t.excludeFromBudget) return 0
   if (t.type === 'transfer') return 0
   if (ctx.savingsInvestIds.has(t.accountId)) return 0
-  return t.amount < 0 ? ccLumpCounted(t, ctx.ccDetail) : 0
+  return t.amount < 0 ? spentAmount(t, ctx.ccDetail) : 0
 }
 
 function budgetRefundAmount(t, ctx) {
@@ -144,7 +144,7 @@ function budgetRefundAmount(t, ctx) {
   if (t.type !== 'refund' || !(t.amount > 0)) return 0
   if (ctx.savingsInvestIds.has(t.accountId)) return 0
   if (shouldDropCcLump(t, ctx.ccDetail)) return 0
-  return t.amount
+  return mineAmount(t)
 }
 
 // Month total for the budget screen's refunds row. Not part of
@@ -165,8 +165,7 @@ function computeBudgetRefunds(monthKey) {
 
 function budgetIncomeAmount(t) {
   if (t.excludeFromBudget) return 0
-  if (!isCountedIncome(t)) return 0
-  return t.amount
+  return countedIncomeAmount(t)
 }
 
 // Synthesizes a "category" object for residual/virtual slots so UI code stays
@@ -278,18 +277,18 @@ function computeBudgetRowTxs(catId, monthKey, type, { includeExcluded = false } 
   // All three branches ignore excludeFromBudget so the modal can list excluded
   // rows greyed-out; the caller filters them unless includeExcluded is set.
   const amountFor = effType === 'income'
-    ? ((t) => isCountedIncome(t) ? t.amount : 0)
+    ? countedIncomeAmount
     : effType === 'refund'
     ? ((t) => {
         if (t.type !== 'refund' || !(t.amount > 0)) return 0
         if (ctx.savingsInvestIds.has(t.accountId)) return 0
         if (shouldDropCcLump(t, ctx.ccDetail)) return 0
-        return t.amount
+        return mineAmount(t)
       })
     : ((t) => {
         if (t.type === 'transfer') return 0
         if (ctx.savingsInvestIds.has(t.accountId)) return 0
-        return t.amount < 0 ? ccLumpCounted(t, ctx.ccDetail) : 0
+        return t.amount < 0 ? spentAmount(t, ctx.ccDetail) : 0
       })
 
   const matchesRow = (t) => {
@@ -488,7 +487,7 @@ function _budgetGapNote(monthKey, expActual) {
   const txs = getTransactions().filter(t => getTxEffectiveMonth(t) === monthKey)
   const ctx = _budgetMonthContext()
   const removed = txs.reduce((s, t) => s + (t.excludeFromBudget ? budgetExpenseAmount({ ...t, excludeFromBudget: false }, ctx) : 0), 0)
-  const income = txs.reduce((s, t) => s + (t.excludeFromBudget && isCountedIncome(t) ? t.amount : 0), 0)
+  const income = txs.reduce((s, t) => s + (t.excludeFromBudget ? countedIncomeAmount(t) : 0), 0)
   const deficit = getBudgetsForMonth(monthKey).find(b => b.categoryId === CARRYOVER_EXPENSE_ID)?.amount || 0
   return spendingGapNote(txs, expActual - deficit + removed)
     + (removed > 0 || income > 0 ? `<p class="gap-note">הוצאו ידנית מהתקציב ולא נספרים כאן: ${[removed > 0 ? `${formatCurrency(removed)} מההוצאות` : '', income > 0 ? `${formatCurrency(income)} מההכנסות` : ''].filter(Boolean).join(', ')}.</p>` : '')
@@ -679,10 +678,11 @@ function _monthEndISO(monthKey) {
 // One exception: a row whose month was set by hand (`monthOverride`). A salary
 // that landed on 30/09 but was assigned to October sits in the September
 // balance AND in October's income — carried as-is it would be counted twice.
+// The same goes for other people's money that waits in the account (othersMoneyHeld).
 // So the carry hands over the balance as if each such row had landed in the
 // month it was assigned to.
 function budgetPhysicalBalance(monthKey) {
-  return Math.round((getCheckingCashBalance(_monthEndISO(monthKey)) + _monthOverrideCarryShift(monthKey)) * 100) / 100
+  return Math.round((getCheckingCashBalance(_monthEndISO(monthKey)) - othersMoneyHeld(_monthEndISO(monthKey)) + _monthOverrideCarryShift(monthKey)) * 100) / 100
 }
 
 function _monthOverrideCarryShift(monthKey) {
@@ -692,8 +692,8 @@ function _monthOverrideCarryShift(monthKey) {
   for (const t of getTransactions()) {
     if (!t.monthOverride || !t.date || !pl.has(t.accountId)) continue
     const inBank = t.date <= end, inBudget = t.monthOverride <= monthKey
-    if (inBank && !inBudget) shift -= t.amount
-    else if (!inBank && inBudget) shift += t.amount
+    if (inBank && !inBudget) shift -= mineAmount(t)
+    else if (!inBank && inBudget) shift += mineAmount(t)
   }
   return shift
 }
@@ -714,9 +714,10 @@ async function importCarryoverFromPrevMonth() {
   const net = budgetPhysicalBalance(prev)
   if (Math.abs(net) < 1) { toast(`יתרת החשבונות ב-${_isoToDmy(asOf)} היא אפס`, { type: 'info' }); return }
   // Per-account breakdown, so the number is traceable to the statements it came from.
-  const shift = _monthOverrideCarryShift(prev)
+  const shift = _monthOverrideCarryShift(prev), held = othersMoneyHeld(asOf)
   const parts = accts
     .map(a => `${a.name}: ${formatCurrencyPlain(getAccountBalance(a.id, asOf))}`)
+    .concat(held > 0 ? [`כסף של אחרים, לא נכלל: ${formatCurrencyPlain(held)}`] : [])
     .concat(Math.abs(shift) >= 0.01 ? [`שויך ידנית לחודש אחר: ${formatCurrencyPlain(shift)}`] : [])
     .join(' · ')
   const desc = net > 0
@@ -812,4 +813,10 @@ function _toggleBudgetRowTx(txId, included) {
   setTxExcludeFromBudget(txId, !included)
   _renderBudgetRowModal()
   renderBudgetScreen()
+  // The third time by hand is a rule the app was not told about.
+  const all = getTransactions(), tx = all.find(t => t.id === txId), key = tx && !isNamelessPayment(tx.vendor) && shareVendorKey(tx)
+  if (included || !key || txShare(tx).mode !== 'all') return
+  const times = all.filter(t => t.excludeFromBudget && shareSide(t) === shareSide(tx) && shareVendorKey(t) === key).length
+  if (times >= 3) toast(`${resolveVendor(tx.vendor, tx.amount, getTxAliasDay(tx))} הוצא מהתקציב כבר ${times} פעמים. אפשר לקבוע פעם אחת כמה מזה שלך.`,
+    { type: 'info', duration: 9000, action: { label: 'קביעה', onClick: () => openShareForm(txId) } })
 }

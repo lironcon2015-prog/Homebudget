@@ -175,11 +175,11 @@ function _anomContext() {
     .filter(t => t.amount < 0 && t.type !== 'transfer' && t.type !== 'refund' && !isLump(t)
       && !t.transferAccountId && !t.ccPaymentForAccountId)
     .map(t => ({
-      t, key: _txVendorKey(t), abs: Math.abs(t.amount), date: t.date || '',
+      t, key: _txVendorKey(t), abs: Math.abs(_mineNow(t)), date: t.date || '',
       m: getTxEffectiveMonth(t),
       inst: !!(t.installmentCurrent || t.installmentTotal),
     }))
-    .filter(x => x.key && x.date)
+    .filter(x => x.key && x.date && x.abs && txShare(x.t).mode !== 'none')     // someone else's money is not the user's anomaly
     .sort((a, b) => a.date.localeCompare(b.date))
 
   const groups = {}

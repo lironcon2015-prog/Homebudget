@@ -238,7 +238,7 @@ function _xlTransactionsSheet(d) {
         cat ? cat.name : NO_CATEGORY,
         txTypeLabel(t),
         t.amount,
-        isPLTransaction(t) && t.type !== 'transfer' ? t.amount : '',
+        isPLTransaction(t) && t.type !== 'transfer' ? mineAmount(t) : '',
       ]
     })
   const ws = _xl().utils.aoa_to_sheet([header, ...rows], { cellDates: true })
