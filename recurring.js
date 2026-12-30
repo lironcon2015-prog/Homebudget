@@ -514,11 +514,11 @@ function renderRecurring() {
   const hidden = getHiddenRecurring(), all = getAllRecurring().filter(r => r.smoothedMonthly)
   _recList = all
   if (!all.length) {
-    el.innerHTML = emptyStateHTML({
+    el.innerHTML = `<div class="card">${emptyStateHTML({
       icon: uiIcon('refresh', 30, 'var(--text-muted)'), title: 'עוד לא זוהו הוצאות והכנסות קבועות',
       text: 'אחרי שלוש עסקאות דומות מאותו ספק, במרווחים קבועים, תופיע כאן הצעה לאישור. אפשר גם לסמן עסקה כקבועה בחלון העריכה שלה.',
       actions: [{ label: 'לעסקאות', onclick: "navigate('transactions')", primary: true }],
-    })
+    })}</div>`
     return
   }
   const known = all.filter(r => r.approved), waiting = suggestedRecurring(), habits = all.filter(r => !r.approved && r.habit && !r.stopped && !hidden.has(r.key))
@@ -530,18 +530,19 @@ function renderRecurring() {
   const active = mine.filter(isActive), stopped = mine.filter(r => r.stopped && !hidden.has(r.key)), away = all.filter(r => hidden.has(r.key))
   const totals = recurringMonthlyTotals(), awayOpen = el.querySelector('.rc-away')?.open
   const sum = (label, value, cls) => `<div><span class="drill-stat-label">${label}</span><span class="drill-stat-val ${cls}">${value}</span></div>`
-  el.innerHTML = `
+  el.innerHTML = `<div class="card rc-layout">
     ${waiting.length ? `<div class="card rc-wait">
       <div class="card-title card-title-row"><span>${countOf(waiting.length, 'חיוב אחד מחכה לאישור', 'חיובים מחכים לאישור')}</span>
         ${waiting.length > 1 ? '<button type="button" class="btn-ghost btn-sm" onclick="approveAllRecurring()">אישור כולם</button>' : ''}</div>
       <p class="card-note">הם חוזרים בסכום ובמרווחים קבועים. רק מה שמאושר נספר בסכומים.</p>
       <div class="rc-list">${rows(waiting)}</div>
     </div>` : ''}
-    <div class="drill-stats rc-sums">
+    <aside class="side-panel" aria-label="סיכום לחודש"><div class="drill-stats rc-sums">
       ${sum('הוצאות בחודש', formatCurrency(-totals.expense), 'expense-color')}
       ${sum('הכנסות בחודש', formatCurrency(totals.income, { sign: true }), 'income-color')}
       ${sum('נשאר בחודש', formatCurrency(totals.net, { sign: true }), totals.net < 0 ? 'expense-color' : 'income-color')}
-    </div>
+    </div></aside>
+    <div class="rc-main">
     <div class="period-presets rc-tabs">${tabs.map(([tab, name]) =>
       `<button type="button" class="period-btn ${_recTab === tab ? 'active' : ''}" aria-pressed="${_recTab === tab}" onclick="setRecurringTab('${tab}')">${name} (${inTab(tab).filter(isActive).length})</button>`).join('')}</div>
     <div class="rc-list">${rows(active) || `<p class="empty-line">${_recTab === 'income' ? 'אין הכנסות קבועות שאושרו' : 'אין הוצאות קבועות שאושרו'}</p>`}</div>
@@ -550,7 +551,8 @@ function renderRecurring() {
       <div class="rc-list rc-dim">${rows(stopped)}</div>` : ''}
     ${away.length ? `<details class="cat-more rc-away" ${awayOpen ? 'open' : ''}><summary>מוסתרים (${away.length})</summary><div class="rc-list rc-dim">${rows(away)}</div></details>` : ''}
     ${habits.length ? `<details class="cat-more"><summary>הרגלים, לא נספרים כקבועות (${habits.length})</summary>
-      <p class="card-note">קניות שחוזרות, כמו סופר, דלק ובית קפה. אפשר לאשר גם אותן כחיוב קבוע.</p><div class="rc-list rc-dim">${rows(habits)}</div></details>` : ''}`
+      <p class="card-note">קניות שחוזרות, כמו סופר, דלק ובית קפה. אפשר לאשר גם אותן כחיוב קבוע.</p><div class="rc-list rc-dim">${rows(habits)}</div></details>` : ''}
+    </div></div>`
   if (IS_MOBILE_UI) el.querySelectorAll('.rc-row').forEach(row => UK_onSwipe(row, { onEnd: () => toggleRecurringHidden(all[row.dataset.i].key) }))
 }
 

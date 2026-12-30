@@ -457,8 +457,8 @@ function renderBudgetScreen() {
     </div>`
 
   const card = (label, actual, budget, isIncome) => `
-      <div class="budget-summary-card">
-        <div class="budget-label">${label}</div>
+      <div class="budget-summary-card budget-jump" onclick="budgetJump('${isIncome ? 'income' : 'expense'}')">
+        <div class="budget-label"><button type="button" class="row-open" data-key="jump|${isIncome ? 'income' : 'expense'}" title="מעבר לשורות של ה${label}">${label} ↓</button></div>
         <div class="budget-val"><span class="${isIncome ? 'income' : 'expense'}-color">${formatCurrency(actual)}</span>${budget > 0 ? ` מתוך ${formatCurrency(budget)}` : ''}</div>
         <div class="budget-sub">${budgetStatusText(actual, budget, isIncome)}</div>
       </div>`
@@ -484,15 +484,28 @@ function renderBudgetScreen() {
   const goesOn = source && source !== monthKey && hasBudget
     ? `<p class="gap-note">זה התקציב של ${_budgetFormatMonth(source)}, שממשיך.${isPast ? '' : ' סכום שמשנים כאן חל מהחודש הזה והלאה.'}</p>` : ''
   const actions = hasBudget ? `<div class="btn-row budget-actions">${filters}${edits}</div>${goesOn}`
-    : isPast ? `<p class="gap-note">לא הוגדר תקציב ל${monthName}.</p>`
-    : `<div class="card">
+    : isPast ? `<p class="gap-note">לא הוגדר תקציב ל${monthName}.</p>` : ''
+  const invite = hasBudget || isPast ? '' : `<div class="card">
         <p class="budget-invite"><strong>עוד לא הוגדר תקציב ל${monthName}.</strong> אפשר להתחיל מהצעה לפי שלושת החודשים האחרונים, או למלא סכומים בטבלה. התקציב ממשיך מחודש לחודש עד שמשנים אותו.</p>
         <div class="btn-row budget-actions">${edits}</div>
       </div>`
 
   keepFocus(container, () => {
-    container.innerHTML = monthNav + summary + _budgetGapNote(monthKey, expActual) + actions + _renderBudgetScreenTable(monthKey, isPast, hasBudget)
+    container.innerHTML = monthNav + `<div class="side-layout">
+      <aside class="side-panel" aria-label="סיכום החודש">${summary}${_budgetGapNote(monthKey, expActual)}${actions}</aside>
+      <div class="side-main">${invite}${_renderBudgetScreenTable(monthKey, isPast, hasBudget)}</div>
+    </div>`
   })
+}
+
+// From a total to the rows it is made of.
+function budgetJump(type) {
+  const el = document.getElementById(`budgetRows-${type}`)
+  if (!el) return
+  el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
+  el.focus({ preventScroll: true })
+  el.classList.add('is-target')
+  setTimeout(() => el.classList.remove('is-target'), 1600)
 }
 
 // Why this month's spending is not the dashboard's figure: purchases instead of
@@ -635,14 +648,14 @@ function _renderBudgetScreenTable(monthKey, readOnly, hasBudget) {
         ${empty.map(c => row(c, type)).join('')}
       </details>`)
   }
-  const section = (title, target, rows) => `
-    <div class="card">
+  const section = (type, title, target, rows) => `
+    <div class="card budget-rows" id="budgetRows-${type}" tabindex="-1">
       <div class="card-title">${title}</div>
       <div class="budget-screen-list-head"><span>קטגוריה</span><span>בפועל</span><span>${target}</span><span></span></div>
       <div class="budget-screen-table" onkeydown="_budgetEnterKey(event)">${rows}</div>
     </div>`
-  return section('הוצאות', 'תקציב', group('expense') + carriedOut + unforeseen + refundRow)
-    + section('הכנסות צפויות', 'יעד', group('income') + carriedIn + otherIncome)
+  return section('expense', 'הוצאות', 'תקציב', group('expense') + carriedOut + unforeseen + refundRow)
+    + section('income', 'הכנסות צפויות', 'יעד', group('income') + carriedIn + otherIncome)
 }
 
 // Click-through from budget category → transactions view, scoped to that

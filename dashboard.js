@@ -103,7 +103,10 @@ function dashHTML() {
   const all = getTransactions()
   if (!all.length) return `<div class="card">${dashEmptyHTML()}</div>`
   const s = _dashState(all)
-  return _dashNavHTML(s) + _dashNetHTML(s) + `<div class="dash-two">${_dashUnusualHTML(s)}${_dashBudgetHTML(s.month)}</div>` + _dashTodoHTML(s) + _dashBalancesHTML()
+  return _dashNavHTML(s) + `<div class="side-layout">
+    <div class="side-main">${_dashNetHTML(s)}<div class="dash-two">${_dashUnusualHTML(s)}${_dashBudgetHTML(s.month)}</div></div>
+    <aside class="side-panel" aria-label="מה דורש טיפול ויתרה">${_dashTodoHTML(s)}${_dashBalancesHTML()}</aside>
+  </div>`
 }
 
 // ----- 1. the balance -----

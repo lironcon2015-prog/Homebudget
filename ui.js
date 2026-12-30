@@ -649,6 +649,14 @@ document.fonts?.ready.then(() => {
   if (typeof Chart !== 'undefined') Object.values(Chart.instances).forEach(c => c.update('none'))
 })
 
+// ===== SIDE PANEL =====
+// A side panel stays in view. One taller than the window goes with the page
+// until its end shows, and stops there, with no scrolling of its own.
+window.addEventListener('scroll', () => {
+  for (const el of document.querySelectorAll('.screen.active :is(.side-panel, .tx-side)'))
+    if (el.offsetHeight) el.style.top = `${Math.min(24, window.innerHeight - el.offsetHeight - 24)}px`
+}, { passive: true })
+
 // ===== SPREADSHEET LIBRARIES =====
 // About 1.4 MB, needed only to open or write a spreadsheet, so they load on
 // first use. Two builds on purpose — docs/dev/reports.md.

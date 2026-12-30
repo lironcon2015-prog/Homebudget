@@ -186,13 +186,15 @@ function renderProperty() {
 
   // Hero cards first — the numbers are what the screen is for. The setup card
   // is a set-once form, so it sits folded near the bottom (above documents).
-  container.innerHTML = `
-    ${_propIsEmpty(t) ? _propEmptyCard() : _propSummaryCards(t) + _propPaymentsTable(t)}
-    ${_propIsEmpty(t) && !mort.count ? '' : _propMortgageCard(t, mort, p)}
+  const empty = _propIsEmpty(t)
+  const rest = `${empty && !mort.count ? '' : _propMortgageCard(t, mort, p)}
     ${_propExtraCostsCard(p, cats)}
     ${_propSetupCard(p, cats)}
-    ${_propDocsCard()}
-  `
+    ${_propDocsCard()}`
+  container.innerHTML = empty ? _propEmptyCard() + rest : `<div class="side-layout">
+    <aside class="side-panel" aria-label="סיכום הנכס">${_propSummaryCards(t)}</aside>
+    <div class="side-main">${_propPaymentsTable(t)}${rest}</div>
+  </div>`
   _syncPropDrawer()
 }
 

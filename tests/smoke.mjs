@@ -109,6 +109,32 @@ async function main() {
   const under = await page.evaluate(covered)
   check('desktop: no field text runs under its icon', under === '', under)
 
+  // In a wide window the totals stand beside the content and stay while it scrolls.
+  const size = page.viewportSize(), noPanel = []
+  for (const width of [1500, 1200]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const s of ['dashboard', 'import', 'analysis', 'budget']) {
+      const ok = await page.evaluate(([s, wide]) => {
+        navigate(s)
+        const el = [...document.querySelectorAll('.screen.active .side-panel')].find(x => x.offsetHeight)
+        const beside = !!el && getComputedStyle(el).position === 'sticky' && el.getBoundingClientRect().right < innerWidth / 2
+        return beside === wide && document.documentElement.scrollWidth <= innerWidth
+      }, [s, width >= 1360])
+      if (!ok) noPanel.push(s + width)
+    }
+  }
+  check('desktop: a side panel in a wide window only', !noPanel.length, noPanel.join())
+  await page.setViewportSize({ width: 1500, height: 500 })
+  const jump = await page.evaluate(async () => {
+    navigate('budget')
+    document.querySelector('[data-key="jump|income"]').click()
+    await new Promise(r => setTimeout(r, 900))
+    const top = id => Math.round(document.querySelector(id).getBoundingClientRect().top)
+    return [document.activeElement.id, top('#budgetRows-income') < 400, scrollY > 0]
+  })
+  check('budget: a total leads to its rows', jump.join() === 'budgetRows-income,true,true', jump.join())
+  await page.setViewportSize(size)
+
   check('desktop: all 8 screens render without pageerror', page._errors.length === 0, page._errors.join(' | '))
 
   // behavior snapshot vs baseline

@@ -13,7 +13,7 @@ function makeImport({ accounts = [], categories = [], transactions = [], templat
     document: {
       addEventListener: () => {}, querySelectorAll: () => [], querySelector: () => null,
       getElementById: id => {
-        if (!els.has(id)) els.set(id, { style: {}, textContent: '', innerHTML: '', value: '', disabled: false })
+        if (!els.has(id)) els.set(id, { style: {}, classList: { toggle() {} }, textContent: '', innerHTML: '', value: '', disabled: false })
         return els.get(id)
       },
     },

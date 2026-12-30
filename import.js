@@ -85,6 +85,8 @@ function _accountOptions(accounts, selectedId) {
 function _importShowStep(id) {
   ;['importStep1','importStep2','importStep3','importStep4','importStepError','importStepKnown','importStepAccount']
     .forEach(s => { const el = document.getElementById(s); if (el) el.style.display = s === id ? 'block' : 'none' })
+  // These two have a panel beside them, and their cards stand on their own.
+  document.getElementById('importCard')?.classList.toggle('is-split', id === 'importStep1' || id === 'importStep3')
 }
 
 function _importLoading(text) {

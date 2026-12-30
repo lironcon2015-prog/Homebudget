@@ -370,3 +370,12 @@ html.m-ui .m-topbar-actions .fb-label { display: none; }
    different mobile homes, so the entry point is hidden here entirely and
    navigate() sends any stray #invest link back to the dashboard. */
 html.m-ui .nav-link-desktop { display: none; }
+
+/* ===== Import: saving is always at hand while the rows are checked ===== */
+html.m-ui .imp-actions {
+  position: sticky; z-index: 5; bottom: calc(var(--m-bnav-h) + env(safe-area-inset-bottom, 0px));
+  flex-wrap: wrap; margin-inline: -.8rem; padding: .75rem .8rem 2.4rem;      /* the raised button of the bar stands in the bottom part */
+  background: var(--bg-surface); border-top: 1px solid var(--border);
+}
+html.m-ui .imp-actions .btn-primary { flex: 1; }
+html.m-ui .budget-rows { scroll-margin-top: 5rem; }

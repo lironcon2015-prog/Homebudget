@@ -46,7 +46,7 @@ function app({ accounts = [BANK, VISA, MAX], transactions = [], templates = [CAR
     document: {
       addEventListener: () => {}, querySelectorAll: () => [], querySelector: () => null,
       getElementById: id => {
-        if (!els.has(id)) els.set(id, { style: {}, textContent: '', innerHTML: '', value: '' })
+        if (!els.has(id)) els.set(id, { style: {}, classList: { toggle() {} }, textContent: '', innerHTML: '', value: '' })
         return els.get(id)
       },
     },

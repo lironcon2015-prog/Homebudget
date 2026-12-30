@@ -597,10 +597,9 @@ select option { background-color: var(--bg-elevated); color: var(--text-primary)
 .tx-side .tx-basis { margin: .75rem 0 0; }
 /* With room beside the list the totals stand there, and the list starts at once. */
 @media (min-width: 1360px) {
-  html:not(.m-ui) #screen-transactions { max-width: 1400px; }
   .tx-layout { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 1.25rem; align-items: start; }
   .tx-main { order: 1; margin: 0; }
-  .tx-side { order: 2; margin: 0; padding: 1.4rem 1.5rem; position: sticky; top: 1.5rem; max-height: calc(100vh - 3rem); overflow-y: auto; }
+  .tx-side { order: 2; margin: 0; padding: 1.4rem 1.5rem; position: sticky; top: 1.5rem; }
   .tx-summary, .tx-fixed { display: block; }
   .tx-count { display: block; font-size: .95rem; margin-bottom: .6rem; }
   .tx-sum { justify-content: space-between; padding: .45rem 0; }
@@ -613,6 +612,80 @@ select option { background-color: var(--bg-elevated); color: var(--text-primary)
   .tx-side .seg-control button { flex: 1; padding-inline: .4rem; }
   .tx-notes .gap-note { margin-top: .75rem; }
 }
+
+/* ===== SIDE PANEL: a screen's totals and actions beside its content =====
+   In a narrow window and on a phone the wrappers are not there at all
+   (display: contents), so the blocks stand in the order they are written. */
+.side-layout, .side-main, .side-panel { display: contents; }
+.side-panel > :empty { display: none; }
+.side-panel.import-status { display: block; }
+.imp-title { display: none; }
+.imp-review { display: flex; flex-direction: column; }
+.imp-review .imp-main { order: 1; }
+.imp-actions { order: 2; display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; justify-content: flex-end; }
+.imp-actions .error-msg { flex: 1 1 100%; }
+.imp-actions .error-msg:empty { display: none; }
+.budget-jump { cursor: pointer; }
+.budget-jump:hover .row-open { color: var(--accent); }
+.budget-rows { scroll-margin-top: 1.5rem; outline: 2px solid transparent; outline-offset: 3px; transition: outline-color .3s; }
+.budget-rows.is-target { outline-color: var(--accent); }
+@media (min-width: 1360px) {
+  html:not(.m-ui) .screen { max-width: 1400px; }
+  html:not(.m-ui) :is(.side-layout, .rc-layout, .is-split .imp-layout) { display: grid; grid-template-columns: minmax(0, 1fr) 310px; column-gap: 1.25rem; align-items: start; }
+  html:not(.m-ui) .side-main { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; order: 1; }
+  html:not(.m-ui) :is(.side-main, .side-panel) > * { margin-block: 0; min-width: 0; }
+  html:not(.m-ui) .side-panel {
+    display: flex; flex-direction: column; gap: 1rem; order: 2; min-width: 0; position: sticky; top: 1.5rem;
+    background: var(--bg-surface); border: var(--glass-border); border-radius: var(--radius-lg); padding: 1.4rem 1.5rem; box-shadow: var(--glass-shadow);
+  }
+  /* Tiles become lines of the panel. */
+  html:not(.m-ui) .side-panel :is(.bento-rail, .budget-summary-grid, .drill-stats, .prop-summary-grid) { display: flex; flex-flow: column; gap: 0; }
+  html:not(.m-ui) .side-panel :is(.bento-stat, .budget-summary-card, .drill-stats > div, .prop-summary-card) {
+    flex: none; max-width: none; background: none; border: 0; border-radius: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; padding: .8rem 0; transform: none;
+  }
+  html:not(.m-ui) .side-panel :is(.bento-stat, .budget-summary-card, .drill-stats > div, .prop-summary-card):not(:last-child) { border-bottom: 1px solid var(--border); }
+  html:not(.m-ui) .side-panel :is(.bento-rail, .budget-summary-grid, .drill-stats, .prop-summary-grid) > :first-child { padding-top: 0; }
+  html:not(.m-ui) .side-panel :is(.bento-rail, .budget-summary-grid, .drill-stats, .prop-summary-grid) > :last-child { padding-bottom: 0; }
+  /* a late payment is written last and stands first */
+  html:not(.m-ui) .side-panel .prop-summary-grid > .prop-late-card { border-bottom: 1px solid var(--border); padding: 0 0 .8rem; }
+  html:not(.m-ui) .side-panel .prop-summary-grid:has(> .prop-late-card) > :first-child { padding-top: .8rem; }
+  html:not(.m-ui) .side-panel .prop-summary-grid:has(> .prop-late-card) > :nth-last-child(2) { border-bottom: 0; padding-bottom: 0; }
+  html:not(.m-ui) .side-panel .btn-row { flex-direction: column; border-top: 1px solid var(--border); padding-top: 1rem; }
+  html:not(.m-ui) .side-panel .btn-row > * { width: 100%; justify-content: center; }
+  /* analysis: the figures come before the buttons */
+  #screen-analysis .side-panel #pnlStats { order: -1; }
+  /* dashboard: the card inside the panel is the panel */
+  html:not(.m-ui) .side-panel .dash-todo { background: none; border: 0; border-radius: 0; box-shadow: none; padding: 0; }
+  html:not(.m-ui) .side-panel .todo-row { flex-wrap: wrap; align-items: flex-start; }
+  html:not(.m-ui) .side-panel .todo-main { flex: 1 1 calc(100% - 3rem); }
+  html:not(.m-ui) .side-panel .todo-btns { flex: 1 1 100%; flex-wrap: wrap; padding-inline-start: 1.9rem; }
+  html:not(.m-ui) .side-panel .dash-more { border-top: 1px solid var(--border); padding-top: 1rem; }
+  /* recurring: what waits and the list are two cards beside the panel */
+  html:not(.m-ui) .rc-layout { background: none; border: 0; box-shadow: none; padding: 0; }
+  html:not(.m-ui) .rc-layout > :is(.rc-wait, .rc-main) { grid-column: 1; min-width: 0; }
+  html:not(.m-ui) .rc-layout > .rc-wait { margin: 0 0 1.25rem; }
+  html:not(.m-ui) .rc-layout > .side-panel { grid-column: 2; grid-row: 1 / span 2; }
+  html:not(.m-ui) :is(.rc-main, .is-split .imp-main) { background: var(--bg-surface); border: var(--glass-border); border-radius: var(--radius-lg); padding: 1.75rem 2rem; box-shadow: var(--glass-shadow); min-width: 0; }
+  /* import: choosing a file and checking it have a panel, the short steps do not */
+  html:not(.m-ui) .is-split { background: none; border: 0; box-shadow: none; padding: 0; }
+  html:not(.m-ui) .is-split .imp-main { order: 1; }
+  html:not(.m-ui) .is-split .imp-title { display: block; }
+  html:not(.m-ui) .side-panel.import-status { gap: 0; margin: 0; }
+  html:not(.m-ui) .side-panel.import-status:empty { display: none; }
+  html:not(.m-ui) .side-panel .import-status-row { grid-template-columns: auto minmax(0, 1fr); }
+  html:not(.m-ui) .side-panel .import-status-row > :nth-child(n+3) { grid-column: 2; color: var(--text-secondary); font-size: .8rem; }
+  html:not(.m-ui) .side-panel .import-account-banner:not(.import-account-banner-weak) { background: none; border: 0; padding: 0; }
+  html:not(.m-ui) .side-panel .import-account-banner { font-size: .85rem; }
+  html:not(.m-ui) .side-panel .import-account-banner select { width: 100%; min-width: 0; }
+  html:not(.m-ui) .side-panel .import-chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+  html:not(.m-ui) .side-panel .import-chip { padding: .5rem .6rem; min-width: 0; }
+  html:not(.m-ui) .side-panel .parse-summary { flex-direction: column; align-items: flex-start; gap: .45rem; background: none; padding: 0; margin: 0; }
+  html:not(.m-ui) .side-panel .imp-actions { flex-flow: column; gap: .5rem; border-top: 1px solid var(--border); padding-top: 1rem; }
+  html:not(.m-ui) .side-panel .imp-actions .error-msg { flex: none; }
+  html:not(.m-ui) .side-panel .imp-actions .btn-ghost { order: 1; }
+  html:not(.m-ui) .settings-panel { max-width: none; }
+}
+
 /* Just enough room: the filters give way so that they stay on one line. */
 @media (min-width: 1360px) and (max-width: 1600px) {
   .tx-main { padding-inline: 1.25rem; }

@@ -21,9 +21,9 @@
     } catch (e) {}
   })();
   </script>
-  <link rel="stylesheet" href="style.css?v=1.62.1">
-  <link rel="stylesheet" href="mobile.css?v=1.62.1">
-  <script src="mobile/mobile-detect.js?v=1.62.1"></script>
+  <link rel="stylesheet" href="style.css?v=1.63.0">
+  <link rel="stylesheet" href="mobile.css?v=1.63.0">
+  <script src="mobile/mobile-detect.js?v=1.63.0"></script>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
@@ -215,10 +215,12 @@
       <h1 class="page-title">ייבוא דוחות</h1>
       <span class="page-subtitle">מהבנק ומחברות האשראי</span>
     </div>
-    <div class="card">
+    <div class="card is-split" id="importCard">
       <div class="import-queue-bar" id="importQueueBar" style="display:none"></div>
 
       <div id="importStep1">
+        <div class="imp-layout">
+        <div class="imp-main">
         <button type="button" class="drop-zone card" id="dropZone" onclick="document.getElementById('fileInput').click()">
           <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           <span class="drop-title"><span class="for-mouse">גרירת דוחות לכאן, או לחיצה לבחירה</span><span class="for-touch">לחיצה לבחירת דוחות</span></span>
@@ -230,7 +232,9 @@
           <select id="importAccount"></select>
           <span class="form-hint">בדרך כלל אין צורך לבחור. החשבון מזוהה מתוך הדוח.</span>
         </div>
-        <div id="importStatus" class="import-status"></div>
+        </div>
+        <aside id="importStatus" class="side-panel import-status" aria-label="מה כבר יובא"></aside>
+        </div>
       </div>
 
       <div id="importStepKnown" style="display:none;text-align:center;padding:2.5rem">
@@ -259,17 +263,24 @@
       </div>
 
       <div id="importStep3" style="display:none">
-        <div id="importAccountBanner"></div>
-        <div class="import-chips" id="importChips"></div>
-        <div id="importParseSummary"></div>
-        <div style="overflow-x:auto">
-          <table class="data-table" id="importTable"></table>
-        </div>
-        <div id="importOrphans"></div>
-        <div class="error-msg" id="importSaveError"></div>
-        <div style="display:flex;gap:.75rem;margin-top:1rem;justify-content:flex-end">
-          <button class="btn-ghost" data-import-cancel onclick="skipImportFile()">ביטול</button>
-          <button class="btn-primary" id="importSaveBtn" onclick="saveImport()">שמירה</button>
+        <div class="imp-layout imp-review">
+          <aside class="side-panel" aria-label="הדוח הזה">
+            <h2 class="card-title imp-title">הדוח הזה</h2>
+            <div id="importAccountBanner"></div>
+            <div class="import-chips" id="importChips"></div>
+            <div id="importParseSummary"></div>
+            <div class="imp-actions">
+              <div class="error-msg" id="importSaveError"></div>
+              <button class="btn-ghost" data-import-cancel onclick="skipImportFile()">ביטול</button>
+              <button class="btn-primary" id="importSaveBtn" onclick="saveImport()">שמירה</button>
+            </div>
+          </aside>
+          <div class="imp-main">
+            <div style="overflow-x:auto">
+              <table class="data-table" id="importTable"></table>
+            </div>
+            <div id="importOrphans"></div>
+          </div>
         </div>
       </div>
 
@@ -302,6 +313,8 @@
       <div class="title-row"><h1 class="page-title">ניתוח</h1><span class="period-months"></span></div>
     </div>
     <div id="analysisPeriodSelector"></div>
+    <div class="side-layout">
+    <aside class="side-panel" aria-label="סיכום התקופה">
     <div class="btn-row">
       <button class="btn-ghost" onclick="openAnalysisExcludeModal()" title="להסתכל על התקופה בלי קטגוריות מסוימות, למשל חיסכון והשקעות">נטרול קטגוריות</button>
       <button class="btn-ghost" onclick="exportExcel()">ייצוא לאקסל</button>
@@ -309,6 +322,8 @@
     </div>
     <div id="analysisExcludeBanner"></div>
     <div class="bento-rail" id="pnlStats"></div>
+    </aside>
+    <div class="side-main">
 
     <div class="card">
       <div class="card-title">הוצאות לפי קטגוריה</div>
@@ -358,6 +373,8 @@
       </form>
       <p class="card-note">לכל שאלה נשלחים ל-Gemini רק הנתונים שהיא צריכה. שינוי שמוצע בתשובה נשמר רק אחרי אישור.</p>
     </div>
+    </div>
+    </div>
   </section>
 
   <!-- RECURRING -->
@@ -366,7 +383,7 @@
       <h1 class="page-title">קבועות</h1>
       <span class="page-subtitle">הוצאות והכנסות שחוזרות על עצמן</span>
     </div>
-    <div class="card" id="recurringList"></div>
+    <div id="recurringList"></div>
   </section>
 
   <!-- BUDGET -->
@@ -853,48 +870,48 @@
   <button onclick="applyUpdate()">עדכון עכשיו</button>
 </div>
 
-<script>const _v = '1.62.1';</script>
-<script src="app.js?v=1.62.1"></script>
-<script src="core.js?v=1.62.1"></script>
-<script src="txmatch.js?v=1.62.1"></script>
-<script src="source.js?v=1.62.1"></script>
-<script src="ui.js?v=1.62.1"></script>
-<script src="uikit.js?v=1.62.1"></script>
-<script src="icons.js?v=1.62.1"></script>
-<script src="templates.js?v=1.62.1"></script>
-<script src="autocat.js?v=1.62.1"></script>
-<script src="detect.js?v=1.62.1"></script>
-<script src="budget.js?v=1.62.1"></script>
-<script src="budgetGen.js?v=1.62.1"></script>
-<script src="outlook.js?v=1.62.1"></script>
-<script src="recurring.js?v=1.62.1"></script>
-<script src="dashboard.js?v=1.62.1"></script>
-<script src="transactions.js?v=1.62.1"></script>
-<script src="wizard.js?v=1.62.1"></script>
-<script src="import.js?v=1.62.1"></script>
-<script src="analysis.js?v=1.62.1"></script>
-<script src="settings.js?v=1.62.1"></script>
-<script src="merge.js?v=1.62.1"></script>
-<script src="drive.js?v=1.62.1"></script>
-<script src="backupLocal.js?v=1.62.1"></script>
-<script src="property.js?v=1.62.1"></script>
-<script src="propertyDocs.js?v=1.62.1"></script>
-<script src="invest.js?v=1.62.1"></script>
-<script src="reports.js?v=1.62.1"></script>
-<script src="feedback.js?v=1.62.1"></script>
-<script src="scrollMirror.js?v=1.62.1"></script>
-<script src="palette.js?v=1.62.1"></script>
-<script src="insights.js?v=1.62.1"></script>
-<script src="agent.js?v=1.62.1"></script>
-<script src="chat.js?v=1.62.1"></script>
-<script src="anomalies.js?v=1.62.1"></script>
+<script>const _v = '1.63.0';</script>
+<script src="app.js?v=1.63.0"></script>
+<script src="core.js?v=1.63.0"></script>
+<script src="txmatch.js?v=1.63.0"></script>
+<script src="source.js?v=1.63.0"></script>
+<script src="ui.js?v=1.63.0"></script>
+<script src="uikit.js?v=1.63.0"></script>
+<script src="icons.js?v=1.63.0"></script>
+<script src="templates.js?v=1.63.0"></script>
+<script src="autocat.js?v=1.63.0"></script>
+<script src="detect.js?v=1.63.0"></script>
+<script src="budget.js?v=1.63.0"></script>
+<script src="budgetGen.js?v=1.63.0"></script>
+<script src="outlook.js?v=1.63.0"></script>
+<script src="recurring.js?v=1.63.0"></script>
+<script src="dashboard.js?v=1.63.0"></script>
+<script src="transactions.js?v=1.63.0"></script>
+<script src="wizard.js?v=1.63.0"></script>
+<script src="import.js?v=1.63.0"></script>
+<script src="analysis.js?v=1.63.0"></script>
+<script src="settings.js?v=1.63.0"></script>
+<script src="merge.js?v=1.63.0"></script>
+<script src="drive.js?v=1.63.0"></script>
+<script src="backupLocal.js?v=1.63.0"></script>
+<script src="property.js?v=1.63.0"></script>
+<script src="propertyDocs.js?v=1.63.0"></script>
+<script src="invest.js?v=1.63.0"></script>
+<script src="reports.js?v=1.63.0"></script>
+<script src="feedback.js?v=1.63.0"></script>
+<script src="scrollMirror.js?v=1.63.0"></script>
+<script src="palette.js?v=1.63.0"></script>
+<script src="insights.js?v=1.63.0"></script>
+<script src="agent.js?v=1.63.0"></script>
+<script src="chat.js?v=1.63.0"></script>
+<script src="anomalies.js?v=1.63.0"></script>
 
 <!-- MOBILE LAYER (Dark Glass) — activates only on mobile via IS_MOBILE_UI / html.m-ui -->
-<script src="mobile/shell.js?v=1.62.1"></script>
-<script src="mobile/dashboard.js?v=1.62.1"></script>
-<script src="mobile/transactions.js?v=1.62.1"></script>
-<script src="mobile/analysis.js?v=1.62.1"></script>
-<script src="mobile/property.js?v=1.62.1"></script>
+<script src="mobile/shell.js?v=1.63.0"></script>
+<script src="mobile/dashboard.js?v=1.63.0"></script>
+<script src="mobile/transactions.js?v=1.63.0"></script>
+<script src="mobile/analysis.js?v=1.63.0"></script>
+<script src="mobile/property.js?v=1.63.0"></script>
 
 <!-- SERVICE WORKER REGISTRATION & UPDATE LOGIC -->
 <script>
