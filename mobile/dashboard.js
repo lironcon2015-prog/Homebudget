@@ -1,5 +1,5 @@
 // ===== MOBILE DASHBOARD =====
-// The phone's bar over the same three cards as on the computer (dashHTML).
+// The phone's bar over the same cards as on the computer (dashHTML).
 function M_renderDashboard() {
   const last = lastImportInfo(getTransactions())
   document.getElementById('screen-dashboard').innerHTML = `

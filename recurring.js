@@ -534,7 +534,7 @@ function renderRecurring() {
     ${waiting.length ? `<div class="card rc-wait">
       <div class="card-title card-title-row"><span>${countOf(waiting.length, 'חיוב אחד מחכה לאישור', 'חיובים מחכים לאישור')}</span>
         ${waiting.length > 1 ? '<button type="button" class="btn-ghost btn-sm" onclick="approveAllRecurring()">אישור כולם</button>' : ''}</div>
-      <p class="card-note">הם חוזרים בסכום ובמרווחים קבועים. רק מה שמאושר נספר בסכומים, בתקציב ובצפי.</p>
+      <p class="card-note">הם חוזרים בסכום ובמרווחים קבועים. רק מה שמאושר נספר בסכומים.</p>
       <div class="rc-list">${rows(waiting)}</div>
     </div>` : ''}
     <div class="drill-stats rc-sums">

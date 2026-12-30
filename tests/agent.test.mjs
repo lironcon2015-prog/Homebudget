@@ -90,6 +90,7 @@ test('the same bank text for a card with statements: asked first, and that card 
     c.choiceDialog = async () => { asked++; return answer }
     await c.markNoStatements(c.getTransactions().find(t => t.amount === -400).id)
     deepEq([asked, cardsAsked(c), total(c, '2026-12')], [1, open, answer ? sum : total(c, '2026-12')], String(answer))
+    deepEq([c.getTransactions().filter(t => t.ccNoStatement).length, c.getNoStatementCards().length], [answer === 'one' ? 1 : 0, answer === 'shared' ? 1 : 0])
     assert.equal(c.spentAmount(c.getTransactions().find(t => t.vendor[0] === 'מ' && t.amount === -1000)), 0, 'its purchases explain it')
   }
 })
@@ -106,4 +107,9 @@ test('four digits tell two cards apart, and a link by hand wins over the rule', 
   deepEq(c.unlinkedCardPayments().map(t => t.vendor), ['ויזה 5678'])
   const t = c.getTransactions().find(x => x.vendor === 'ויזה 1234')
   assert.equal(c.ccLumpTargetForTx({ ...t, ccPaymentForAccountId: 'a' }), 'a')
+})
+
+test('a proposal is text: the amount is not markup', () => {
+  const c = app([buy('a', 900), lump('מקס ביזנס', '12', 400)])
+  assert.doesNotMatch(c.agentRowsHTML(), /&lt;/)
 })

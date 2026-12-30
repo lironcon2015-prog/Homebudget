@@ -1,7 +1,8 @@
 // ===== OUTLOOK =====
 // Where the month is heading: the money expected in the bank at its end, and whether
 // spending at this rate goes over the budget. Two separate answers, never one sum:
-// the first is about the bank, the second about purchases. Read only.
+// the first is about the bank, the second about purchases. Read only. Only the chat
+// asks, when it is asked: no screen shows a forecast (docs/dev/calculations.md).
 
 const OUTLOOK_MAX_GAP = 45        // days without bank data after which nothing is foretold
 const OUTLOOK_GRACE = 7           // a charge this late, in an account known since, is not on its way

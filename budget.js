@@ -396,13 +396,6 @@ function budgetStatusText(actual, budget, isIncome) {
   return left > 0 ? `נותרו ${formatCurrency(left)}` : `חריגה של ${formatCurrency(-left)}`
 }
 
-// Where the month's spending is heading, from budgetOutlook().
-function budgetPaceText(o) {
-  const over = Math.round(o.over)
-  return `לפי הקצב עד עכשיו, החודש ייגמר בהוצאות של ${formatCurrency(Math.round(o.expected), { whole: true })}: ${over > 0
-    ? `<b class="expense-color">${formatCurrency(over, { whole: true })} מעל התקציב</b>` : `${formatCurrency(-over, { whole: true })} מתחת לתקציב`}.`
-}
-
 // ===== BUDGET SCREEN (top-level) =====
 let _budgetScreenMonth = null
 
@@ -461,8 +454,6 @@ function renderBudgetScreen() {
         <div class="budget-val"><span class="${isIncome ? 'income' : 'expense'}-color">${formatCurrency(actual)}</span>${budget > 0 ? ` מתוך ${formatCurrency(budget)}` : ''}</div>
         <div class="budget-sub">${budgetStatusText(actual, budget, isIncome)}</div>
       </div>`
-  const pace = monthKey === currentKey ? budgetOutlook(monthKey) : null
-  const paceNote = !pace ? '' : `<p class="gap-note">${budgetPaceText(pace)}</p>`
   const summary = `
     <div class="budget-summary-grid">
       ${card('הוצאות', expActual, expBudget, false)}
@@ -491,7 +482,7 @@ function renderBudgetScreen() {
       </div>`
 
   keepFocus(container, () => {
-    container.innerHTML = monthNav + summary + paceNote + _budgetGapNote(monthKey, expActual) + actions + _renderBudgetScreenTable(monthKey, isPast, hasBudget)
+    container.innerHTML = monthNav + summary + _budgetGapNote(monthKey, expActual) + actions + _renderBudgetScreenTable(monthKey, isPast, hasBudget)
   })
 }
 

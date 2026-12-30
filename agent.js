@@ -15,7 +15,22 @@ function agentProposals() {
 }
 
 const _agentVendor = t => resolveVendor(t.vendor, t.amount, getTxAliasDay(t)) || t.vendor || '—'
-const _whole = n => formatCurrency(n, { whole: true })
+const _whole = n => formatCurrencyPlain(n, { whole: true })     // a detail is text
+
+// ----- a statement that is not here -----
+// The balance of the month is right without it, since the bill left the bank. What it
+// was spent on is not known.
+function missingStatements(month, isFull) {
+  if (!isFull) return []
+  const detail = ccDetailByBill(), dismissed = getAgentDismissed(), recent = [1, 2, 3].map(n => shiftMonth(month, -n))
+  const paid = getTransactions().filter(t => t.date && Math.abs(_daysBetween(t.date, `${month}-15`)) <= 25 && ccLumpTargetForTx(t))
+  return getAccounts().filter(a => a.type === 'credit_card' && !detail.has(`${a.id}|${month}`) && recent.some(m => detail.has(`${a.id}|${m}`))
+    && paid.some(t => _ccLumpBillMonth(t, a.id) === month && (ccLumpTargetForTx(t) === a.id || ccLumpNeedsLink(t, detail))))
+    .map(a => ({
+      key: `statement:${a.id}|${month}`, icon: 'file', title: `חסר הדוח של «${a.name}» ל${_budgetFormatMonth(month)}`,
+      detail: 'המאזן נכון גם בלעדיו. חסר הפירוט לפי קטגוריה', yes: { label: 'ייבוא', run: () => navigate('import') },
+    })).filter(p => !dismissed.has(p.key))
+}
 
 // ----- a card payment without its card -----
 function unlinkedCardPayments() {
@@ -45,7 +60,7 @@ function _agentCards() {
     const none = { label: 'אין דוחות לכרטיס הזה', run: () => markNoStatements(t.id) }
     const named = cards.map(id => `«${names.get(id)}»`).join(' ו')
     return {
-      key: `card:${t.id}`, icon: 'card', yes: cards.length ? { label: 'קישור', run: () => linkPaymentToCards(t.id, cards) } : none, more: pick, ...(cards.length ? { also: none } : {}),
+      key: `card:${t.id}`, icon: 'card', covers: t.categoryId ? [] : [t.id], yes: cards.length ? { label: 'קישור', run: () => linkPaymentToCards(t.id, cards) } : none, more: pick, ...(cards.length ? { also: none } : {}),
       title: cards.length > 1 ? `התשלום הזה הוא של הכרטיסים ${named}?` : cards.length ? `התשלום הזה הוא של ${named}?` : 'של איזה כרטיס התשלום הזה?',
       detail: `${_agentVendor(t)} · ${formatDate(t.date)} · ${_whole(Math.abs(t.amount))}`,
     }
@@ -86,7 +101,7 @@ async function markNoStatements(txId) {
   if (!scope) return
   const before = unlinkedCardPayments().length
   const undo = undoable(['finTransactions', 'finNoStatementCards'], () => {
-    if (scope !== 'all') DB.set('finTransactions', getTransactions().map(x => x.id === txId ? { ...x, ccNoStatement: true } : x))
+    if (scope === 'one') DB.set('finTransactions', getTransactions().map(x => x.id === txId ? { ...x, ccNoStatement: true } : x))
     if (scope !== 'one') DB.set('finNoStatementCards', [...getNoStatementCards().filter(r => r.key !== key), { id: genId(), key, vendor: t.vendor, shared: scope === 'shared' }])
     invalidateAllCaches()
   })
@@ -147,6 +162,7 @@ function _agentDo(keys, change, done) {
   refreshScreen()
 }
 
+const AGENT_ROWS = 4             // the rest wait under one line
 let _agentShown = []         // keys hold vendor names, so the buttons get an index
 function agentRun(i, which) {
   const p = _agentShown[i]
@@ -159,7 +175,7 @@ function agentDismiss(i) {
 
 function agentRowsHTML(list = agentProposals()) {
   _agentShown = list
-  return list.map((p, i) => `<div class="todo-row">
+  const rows = list.map((p, i) => `<div class="todo-row">
     <span class="todo-ic">${uiIcon(p.icon, 18)}</span>
     <div class="todo-main"><strong>${escHtml(p.title)}</strong><span>${moneyHTML(p.detail)}</span></div>
     <div class="todo-btns">
@@ -168,7 +184,9 @@ function agentRowsHTML(list = agentProposals()) {
       ${p.also ? `<button type="button" class="btn-ghost btn-sm" onclick="agentRun(${i},'also')">${p.also.label}</button>` : ''}
       <button type="button" class="todo-no" aria-label="הסרת ההצעה: ${escAttr(p.title)}" title="להסיר את ההצעה" onclick="agentDismiss(${i})">✕</button>
     </div>
-  </div>`).join('')
+  </div>`)
+  if (rows.length <= AGENT_ROWS + 1) return rows.join('')
+  return rows.slice(0, AGENT_ROWS).join('') + `<details class="cat-more" id="agentMore" ${document.getElementById('agentMore')?.open ? 'open' : ''}><summary>עוד ${rows.length - AGENT_ROWS} הצעות</summary>${rows.slice(AGENT_ROWS).join('')}</details>`
 }
 
 // ===== CATEGORIES FROM AI, WAITING FOR APPROVAL =====
