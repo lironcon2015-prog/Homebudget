@@ -99,6 +99,16 @@ async function main() {
     await page.evaluate(scr => navigate(scr), s)
     await page.waitForTimeout(250)
   }
+  // A field with an icon inside it keeps the icon's room clear of the text.
+  const covered = () => [['.filters-bar .search-wrap', 'search-icon', ''], ['.budget-input-wrap', 'budget-currency', 'budget-input']].filter(([wrap, icon, cls]) => {
+    const host = document.querySelector(wrap) || document.body.appendChild(Object.assign(document.createElement('div'), { className: wrap.slice(1), innerHTML: `<span class="${icon}">₪</span><input class="${cls}">` }))
+    const input = host.querySelector('input'), room = input.getBoundingClientRect().right - parseFloat(getComputedStyle(input).paddingRight)
+    return host.querySelector('.' + icon).getBoundingClientRect().left < room - 1
+  }).map(x => x[1]).join()
+  await page.evaluate(() => navigate('transactions'))
+  const under = await page.evaluate(covered)
+  check('desktop: no field text runs under its icon', under === '', under)
+
   check('desktop: all 8 screens render without pageerror', page._errors.length === 0, page._errors.join(' | '))
 
   // behavior snapshot vs baseline

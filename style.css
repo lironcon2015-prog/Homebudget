@@ -531,7 +531,9 @@ html:not(.m-ui) .stack .period-selector, .stack-inner > .gap-note { margin-block
 .btn-danger:hover { background: var(--expense-solid); color: #fff; }
 
 /* ===== INPUTS ===== */
-input:not([type=color]):not([type=checkbox]):not([type=radio]), select, textarea {
+/* :where() keeps the exceptions out of the rule's weight. Without it this rule beats
+   any class, and the room a field leaves for its icon is lost under the text. */
+input:where(:not([type=color], [type=checkbox], [type=radio])), select, textarea {
   font-family: 'Heebo', sans-serif; background-color: var(--bg-input); border: 1px solid var(--border-bright);
   border-radius: var(--radius); color: var(--text-primary); padding: .6rem .9rem; font-size: .875rem;
   width: 100%; direction: rtl; transition: border-color .2s;
@@ -1354,9 +1356,9 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
   input:not([type=color]):not([type=checkbox]):not([type=radio]),
   select, textarea {
     font-size: 16px;
-    padding: .7rem .85rem;
     min-height: 44px;
   }
+  input:where(:not([type=color], [type=checkbox], [type=radio])), select, textarea { padding: .7rem .85rem; }
   input[type=date], input[type=time] { min-height: 44px; }
   .form-label { font-size: .82rem; margin-bottom: .3rem; }
 
