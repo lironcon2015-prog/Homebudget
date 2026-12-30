@@ -594,6 +594,7 @@ const BACKUP_FIELDS = [
   ['feedback',                 'finFeedback',                  []],
   ['reconciliation',           'finReconciliation',            {}],
   ['sourceDocs',               'finSourceDocs',                []],
+  ['noStatementCards',         'finNoStatementCards',          []],
   ['agentDismissed',           'finAgentDismissed',            []],
   ['anomVendorMutes',          'finAnomVendorMutes',           {}],
   ['dismissedAnomalies',       'finDismissedAnomalies',        []],
@@ -817,7 +818,7 @@ function openEditModal(id) {
     </div>
     ${ccAccs.length === 0 ? '' : `<div class="modal-row" id="editCcLinkRow" style="display:${showCcLink}">
       <label class="form-label" for="editCcLink">תשלום מרוכז לכרטיס</label>
-      <select id="editCcLink"><option value="">— לא מקושר —</option>${ccOptions}</select>
+      <select id="editCcLink"><option value="">— לא מקושר —</option><option value="${CC_NO_STATEMENT}" ${noStatementRule(tx) ? 'selected' : ''}>כרטיס שאין לו דוחות</option>${ccOptions}</select>
       ${hint('בפירוט הקטגוריות ובתקציב נספרות הקניות שבכרטיס, ומהתשלום הזה רק מה שהן לא מסבירות. כך אותו כסף לא נספר פעמיים.')}
     </div>`}
     ${_editIsNew ? '' : `<div class="modal-row" id="editShareRow" style="display:${type === 'transfer' ? 'none' : ''}">
@@ -1045,11 +1046,12 @@ function selectRefundExpense(txId) {
 // The aggregate-CC link survives an edit: only an expense can carry it, and
 // only the picker changes it. `fallback` keeps the stored link when the form
 // didn't render the picker at all (no CC accounts defined).
+const CC_NO_STATEMENT = '-'      // in the picker only, never stored as an account
 function _editCcLinkValue(newType, fallback) {
   if (newType !== 'expense') return undefined
   const el = document.getElementById('editCcLink')
   if (!el) return fallback || undefined
-  return el.value || undefined
+  return el.value === CC_NO_STATEMENT ? undefined : el.value || undefined
 }
 function closeEditModal() { document.getElementById('editModal').classList.remove('open'); _editId = null; _editIsNew = false }
 function saveEditModal() {
@@ -1085,6 +1087,7 @@ function saveEditModal() {
       notes: document.getElementById('editNotes').value,
       transferAccountId: newType === 'transfer' ? destId : undefined,
       ccPaymentForAccountId: _editCcLinkValue(newType),
+      ccNoStatement: (newType === 'expense' && document.getElementById('editCcLink')?.value === CC_NO_STATEMENT) || undefined,
       createdAt: Date.now(),
     }
     if (fresh.categoryId) fresh.categorySource = 'manual'
@@ -1130,6 +1133,8 @@ function saveEditModal() {
       // An explicit change through the picker is the user's decision: mark it
       // so the auto-linker never silently overwrites it later.
       if (_ccNext !== _ccPrev && document.getElementById('editCcLink')) { txs[idx].ccLinkManual = true; cardChosen = !!_ccNext }
+      const picked = document.getElementById('editCcLink')?.value === CC_NO_STATEMENT
+      if (newType === 'expense' && picked !== !!noStatementRule(txs[idx])) txs[idx].ccNoStatement = picked || undefined
       txs[idx].ccPaymentForAccountId = _ccNext
     }
   }

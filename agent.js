@@ -5,11 +5,10 @@
 // docs/dev/agent.md
 
 const AGENT_TAKEN_OUT = 3        // times by hand before "always?" is asked
-const AGENT_CARD_GAP = 0.1       // how far a set of bills may be from the payment it explains
 
 function getAgentDismissed() { return new Set(DB.get('finAgentDismissed', [])) }
 
-// { key, icon, title, detail, yes: { label, run }, more?: { label, run }, covers?: [ids without a category] }
+// { key, icon, title, detail, yes: { label, run }, more?: { label, run }, also?: { label, run }, covers?: [ids without a category] }
 function agentProposals() {
   const dismissed = getAgentDismissed()
   return [..._agentCards(), ..._agentNotMine(), ..._agentKnownCategories(), ..._agentAiCategories()].filter(p => !dismissed.has(p.key))
@@ -34,7 +33,7 @@ function guessPaymentCards(t, detail = ccDetailByBill()) {
   let best = null
   for (let bits = 1; bits < 1 << open.length; bits++) {
     const set = open.filter((_, i) => bits >> i & 1), gap = Math.abs(set.reduce((s, c) => s + c.sum, 0) - due)
-    if (gap <= due * AGENT_CARD_GAP && (!best || gap < best.gap)) best = { gap, ids: set.map(c => c.id) }
+    if (gap <= due * CC_NEAR_GAP && (!best || gap < best.gap)) best = { gap, ids: set.map(c => c.id) }
   }
   return best ? best.ids : []
 }
@@ -43,9 +42,10 @@ function _agentCards() {
   const names = new Map(getAccounts().map(a => [a.id, a.name]))
   return unlinkedCardPayments().map(t => {
     const cards = guessPaymentCards(t), pick = { label: 'בחירת כרטיס', run: () => openEditModal(t.id) }
+    const none = { label: 'אין דוחות לכרטיס הזה', run: () => markNoStatements(t.id) }
     const named = cards.map(id => `«${names.get(id)}»`).join(' ו')
     return {
-      key: `card:${t.id}`, icon: 'card', yes: cards.length ? { label: 'קישור', run: () => linkPaymentToCards(t.id, cards) } : pick, ...(cards.length ? { more: pick } : {}),
+      key: `card:${t.id}`, icon: 'card', yes: cards.length ? { label: 'קישור', run: () => linkPaymentToCards(t.id, cards) } : none, more: pick, ...(cards.length ? { also: none } : {}),
       title: cards.length > 1 ? `התשלום הזה הוא של הכרטיסים ${named}?` : cards.length ? `התשלום הזה הוא של ${named}?` : 'של איזה כרטיס התשלום הזה?',
       detail: `${_agentVendor(t)} · ${formatDate(t.date)} · ${_whole(Math.abs(t.amount))}`,
     }
@@ -61,8 +61,38 @@ function linkPaymentToCards(txId, cards) {
     t.ccPaymentForAccountId = cards[0]
     t.ccLinkManual = true
     if (cards.length > 1) t.ccPaymentCards = cards
+    delete t.ccNoStatement
     DB.set('finTransactions', all)
   }, 'התשלום קושר לכרטיס')
+}
+
+// The statements of this card are never imported: every payment written like this
+// one, past and future, is an ordinary expense. When the bank writes the payments of
+// a card with statements the same way, the user says which ones are meant.
+async function markNoStatements(txId) {
+  const t = getTransactions().find(x => x.id === txId)
+  if (!t) return
+  const detail = ccDetailByBill(), key = ccPaymentTextKey(t)
+  const ofCard = x => x.ccPaymentForAccountId || (ccLumpNeedsLink(x, detail) ? guessPaymentCards(x, detail).length : detail.settled?.get(x.id)?.paid)
+  const alike = key ? getTransactions().filter(x => x.id !== txId && x.amount < 0 && x.type !== 'transfer' && ccPaymentTextKey(x) === key) : []
+  let scope = key ? 'all' : 'one'
+  if (alike.some(ofCard)) scope = await choiceDialog('חלק מהתשלומים שכתובים כך שייכים לכרטיס שיש לו דוחות.', {
+    title: _agentVendor(t), icon: uiIcon('card', 24),
+    choices: [
+      { value: 'shared', label: 'כל מה שלא מתאים לדוח', hint: 'תשלום שהסכום שלו קרוב לדוח שיובא יישאר של הכרטיס ההוא' },
+      { value: 'one', label: 'רק התשלום הזה', hint: `${formatDate(t.date)} · ${formatCurrencyPlain(Math.abs(t.amount))}` },
+    ],
+  })
+  if (!scope) return
+  const before = unlinkedCardPayments().length
+  const undo = undoable(['finTransactions', 'finNoStatementCards'], () => {
+    if (scope !== 'all') DB.set('finTransactions', getTransactions().map(x => x.id === txId ? { ...x, ccNoStatement: true } : x))
+    if (scope !== 'one') DB.set('finNoStatementCards', [...getNoStatementCards().filter(r => r.key !== key), { id: genId(), key, vendor: t.vendor, shared: scope === 'shared' }])
+    invalidateAllCaches()
+  })
+  const n = before - unlinkedCardPayments().length
+  toast(`${countOf(n, 'תשלום אחד נספר', 'תשלומים נספרים')} מעכשיו כעסקה רגילה${scope === 'one' ? '' : ', וכך גם הבאים'}`, { type: 'success', action: { label: 'בטל', onClick: undo } })
+  refreshScreen()
 }
 
 // ----- a vendor the user keeps taking out of the budget -----
@@ -135,6 +165,7 @@ function agentRowsHTML(list = agentProposals()) {
     <div class="todo-btns">
       <button type="button" class="btn-primary btn-sm" onclick="agentRun(${i},'yes')">${p.yes.label}</button>
       ${p.more ? `<button type="button" class="btn-ghost btn-sm" onclick="agentRun(${i},'more')">${p.more.label}</button>` : ''}
+      ${p.also ? `<button type="button" class="btn-ghost btn-sm" onclick="agentRun(${i},'also')">${p.also.label}</button>` : ''}
       <button type="button" class="todo-no" aria-label="הסרת ההצעה: ${escAttr(p.title)}" title="להסיר את ההצעה" onclick="agentDismiss(${i})">✕</button>
     </div>
   </div>`).join('')

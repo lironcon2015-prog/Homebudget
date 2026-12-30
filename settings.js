@@ -74,6 +74,21 @@ function renderAccountList() {
     end: PL_ACCOUNT_TYPES.has(a.type) ? formatCurrency(getAccountBalance(a.id)) : '',
     open: `openAccountForm('${a.id}')`,
   })).join(''), 'עוד אין חשבונות.')
+  const none = getNoStatementCards()
+  document.getElementById('noStatementCard').hidden = !none.length
+  _fillList('noStatementList', none.map((r, i) => _setRow({
+    name: escHtml(r.vendor), sub: r.shared ? 'חוץ מתשלום שהסכום שלו קרוב לדוח שיובא' : 'כל תשלום שכתוב כך בבנק',
+    action: `<button type="button" class="btn-ghost btn-sm" aria-label="הסרה: ${escAttr(r.vendor)}" onclick="removeNoStatementCard(${i})">הסרה</button>`,
+  })).join(''))
+}
+
+function removeNoStatementCard(i) {
+  const undo = undoable(['finNoStatementCards'], () => {
+    DB.set('finNoStatementCards', getNoStatementCards().filter((_, n) => n !== i))
+    invalidateAllCaches()
+  })
+  renderSettings()
+  toast('התשלומים האלה יחכו שוב לשיוך לכרטיס', { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
 // The type is asked only once: changing it later would move years of

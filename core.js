@@ -357,6 +357,30 @@ function ccResolveCardFromText(text, det) {
   return most && shared.filter(n => n === most).length === 1 ? det.ccAccPatterns[shared.indexOf(most)].id : _CC_LUMP_ANY
 }
 
+// ----- cards whose statements are never imported -----
+// { id, key, vendor, shared }: a payment written this way is an ordinary expense.
+// `shared` — the bank writes the payments of a card with statements the same way, so
+// a payment whose amount is close to a bill is still that card's.
+let _noStatementMemo = null, _noStatementRev = null
+function getNoStatementCards() { return DB.get('finNoStatementCards', []) }
+// The bank's text without its dates and reference numbers. Four digits stay: they
+// tell one card from another.
+function ccPaymentTextKey(t) {
+  return String(t.vendor || '').toLowerCase().replace(/\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?/g, ' ').replace(/\d+/g, d => d.length === 4 ? d : ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim()
+}
+// The rule of a payment nobody tied to a card: { shared }, or null.
+function noStatementRule(t) {
+  if (t.ccPaymentForAccountId || t.amount >= 0) return null
+  if (t.ccNoStatement) return { shared: false }
+  const rev = typeof DB.rev === 'function' ? DB.rev('finNoStatementCards') : null
+  if (rev === null || !_noStatementMemo || _noStatementRev !== rev) {
+    _noStatementMemo = new Map(getNoStatementCards().map(r => [r.key, r]))
+    _noStatementRev = rev
+  }
+  return _noStatementMemo.size ? _noStatementMemo.get(ccPaymentTextKey(t)) || null : null
+}
+
 function ccLumpTargetForTx(t) {
   if (t.ccPaymentForAccountId) return t.ccPaymentForAccountId
   if (t.amount >= 0) return null
@@ -367,6 +391,8 @@ function ccLumpTargetForTx(t) {
   if (info && info.type !== 'checking' && info.type !== 'cash') return null
   const text = ((t.vendor || '') + ' ' + (t.description || '')).toLowerCase()
   if (!text.trim()) return null
+  const none = noStatementRule(t)
+  if (none && !none.shared) return null
   return ccResolveCardFromText(text, det)
 }
 
@@ -383,7 +409,7 @@ function ccLumpTargetForTx(t) {
 let _ccDetailCache = null
 let _ccDetailCacheRev = null
 function ccDetailByBill() {
-  const rev = (typeof DB.rev === 'function') ? ['finTransactions', 'finAccounts', 'finShareRules', 'finVendorAliases'].map(k => DB.rev(k)).join(':') : null
+  const rev = (typeof DB.rev === 'function') ? ['finTransactions', 'finAccounts', 'finShareRules', 'finVendorAliases', 'finNoStatementCards'].map(k => DB.rev(k)).join(':') : null
   if (rev !== null && _ccDetailCache && _ccDetailCacheRev === rev) return _ccDetailCache
   const cards = new Set(getAccounts().filter(a => a.type === 'credit_card').map(a => a.id))
   const out = new Map()
@@ -429,6 +455,7 @@ function _ccLumpBillMonth(t, cardId) {
 // A payment that names no single card is matched by its amount: the one set of
 // bills that adds up to it. That also covers one debit for several cards.
 const CC_FEE_TOLERANCE = 20      // a card fee the statement does not list
+const CC_NEAR_GAP = 0.1          // how far a set of bills may be from the payment it explains
 function _settleCcLumps(lumps, detail) {
   const left = new Map(detail), out = new Map(), det = _getCcLumpDetect()
   const key = (t, card) => card + '|' + _ccLumpBillMonth(t, card)
@@ -443,16 +470,17 @@ function _settleCcLumps(lumps, detail) {
       s.others += Math.min(used, Math.max(0, (detail.others?.get(k) || 0) * used / detail.get(k)))
     }
   }
-  // The only set of whole bills that adds up to what is left of the payment.
-  const matching = (t, slack, cards) => {
+  // The sets of whole bills that add up to what is left of the payment.
+  const sets = (t, slack, cards) => {
     const due = out.get(t).counted
     const open = cards.filter(a => (left.get(key(t, a.id)) || 0) > 0).slice(0, 10), hits = []
     for (let bits = 1; bits < 1 << open.length; bits++) {
       const set = open.filter((_, i) => bits >> i & 1)
       if (Math.abs(set.reduce((s, a) => s + left.get(key(t, a.id)), 0) - due) <= slack) hits.push(set.map(a => a.id))
     }
-    return hits.length === 1 ? hits[0] : null
+    return hits
   }
+  const matching = (t, slack, cards) => { const hits = sets(t, slack, cards); return hits.length === 1 ? hits[0] : null }
   const target = new Map(lumps.map(t => [t, ccLumpTargetForTx(t)]))
   const known = lumps.filter(t => target.get(t) !== _CC_LUMP_ANY), loose = lumps.filter(t => target.get(t) === _CC_LUMP_ANY)
   lumps.forEach(t => out.set(t, { counted: Math.abs(t.amount), paid: 0, others: 0, open: target.get(t) === _CC_LUMP_ANY }))
@@ -474,6 +502,11 @@ function _settleCcLumps(lumps, detail) {
       const s = out.get(t), cards = s.open ? matching(t, slack, all ? det.ccAccPatterns : maybe(t)) : null
       if (cards) { take(t, cards); s.open = false }
     }
+  }
+  // Of a card without statements, unless some bill comes close to it.
+  for (const t of loose) {
+    const s = out.get(t)
+    if (s.open && noStatementRule(t) && !sets(t, s.counted * CC_NEAR_GAP, maybe(t)).length) s.open = false
   }
   // Still not known. The purchases no payment claimed are probably its own.
   loose.forEach(t => { if (out.get(t).open) take(t, maybe(t).map(a => a.id)) })
@@ -1258,6 +1291,7 @@ function autoLinkTransfersByPattern() {
     if (t.amount >= 0) return
     if (t.ccPaymentForAccountId || t.transferAccountId) return
     if (t.ccLinkManual) return   // the user decided this row's link by hand
+    if (noStatementRule(t)?.shared === false) return
     // Cards first, through the same ladder the lump detector uses — so a card
     // identified by its learned digits or its own name links without the user
     // ever typing a pattern. _CC_LUMP_ANY is not a card and is never stored.
@@ -1302,7 +1336,7 @@ function importedTxType(t, account) {
   if (!account || !PL_ACCOUNT_TYPES.has(account.type)) return t.type
   const cardNamed = CC_KEYWORDS.some(k => ccBrandInText(text, k.toLowerCase()))
   if (t.type === 'transfer' && t.amount < 0) {
-    return cardNamed || ccLumpTargetForTx({ ...t, accountId: account.id, type: 'expense' }) ? 'expense' : 'transfer'
+    return cardNamed || noStatementRule(t) || ccLumpTargetForTx({ ...t, accountId: account.id, type: 'expense' }) ? 'expense' : 'transfer'
   }
   if (t.type === 'income' && t.amount > 0 && (_BANK_CREDIT.test(text) || (cardNamed && text.includes('זיכוי')))) return 'refund'
   return t.type

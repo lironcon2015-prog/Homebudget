@@ -17,6 +17,7 @@ const _MERGE_SAME = {
   transactions: x => x.srcRowHash && [x.srcRowHash, x.accountId, x.date, x.amount].join('|'),
   budgets: x => `${x.categoryId}|${x.monthKey}`,
   shareRules: x => `${x.key}|${x.side}|${x.from}`,
+  noStatementCards: x => x.key,
 }
 const _MERGE_QUIET = new Set(['sourceDocs', 'feedback'])   // the app's own records: nobody has an opinion on them
 
@@ -95,7 +96,7 @@ function mergeBackups(base, local, remote, choices = {}) {
 
 // ===== THE QUESTION =====
 const _MERGE_NAMES = {
-  accounts: 'חשבון', categories: 'קטגוריה', budgets: 'תקציב', rules: 'כלל', shareRules: 'החלק שלי', templates: 'מבנה קובץ', aliases: 'שם ספק',
+  accounts: 'חשבון', categories: 'קטגוריה', budgets: 'תקציב', rules: 'כלל', shareRules: 'החלק שלי', noStatementCards: 'כרטיס בלי דוחות', templates: 'מבנה קובץ', aliases: 'שם ספק',
   recurringGroups: 'קבוצת חיובים', recurringAmountOverride: 'סכום של חיוב קבוע', recurringCadenceOverride: 'תדירות של חיוב קבוע', recurringApproved: 'חיוב קבוע',
   property: 'פרטי הנכס', propertyPayments: 'תשלום על הנכס', propertyManualMortgage: 'תשלום משכנתא', propertyDocs: 'מסמך', propertyDocCats: 'סוג מסמך',
   reconciliation: 'התאמת יתרה', anomVendorMutes: 'התראות שהושתקו', geminiPrompt: 'הנחיות לקריאת קבצים', geminiModels: 'מודלים', geminiStatementModel: 'מודל לקריאת דוחות',
