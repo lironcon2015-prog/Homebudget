@@ -193,7 +193,48 @@ function _buildTxFlowFilter() {
   if (group) group.style.display = nonLiquid.length === 0 ? 'none' : ''
 }
 
-function _getFiltered() {
+// A month lists the bills of that month, so a purchase of 15/11 is under December.
+// `_txByDate` is the period the user asked to see by the day of the purchase instead;
+// another period goes back to bills.
+let _txByDate = ''
+const _periodKey = p => `${p.start}|${p.end}`
+const _txIsByDate = () => _txByDate === _periodKey(getActivePeriod())
+function _txPeriodRows() {
+  const p = getActivePeriod()
+  return _txIsByDate() ? filterByPeriod(getTransactions(), p) : filterByEffectivePeriod(getTransactions(), p)
+}
+function txShowByDate(on) {
+  _txByDate = on ? _periodKey(getActivePeriod()) : ''
+  _txPage = 0
+  _drawTxTable()
+}
+function txSearchEverywhere() {
+  const months = getTransactions().map(getTxEffectiveMonth).filter(Boolean).sort(), [a, b] = [months[0], months[months.length - 1]]
+  setActivePeriod({ key: 'custom', label: 'כל התקופות', start: monthPeriod(a).start, end: monthPeriod(b).end })
+  const text = document.getElementById('txSearch').value
+  renderTransactions()
+  document.getElementById('txSearch').value = text
+  _drawTxTable()
+}
+
+// What fits the filters and is not in the list, and where it is. Without it a
+// purchase that went to another month's bill looks as if it was never imported.
+function _txElsewhereHTML(listed) {
+  const p = getActivePeriod(), here = new Set(listed.map(t => t.id)), missing = rows => _getFiltered(rows).filter(t => !here.has(t.id))
+  const note = (text, label, run) => `<p class="gap-note tx-elsewhere">${text} <button type="button" class="link-btn" onclick="${run}">${label}</button></p>`
+  if (document.getElementById('txSearch')?.value.trim()) {
+    const n = missing(getTransactions()).length
+    return n ? note(`${countOf(n, 'תוצאה אחת נוספת נמצאת', 'תוצאות נוספות נמצאות')} בתקופות אחרות.`, 'חיפוש בכל התקופות', 'txSearchEverywhere()') : ''
+  }
+  if (isDayRange(p)) return ''
+  if (_txIsByDate()) return note('הקניות בכרטיס מוצגות לפי תאריך הקנייה, ולכן הסכומים שונים משאר המסכים.', 'חזרה לחודש החיוב', 'txShowByDate(false)')
+  const rows = missing(filterByPeriod(getTransactions(), p)), months = [...new Set(rows.map(getTxEffectiveMonth))].sort()
+  if (!rows.length) return ''
+  const one = rows.length === 1
+  return note(`${countOf(rows.length, 'עסקה אחת', 'עסקאות')} מהתאריכים האלה ${one ? 'שייכת' : 'שייכות'} ל${months.length > 1 ? 'חודשים אחרים' : `חודש ${formatMonth(months[0])}`}, לפי מועד החיוב.`, 'הצגה לפי תאריך הקנייה', 'txShowByDate(true)')
+}
+
+function _getFiltered(from = _txPeriodRows()) {
   const search = (document.getElementById('txSearch')?.value || '').trim().toLowerCase()
   const type   = document.getElementById('txTypeFilter')?.value || 'all'
   const account = document.getElementById('txAccountFilter')?.value || ''
@@ -204,7 +245,6 @@ function _getFiltered() {
   const amtMin = amount('txAmountMin'), amtMax = amount('txAmountMax')
   const onlyInstallments  = !!document.getElementById('txInstallmentFilter')?.checked
   const onlyStandingOrder = !!document.getElementById('txStandingOrderFilter')?.checked
-  const period = getActivePeriod()
   // Treat a tx as uncategorized if it has no categoryId, or if its
   // categoryId points at a category that was deleted.
   const validCatIds = new Set(getCategories().map(c => c.id))
@@ -216,7 +256,7 @@ function _getFiltered() {
   const _ccDetail = ccDetailByBill()
   // One that could not be tied to its card stays listed, with a mark, and counts as nothing.
   const _dropCcLump = t => t.accountId !== account && shouldDropCcLump(t, _ccDetail) && !ccLumpNeedsLink(t, _ccDetail)
-  return filterByEffectivePeriod(getTransactions(), period)
+  return from
     .filter(t => {
       if (_dropCcLump(t)) return false
       // Tx that belong to a manual recurring group STAY in the tx list (the
@@ -284,7 +324,7 @@ function _txListSums(list, accountId) {
   return {
     income, expenses, net: income - expenses,
     incomeLabel: rows.some(r => r.t.type === 'refund' && r.amount > 0) ? 'הכנסות והחזרים' : 'הכנסות',
-    note: (left.length ? `<p class="gap-note">כסף של אחרים, לא נספר כאן: ${left.join(', ')}.</p>` : '') + (_txHasFilters() ? '' : spendingGapNote(filterByEffectivePeriod(getTransactions(), getActivePeriod()), expenses)),
+    note: (left.length ? `<p class="gap-note">כסף של אחרים, לא נספר כאן: ${left.join(', ')}.</p>` : '') + (_txHasFilters() || _txIsByDate() ? '' : spendingGapNote(filterByEffectivePeriod(getTransactions(), getActivePeriod()), expenses)),
   }
 }
 
@@ -311,7 +351,7 @@ function _drawTxTable() {
     ${item('נטו', colored(sums.net))}
     ${showRunningBalance ? item('יתרה', colored(getAccountBalance(accountId))) : ''}
     ${fixed.count ? `<span title="ממוצע לחודש של כל ההכנסות וההוצאות הקבועות">קבועות בחודש: <b class="income">${formatCurrency(fixed.income, { sign: true })}</b> <b class="expense">${formatCurrency(-fixed.expense)}</b></span>` : ''}
-    ${sums.note}`
+    ${sums.note}${_txElsewhereHTML(filtered)}`
 
   // Select-mode toolbar — toggling enables checkbox column + merge action.
   _renderTxSelectToolbar(filtered.length)

@@ -117,7 +117,7 @@ function M_drawTxList() {
     <div><span>${sums.incomeLabel}</span><b class="pos">${formatCurrency(sums.income, { sign: true })}</b></div>
     <div><span>הוצאות</span><b class="neg">${formatCurrency(-sums.expenses)}</b></div>
     <div><span>נטו</span><b class="${sums.net >= 0 ? 'pos' : 'neg'}">${formatCurrency(sums.net)}</b></div>
-    ${sums.note}`
+    ${sums.note}${_txElsewhereHTML(filtered)}`
   const count = document.getElementById('mTxCount')
   if (count) count.textContent = countOf(filtered.length, 'עסקה אחת', 'עסקאות')
 
