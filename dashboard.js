@@ -134,8 +134,7 @@ function _dashKeptHTML(f) {
   const lines = []
   if (saved) lines.push(`מתוך ההוצאות, <b>${_dashMoney(saved)}</b> עברו לחיסכון.`)
   if (drawn) lines.push(`מתוך ההכנסות, <b>${_dashMoney(drawn)}</b> הגיעו מחיסכון או מהשקעות.`)
-  lines.push(Math.round(kept) < 0 ? `בפועל חסרו <b>${_dashMoney(-kept)}</b>.`
-    : `בפועל נשארו <b>${_dashMoney(kept)}</b>${!drawn && f.income > 0 ? `, שהם ${Math.round(f.savingsRate * 100)}% מההכנסות` : ''}.`)
+  lines.push(`מאזן בנטרול תנועות חיסכון והשקעות: <b>${_dashMoney(kept)}</b>${Math.round(kept) > 0 && !drawn && f.income > 0 ? `, שהם ${Math.round(f.savingsRate * 100)}% מההכנסות` : ''}.`)
   return `<div class="dash-kept ${Math.round(kept) < 0 ? 'is-short' : ''}">${lines.join('<br>')}</div>`
 }
 

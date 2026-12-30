@@ -36,10 +36,10 @@ test('the balance, and what is left once savings are counted back', () => {
   const c = app([...month('2026-10', 3000), ...month('2026-11', 4000), tx('2026-11-05', -1500, 'save'), tx('2026-12-02', -5)])
   const html = text(c.dashHTML())
   assert.match(html, /המאזן של נובמבר \+₪4,500 /)
-  assert.match(html, /₪1,500 עברו לחיסכון\. בפועל נשארו ₪6,000 , שהם 60% מההכנסות/)
+  assert.match(html, /₪1,500 עברו לחיסכון\. מאזן בנטרול תנועות חיסכון והשקעות: ₪6,000 , שהם 60% מההכנסות/)
   assert.match(html, /מול אוקטובר: ▼ ₪2,500/)
   const drawn = app([...month('2026-11', 4000), tx('2026-11-05', 1000, 'draw'), tx('2026-12-02', -5)])
-  assert.match(text(drawn.dashHTML()), /\+₪7,000 .*₪1,000 הגיעו מחיסכון או מהשקעות\. בפועל נשארו ₪6,000 \./)
+  assert.match(text(drawn.dashHTML()), /\+₪7,000 .*₪1,000 הגיעו מחיסכון או מהשקעות\. מאזן בנטרול תנועות חיסכון והשקעות: ₪6,000 \./)
 })
 
 test('what departed from the usual is measured against the months before, by purchases', () => {
