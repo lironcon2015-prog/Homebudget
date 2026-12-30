@@ -95,3 +95,16 @@ test('purchases of a bill that has not left the bank are in no balance', () => {
   const paid = app([...rows, tx('2026-12-12', -700, 'food', card), tx('2027-01-10', -700, '', { vendor: 'ויזה', ccPaymentForAccountId: 'visa' })], { today: '2027-01-15' })
   assert.equal(paid.budgetNotYetCharged('2027-01'), 0, 'the bill came down')
 })
+
+test('pressing a bar marks it in the same chart, and there is a way back', () => {
+  const c = app([...month('2026-08', 1000), ...month('2026-09', 2000), ...month('2026-10', 3000), ...month('2026-11', 4000), tx('2026-12-12', -50)])
+  const keys = () => [...c.dashHTML().matchAll(/data-key="([^"]+)"/g)].map(m => m[1])
+  const before = keys()
+  assert.doesNotMatch(c.dashHTML(), /dashBack/)
+  c.dashGo('2026-09')
+  deepEq(keys(), before)
+  assert.match(c.dashHTML(), /dashGo\('2026-11'\)">חזרה לנובמבר 2026/)
+  assert.match(text(c.dashHTML()), /המאזן של ספטמבר.*מול אוגוסט: ▼ ₪1,000/)
+  c.dashGo('2026-11')
+  assert.doesNotMatch(c.dashHTML(), /dashBack/)
+})

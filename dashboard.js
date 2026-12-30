@@ -91,7 +91,8 @@ function dashGo(month) {
 
 function _dashNavHTML(s) {
   const step = (m, arrow, label) => `<button type="button" class="btn-ghost" id="dash${label === 'הבא' ? 'Next' : 'Prev'}" aria-label="החודש ${label}: ${_budgetFormatMonth(m)}" ${s.months.length && m >= s.months[0] && m <= s.months[s.months.length - 1] ? '' : 'disabled'} onclick="dashGo('${m}')">${arrow}</button>`
-  return `<div class="dash-nav">${step(shiftMonth(s.month, -1), '→', 'הקודם')}<h2>${_budgetFormatMonth(s.month)}</h2>${step(shiftMonth(s.month, 1), '←', 'הבא')}</div>`
+  return `<div class="dash-nav">${step(shiftMonth(s.month, -1), '→', 'הקודם')}<h2>${_budgetFormatMonth(s.month)}</h2>${step(shiftMonth(s.month, 1), '←', 'הבא')}
+    ${s.month === s.from ? '' : `<button type="button" class="card-link" id="dashBack" onclick="dashGo('${s.from}')">חזרה ל${_budgetFormatMonth(s.from)}</button>`}</div>`
 }
 
 function dashHTML() {
@@ -135,9 +136,11 @@ function _dashKeptHTML(f) {
 }
 
 function _dashChartHTML(s, f) {
-  const months = Array.from({ length: DASH_MONTHS }, (_, i) => shiftMonth(s.month, i - DASH_MONTHS + 1))
-  const net = new Map(months.filter(m => m === s.month || s.whole.includes(m)).map(m => [m, m === s.month ? f.net : periodFigures(_dashRows(s, m)).net]))
-  const before = months.slice(0, -1).filter(m => net.has(m)), avg = before.reduce((sum, m) => sum + net.get(m), 0) / before.length
+  const upTo = end => Array.from({ length: DASH_MONTHS }, (_, i) => shiftMonth(end, i - DASH_MONTHS + 1))
+  // The bars stay where they are when one of them is pressed: only the marked one changes.
+  const own = upTo(s.month), last = upTo(s.from), months = last.includes(s.month) ? last : own
+  const net = new Map([...new Set([...months, ...own])].filter(m => m === s.month || s.whole.includes(m)).map(m => [m, m === s.month ? f.net : periodFigures(_dashRows(s, m)).net]))
+  const before = own.slice(0, -1).filter(m => net.has(m)), avg = before.reduce((sum, m) => sum + net.get(m), 0) / before.length
   const prev = shiftMonth(s.month, -1), notes = []
   if (s.isFull) {
     if (net.has(prev)) notes.push(`מול ${_dashName(prev)}: ${_dashDiff(f.net - net.get(prev), true)}`)
@@ -147,7 +150,7 @@ function _dashChartHTML(s, f) {
     if (c && c.prev.length) notes.push(`${comparisonLabel(c, 1)}: ${_dashDiff(periodFigures(c.cur).net - periodFigures(c.prev).net, true)}`)
   }
   if (!before.length) return '<p class="empty-line">אין עדיין חודש מלא קודם להשוות אליו</p>'
-  const top = Math.max(0, ...net.values()), span = top - Math.min(0, ...net.values()) || 1, pct = n => `${(n / span * 100).toFixed(2)}%`
+  const drawn = months.filter(m => net.has(m)).map(m => net.get(m)), top = Math.max(0, ...drawn), span = top - Math.min(0, ...drawn) || 1, pct = n => `${(n / span * 100).toFixed(2)}%`
   const bar = m => {
     if (!net.has(m)) return `<span class="dash-bar"><span class="dash-bar-area"></span><small>${monthShort(m).replace('/', '<span>/')}</span></small></span>`
     const v = net.get(m)

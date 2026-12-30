@@ -1967,7 +1967,8 @@ button.dash-line:hover { background: var(--bg-hover); }
   .dash-net { gap: 1.4rem; }
 }
 @media (max-width: 560px) {
-  .dash-nav { justify-content: space-between; }
+  .dash-nav { justify-content: space-between; flex-wrap: wrap; }
+  .dash-nav .card-link { flex-basis: 100%; min-height: 44px; margin-top: -.5rem; text-align: center; }
   .dash-big { font-size: 2.5rem; }
   .dash-bar small span { display: none; }
   .dash-cmp { flex-direction: column; }
