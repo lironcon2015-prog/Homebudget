@@ -62,6 +62,9 @@ function _dashIsFull(month, known) {
   return known.day >= end || (known.day.slice(0, 7) === month && known.imported > end && _daysBetween(known.day, end) <= DASH_QUIET_DAYS)
 }
 
+// Near enough to the end to open on, though not to compare as a whole month.
+const _dashNearEnd = (month, known) => known.day.slice(0, 7) === month && _daysBetween(known.day, _monthEndISO(month)) <= DASH_QUIET_DAYS
+
 function _dashState(all) {
   const by = new Map(), pl = new Set(getAccounts().filter(a => PL_ACCOUNT_TYPES.has(a.type)).map(a => a.id)), banked = new Map(), current = _ym(new Date())
   for (const t of all) {
@@ -73,7 +76,8 @@ function _dashState(all) {
   }
   const months = [...by.keys()].filter(m => m <= current).sort(), known = _dashBankKnown(all)
   const full = months.filter(m => banked.has(m) && _dashIsFull(m, known))
-  const from = full[full.length - 1] || months[months.length - 1] || current
+  const open = months.filter(m => full.includes(m) || banked.has(m) && _dashNearEnd(m, known))
+  const from = open[open.length - 1] || months[months.length - 1] || current
   if (_dashPick && _dashPick.from !== from) _dashPick = null
   const month = _dashPick?.month || from
   // The first month of the data usually starts in its middle, and is no measure of a month.

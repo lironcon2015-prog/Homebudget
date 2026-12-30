@@ -779,6 +779,12 @@ function _onMonthMaskInput(input) {
 // =====
 function _startOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1) }
 
+// The months a period stands for: "דצמבר 2026", or "10/26 עד 12/26".
+function periodMonthsText(p) {
+  const a = p.start.slice(0, 7), b = p.end.slice(0, 7)
+  return a !== b ? `${monthShort(a)} עד ${monthShort(b)}` : `${['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'][+a.slice(5) - 1]} ${a.slice(0, 4)}`
+}
+
 function periodPresets() {
   const now = new Date()
   const som = _startOfMonth(now)
@@ -1122,7 +1128,7 @@ function renderPeriodSelector(containerId, onChange) {
   el.innerHTML = `
     <div class="period-selector">
       <div class="period-presets">
-        ${presets.map(p => `<button class="period-btn ${active.key===p.key?'active':''}" data-key="${p.key}">${p.label}</button>`).join('')}
+        ${presets.map(p => `<button class="period-btn ${active.key===p.key?'active':''}" data-key="${p.key}">${p.label}<small>${periodMonthsText(p)}</small></button>`).join('')}
         <button class="period-btn ${active.key==='custom'?'active':''}" data-key="custom">טווח מותאם</button>
       </div>
       <div class="period-custom" style="display:${active.key==='custom'?'flex':'none'}">

@@ -35,6 +35,7 @@ function M_renderTransactions() {
         .map(([v, l]) => `<button class="m-chip-btn" data-type="${v}" onclick="M_setTxType('${v}')">${l}</button>`).join('')}
     </div>
 
+    <div id="txBasis" class="tx-basis"></div>
     <div id="txSummary" class="m-tx-sums"></div>
     <div class="m-tx-head">
       <span id="mTxCount" class="m-muted"></span>
@@ -110,6 +111,7 @@ let _mCcDetail = null
 
 function M_drawTxList() {
   const filtered = _getFiltered()
+  _drawTxBasis()
   _mCcDetail = ccDetailByBill()
   const accountId = document.getElementById('txAccountFilter')?.value || ''
   const sums = _txListSums(filtered, accountId)

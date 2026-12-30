@@ -56,6 +56,7 @@ html.m-ui .m-period-chip {
   font-size: .85rem; font-weight: 600; border: none; background: transparent;
   color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+html.m-ui .m-period-chip small, html.m-ui .m-more-label small { display: block; font-size: .7rem; font-weight: 400; color: var(--text-secondary); }
 html.m-ui .m-period-chip.active {
   background: var(--bg-elevated); color: var(--text-primary);
   box-shadow: var(--shadow-sm);

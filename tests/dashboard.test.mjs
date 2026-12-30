@@ -60,7 +60,7 @@ test('a month that is not over: said so, the same days are compared, and nothing
 })
 
 test('a month chosen with the arrows stays, until a newer month is full', () => {
-  const rows = [...month('2026-09', 1), ...month('2026-10', 1), ...month('2026-11', 1).map(t => ({ ...t, importedAt: at('2026-11-29') }))]
+  const rows = [...month('2026-09', 1), ...month('2026-10', 1), ...month('2026-11', 1, '14').map(t => ({ ...t, importedAt: at('2026-11-29') }))]
   const c = app(rows.map(t => ({ ...t, importedAt: at('2026-11-29') }))), now = () => c._dashState(c.getTransactions()).month
   assert.equal(now(), '2026-10')
   c.dashGo('2026-09')
@@ -107,4 +107,13 @@ test('pressing a bar marks it in the same chart, and there is a way back', () =>
   assert.match(text(c.dashHTML()), /המאזן של ספטמבר.*מול אוגוסט: ▼ ₪1,000/)
   c.dashGo('2026-11')
   assert.doesNotMatch(c.dashHTML(), /dashBack/)
+})
+
+test('near its end a month is opened on, and is still not a whole one', () => {
+  const rows = [...month('2026-09', 2000), ...month('2026-10', 3000), ...month('2026-11', 4000), tx('2026-12-01', 10000, 'pay')]
+  const state = day => { const c = app([...rows, tx(day, -50)], { today: '2026-12-30' }); return [c._dashState(c.getTransactions()), c] }
+  assert.equal(state('2026-12-20')[0].month, '2026-11')
+  const [s, c] = state('2026-12-21')
+  deepEq([s.month, s.isFull, s.whole.includes('2026-12')], ['2026-12', false, false])
+  assert.match(text(c.dashHTML()), /המאזן של דצמבר.*והחודש עוד לא מלא/)
 })

@@ -1,4 +1,4 @@
-const APP_VERSION = '1.60.3'
+const APP_VERSION = '1.61.0'
 
 // ===== STORAGE =====
 // Hot keys are cached as parsed objects: getTransactions() etc. used to
@@ -207,6 +207,7 @@ function navigate(target, fromHash = false) {
   const moved = screen !== _currentScreen || place !== _currentPlace
   if (fromHash && !moved) return
   _currentScreen = screen
+  if (screen !== 'transactions' && typeof _txBillFor !== 'undefined') _txBillFor = ''
   _currentPlace = place
   // Keep the address in sync for deep links and back/forward. First of all: the
   // browser keeps with the old address how far down that screen was.

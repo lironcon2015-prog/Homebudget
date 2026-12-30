@@ -906,6 +906,9 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
 }
 .period-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .period-btn.active { background: var(--accent-solid); border-color: var(--accent-solid); color: #fff; font-weight: 600; }
+.period-btn small { display: block; font-size: .72rem; font-weight: 400; }
+.tx-basis { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin-bottom: .8rem; font-size: .8rem; color: var(--text-secondary); }
+.tx-basis:empty { display: none; }
 .period-custom { display: none; gap: .6rem; align-items: center; margin-top: .75rem; flex-wrap: wrap; }
 .period-custom input { width: 8.5rem !important; }
 .period-custom .form-label, .period-custom .error-msg { margin: 0; }

@@ -126,6 +126,7 @@ function openTransactions({ category = '', search = '', type = 'all', account = 
   if (_currentScreen && _currentScreen !== 'transactions') {
     txSetReturnContext({ screen: _currentScreen, fromLabel: 'חזרה', label: category ? getCategoryById(category)?.name : '', ...back })
   }
+  _txBillFor = period || category ? _periodKey(getActivePeriod()) : ''
   navigate('transactions')
   _resetTxFields([...TX_MAIN_FIELDS, ...TX_ADV_FIELDS])
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v }
@@ -194,19 +195,38 @@ function _buildTxFlowFilter() {
 }
 
 // A month lists the bills of that month, so a purchase of 15/11 is under December.
-// `_txByDate` is the period the user asked to see by the day of the purchase instead;
-// another period goes back to bills.
-let _txByDate = ''
+// The user can list by the day of the purchase instead; the choice is kept on this
+// device. Opened from a figure on another screen, the list is what the figure
+// counted: by bill, until the period changes or the user leaves.
+let _txBillFor = ''
 const _periodKey = p => `${p.start}|${p.end}`
-const _txIsByDate = () => _txByDate === _periodKey(getActivePeriod())
+function _txIsByDate() {
+  const p = getActivePeriod()
+  return localStorage.getItem('txByPurchaseDate') === '1' && _txBillFor !== _periodKey(p) && !isDayRange(p)
+}
 function _txPeriodRows() {
   const p = getActivePeriod()
-  return _txIsByDate() ? filterByPeriod(getTransactions(), p) : filterByEffectivePeriod(getTransactions(), p)
+  return _txIsByDate() ? _txBoughtIn(p) : filterByEffectivePeriod(getTransactions(), p)
+}
+function _txBoughtIn(p) {
+  const months = new Set(monthsInPeriod(p))
+  return getTransactions().filter(t => months.has(String(t.date || '').slice(0, 7)))
 }
 function txShowByDate(on) {
-  _txByDate = on ? _periodKey(getActivePeriod()) : ''
+  if (on) localStorage.setItem('txByPurchaseDate', '1')
+  else localStorage.removeItem('txByPurchaseDate')
+  _txBillFor = ''
   _txPage = 0
   _drawTxTable()
+}
+// A range that cuts a month is by date anyway, and without a card there is no difference.
+function _drawTxBasis() {
+  const el = document.getElementById('txBasis')
+  if (!el) return
+  const on = _txIsByDate(), btn = (label, byDate) => `<button type="button" class="${on === byDate ? 'active' : ''}" aria-pressed="${on === byDate}" onclick="txShowByDate(${byDate})">${label}</button>`
+  const html = isDayRange(getActivePeriod()) || !getAccounts().some(a => a.type === 'credit_card') ? ''
+    : `<span>קניות בכרטיס לפי</span><div class="seg-control" role="group" aria-label="קניות בכרטיס לפי">${btn('חודש חיוב', false)}${btn('תאריך קנייה', true)}</div>`
+  keepFocus(el, () => { el.innerHTML = html })
 }
 function txSearchEverywhere() {
   const months = getTransactions().map(getTxEffectiveMonth).filter(Boolean).sort(), [a, b] = [months[0], months[months.length - 1]]
@@ -227,11 +247,11 @@ function _txElsewhereHTML(listed) {
     return n ? note(`${countOf(n, 'תוצאה אחת נוספת נמצאת', 'תוצאות נוספות נמצאות')} בתקופות אחרות.`, 'חיפוש בכל התקופות', 'txSearchEverywhere()') : ''
   }
   if (isDayRange(p)) return ''
-  if (_txIsByDate()) return note('הקניות בכרטיס מוצגות לפי תאריך הקנייה, ולכן הסכומים שונים משאר המסכים.', 'חזרה לחודש החיוב', 'txShowByDate(false)')
-  const rows = missing(filterByPeriod(getTransactions(), p)), months = [...new Set(rows.map(getTxEffectiveMonth))].sort()
+  if (_txIsByDate()) return '<p class="gap-note tx-elsewhere">הסכומים כאן לפי תאריך הקנייה, ולכן הם שונים משאר המסכים.</p>'
+  const rows = missing(_txBoughtIn(p)), months = [...new Set(rows.map(getTxEffectiveMonth))].sort()
   if (!rows.length) return ''
   const one = rows.length === 1
-  return note(`${countOf(rows.length, 'עסקה אחת', 'עסקאות')} מהתאריכים האלה ${one ? 'שייכת' : 'שייכות'} ל${months.length > 1 ? 'חודשים אחרים' : `חודש ${formatMonth(months[0])}`}, לפי מועד החיוב.`, 'הצגה לפי תאריך הקנייה', 'txShowByDate(true)')
+  return `<p class="gap-note tx-elsewhere">${countOf(rows.length, 'עסקה אחת', 'עסקאות')} מהתאריכים האלה ${one ? 'שייכת' : 'שייכות'} ל${months.length > 1 ? 'חודשים אחרים' : `חודש ${formatMonth(months[0])}`}, לפי מועד החיוב.</p>`
 }
 
 function _getFiltered(from = _txPeriodRows()) {
@@ -331,6 +351,7 @@ function _txListSums(list, accountId) {
 function _drawTxTable() {
   if (typeof IS_MOBILE_UI !== 'undefined' && IS_MOBILE_UI && typeof M_drawTxList === 'function') return M_drawTxList()
   const filtered = _getFiltered()
+  _drawTxBasis()
   const accountId = document.getElementById('txAccountFilter')?.value || ''
   const acc = accountId ? getAccounts().find(a => a.id === accountId) : null
   // Running balance only for checking/cash — CC and savings/investment balances
