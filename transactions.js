@@ -362,17 +362,20 @@ function _drawTxTable() {
   // tied to a card are flagged rather than silently listed.
   const _ccDetailAccs = ccDetailByBill()
   const sums = _txListSums(filtered, accountId)
-  const item = (label, html) => `<span>${label}: ${html}</span>`
+  const item = (label, html, cls = '') => `<div class="tx-sum ${cls}"><span>${label}</span>${html}</div>`
   const colored = n => `<b class="${n >= 0 ? 'net-pos' : 'net-neg'}">${formatCurrency(n)}</b>`
   const fixed = recurringMonthlyTotals()
   document.getElementById('txSummary').innerHTML = `
-    <span>${countOf(filtered.length, 'עסקה אחת', 'עסקאות')}</span>
+    <b class="tx-count">${countOf(filtered.length, 'עסקה אחת', 'עסקאות')}</b>
     ${item(sums.incomeLabel, `<b class="income">${formatCurrency(sums.income, { sign: true })}</b>`)}
     ${item('הוצאות', `<b class="expense">${formatCurrency(-sums.expenses)}</b>`)}
-    ${item('נטו', colored(sums.net))}
+    ${item('נטו', colored(sums.net), 'tx-sum-net')}
     ${showRunningBalance ? item('יתרה', colored(getAccountBalance(accountId))) : ''}
-    ${fixed.count ? `<span title="ממוצע לחודש של כל ההכנסות וההוצאות הקבועות">קבועות בחודש: <b class="income">${formatCurrency(fixed.income, { sign: true })}</b> <b class="expense">${formatCurrency(-fixed.expense)}</b></span>` : ''}
-    ${sums.note}${_txElsewhereHTML(filtered)}`
+    ${fixed.count ? `<div class="tx-fixed"><span>קבועות בחודש, בממוצע</span>${item('הכנסות', `<b class="income">${formatCurrency(fixed.income, { sign: true })}</b>`)}${item('הוצאות', `<b class="expense">${formatCurrency(-fixed.expense)}</b>`)}</div>` : ''}`
+  // What a search found elsewhere is said over the list; the rest is about the totals.
+  const elsewhere = _txElsewhereHTML(filtered), searching = !!document.getElementById('txSearch')?.value.trim()
+  document.getElementById('txNotes').innerHTML = (searching ? '' : elsewhere) + sums.note
+  document.getElementById('txSearchNote').innerHTML = searching ? elsewhere : ''
 
   // Select-mode toolbar — toggling enables checkbox column + merge action.
   _renderTxSelectToolbar(filtered.length)

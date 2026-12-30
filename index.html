@@ -21,9 +21,9 @@
     } catch (e) {}
   })();
   </script>
-  <link rel="stylesheet" href="style.css?v=1.61.2">
-  <link rel="stylesheet" href="mobile.css?v=1.61.2">
-  <script src="mobile/mobile-detect.js?v=1.61.2"></script>
+  <link rel="stylesheet" href="style.css?v=1.62.0">
+  <link rel="stylesheet" href="mobile.css?v=1.62.0">
+  <script src="mobile/mobile-detect.js?v=1.62.0"></script>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
@@ -146,7 +146,7 @@
   <section class="screen" id="screen-transactions">
     <div id="txBackBar"></div>
     <div class="page-header" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:.75rem">
-      <h1 class="page-title">עסקאות</h1>
+      <div class="title-row"><h1 class="page-title">עסקאות</h1><span class="period-months"></span></div>
       <div style="display:flex;gap:.5rem;flex-wrap:wrap">
         <button class="btn-ghost" onclick="runAutoCategorize()">סיווג אוטומטי</button>
         <button class="btn-ghost" onclick="runGeminiCategorize()">סיווג עם AI</button>
@@ -154,7 +154,13 @@
       </div>
     </div>
     <div id="txPeriodSelector"></div>
-    <div class="card">
+    <div class="tx-layout">
+    <aside class="card tx-side" aria-label="סיכום התקופה">
+      <div class="tx-summary" id="txSummary"></div>
+      <div class="tx-basis" id="txBasis"></div>
+      <div class="tx-notes" id="txNotes"></div>
+    </aside>
+    <div class="card tx-main">
       <div class="filters-bar">
         <div class="search-wrap">
           <span class="search-icon">
@@ -173,6 +179,7 @@
         <select id="txAccountFilter" aria-label="חשבון" onchange="_txPage=0;_drawTxTable()"></select>
         <select id="txCategoryFilter" aria-label="קטגוריה" onchange="_txPage=0;_drawTxTable()"></select>
         <button id="txAdvToggleBtn" class="btn-ghost tx-adv-toggle" type="button" aria-controls="txAdvPanel" onclick="toggleTxAdvFilters()">סינון נוסף ▼</button>
+        <div id="txSelectToolbar" class="tx-select-toolbar"></div>
       </div>
       <div id="txAdvPanel" class="tx-adv-panel" style="display:none">
         <div class="tx-adv-group" id="txFlowGroup">
@@ -195,13 +202,10 @@
           <button type="button" class="btn-ghost" onclick="clearTxAdvFilters()">ניקוי</button>
         </div>
       </div>
-      <div class="tx-basis" id="txBasis"></div>
-      <div class="tx-bar">
-        <div class="tx-summary" id="txSummary"></div>
-        <div id="txSelectToolbar" class="tx-select-toolbar"></div>
-      </div>
+      <div class="tx-notes" id="txSearchNote"></div>
       <div id="txTable" style="overflow-x:auto"></div>
       <div class="pagination" id="txPagination"></div>
+    </div>
     </div>
   </section>
 
@@ -295,8 +299,7 @@
   <!-- ANALYSIS -->
   <section class="screen stack" id="screen-analysis">
     <div class="page-header">
-      <h1 class="page-title">ניתוח</h1>
-      <span class="page-subtitle" id="analysisPeriodLabel"></span>
+      <div class="title-row"><h1 class="page-title">ניתוח</h1><span class="period-months"></span></div>
     </div>
     <div id="analysisPeriodSelector"></div>
     <div class="btn-row">
@@ -850,48 +853,48 @@
   <button onclick="applyUpdate()">עדכון עכשיו</button>
 </div>
 
-<script>const _v = '1.61.2';</script>
-<script src="app.js?v=1.61.2"></script>
-<script src="core.js?v=1.61.2"></script>
-<script src="txmatch.js?v=1.61.2"></script>
-<script src="source.js?v=1.61.2"></script>
-<script src="ui.js?v=1.61.2"></script>
-<script src="uikit.js?v=1.61.2"></script>
-<script src="icons.js?v=1.61.2"></script>
-<script src="templates.js?v=1.61.2"></script>
-<script src="autocat.js?v=1.61.2"></script>
-<script src="detect.js?v=1.61.2"></script>
-<script src="budget.js?v=1.61.2"></script>
-<script src="budgetGen.js?v=1.61.2"></script>
-<script src="outlook.js?v=1.61.2"></script>
-<script src="recurring.js?v=1.61.2"></script>
-<script src="dashboard.js?v=1.61.2"></script>
-<script src="transactions.js?v=1.61.2"></script>
-<script src="wizard.js?v=1.61.2"></script>
-<script src="import.js?v=1.61.2"></script>
-<script src="analysis.js?v=1.61.2"></script>
-<script src="settings.js?v=1.61.2"></script>
-<script src="merge.js?v=1.61.2"></script>
-<script src="drive.js?v=1.61.2"></script>
-<script src="backupLocal.js?v=1.61.2"></script>
-<script src="property.js?v=1.61.2"></script>
-<script src="propertyDocs.js?v=1.61.2"></script>
-<script src="invest.js?v=1.61.2"></script>
-<script src="reports.js?v=1.61.2"></script>
-<script src="feedback.js?v=1.61.2"></script>
-<script src="scrollMirror.js?v=1.61.2"></script>
-<script src="palette.js?v=1.61.2"></script>
-<script src="insights.js?v=1.61.2"></script>
-<script src="agent.js?v=1.61.2"></script>
-<script src="chat.js?v=1.61.2"></script>
-<script src="anomalies.js?v=1.61.2"></script>
+<script>const _v = '1.62.0';</script>
+<script src="app.js?v=1.62.0"></script>
+<script src="core.js?v=1.62.0"></script>
+<script src="txmatch.js?v=1.62.0"></script>
+<script src="source.js?v=1.62.0"></script>
+<script src="ui.js?v=1.62.0"></script>
+<script src="uikit.js?v=1.62.0"></script>
+<script src="icons.js?v=1.62.0"></script>
+<script src="templates.js?v=1.62.0"></script>
+<script src="autocat.js?v=1.62.0"></script>
+<script src="detect.js?v=1.62.0"></script>
+<script src="budget.js?v=1.62.0"></script>
+<script src="budgetGen.js?v=1.62.0"></script>
+<script src="outlook.js?v=1.62.0"></script>
+<script src="recurring.js?v=1.62.0"></script>
+<script src="dashboard.js?v=1.62.0"></script>
+<script src="transactions.js?v=1.62.0"></script>
+<script src="wizard.js?v=1.62.0"></script>
+<script src="import.js?v=1.62.0"></script>
+<script src="analysis.js?v=1.62.0"></script>
+<script src="settings.js?v=1.62.0"></script>
+<script src="merge.js?v=1.62.0"></script>
+<script src="drive.js?v=1.62.0"></script>
+<script src="backupLocal.js?v=1.62.0"></script>
+<script src="property.js?v=1.62.0"></script>
+<script src="propertyDocs.js?v=1.62.0"></script>
+<script src="invest.js?v=1.62.0"></script>
+<script src="reports.js?v=1.62.0"></script>
+<script src="feedback.js?v=1.62.0"></script>
+<script src="scrollMirror.js?v=1.62.0"></script>
+<script src="palette.js?v=1.62.0"></script>
+<script src="insights.js?v=1.62.0"></script>
+<script src="agent.js?v=1.62.0"></script>
+<script src="chat.js?v=1.62.0"></script>
+<script src="anomalies.js?v=1.62.0"></script>
 
 <!-- MOBILE LAYER (Dark Glass) — activates only on mobile via IS_MOBILE_UI / html.m-ui -->
-<script src="mobile/shell.js?v=1.61.2"></script>
-<script src="mobile/dashboard.js?v=1.61.2"></script>
-<script src="mobile/transactions.js?v=1.61.2"></script>
-<script src="mobile/analysis.js?v=1.61.2"></script>
-<script src="mobile/property.js?v=1.61.2"></script>
+<script src="mobile/shell.js?v=1.62.0"></script>
+<script src="mobile/dashboard.js?v=1.62.0"></script>
+<script src="mobile/transactions.js?v=1.62.0"></script>
+<script src="mobile/analysis.js?v=1.62.0"></script>
+<script src="mobile/property.js?v=1.62.0"></script>
 
 <!-- SERVICE WORKER REGISTRATION & UPDATE LOGIC -->
 <script>

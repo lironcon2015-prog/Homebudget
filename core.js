@@ -823,6 +823,10 @@ function periodMonthsText(p) {
   return a !== b ? `${monthShort(a)} עד ${monthShort(b)}` : `${['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'][+a.slice(5) - 1]} ${a.slice(0, 4)}`
 }
 
+// The same for the period on screen. A range that cuts a month, or "all of it", has a
+// name that says more than its months.
+const activePeriodText = (p = getActivePeriod()) => p.label === 'כל התקופות' ? p.label : isDayRange(p) ? p.label : periodMonthsText(p)
+
 function periodPresets() {
   const now = new Date()
   const som = _startOfMonth(now)
@@ -1166,7 +1170,7 @@ function renderPeriodSelector(containerId, onChange) {
   el.innerHTML = `
     <div class="period-selector">
       <div class="period-presets">
-        ${presets.map(p => `<button class="period-btn ${active.key===p.key?'active':''}" data-key="${p.key}">${p.label}<small>${periodMonthsText(p)}</small></button>`).join('')}
+        ${presets.map(p => `<button class="period-btn ${active.key===p.key?'active':''}" data-key="${p.key}">${p.label}</button>`).join('')}
         <button class="period-btn ${active.key==='custom'?'active':''}" data-key="custom">טווח מותאם</button>
       </div>
       <div class="period-custom" style="display:${active.key==='custom'?'flex':'none'}">
@@ -1179,6 +1183,8 @@ function renderPeriodSelector(containerId, onChange) {
         ${isDayRange(active) ? '<span class="period-note">לפי תאריך העסקה. חודש שלם מוצג לפי חודש החיוב.</span>' : ''}
       </div>
     </div>`
+  const months = el.closest('.screen')?.querySelector('.period-months')
+  if (months) months.textContent = activePeriodText(active)
   el.querySelectorAll('.period-btn').forEach(b => b.addEventListener('click', () => {
     const key = b.dataset.key
     if (key === 'custom') {

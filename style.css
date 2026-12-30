@@ -583,13 +583,42 @@ select option { background-color: var(--bg-elevated); color: var(--text-primary)
 .tx-adv-actions .btn-ghost { font-size: .8rem; padding: .35rem .7rem; }
 
 /* ===== TX SUMMARY ===== */
-.tx-bar { display: flex; justify-content: space-between; align-items: center; gap: .6rem 1rem; flex-wrap: wrap; margin-bottom: .75rem; }
-.tx-summary { display: flex; gap: .3rem 1.25rem; font-size: .85rem; color: var(--text-secondary); flex-wrap: wrap; }
+.tx-summary { display: flex; align-items: baseline; gap: .3rem 1.25rem; font-size: .85rem; color: var(--text-secondary); flex-wrap: wrap; }
+.tx-sum, .tx-fixed { display: flex; align-items: baseline; gap: .4rem; }
+.tx-count { font-weight: 600; color: var(--text-primary); }
 .tx-summary .income { color: var(--income); }
 .tx-summary .expense { color: var(--expense); }
 .tx-summary .net-pos { color: var(--income); font-weight: 600; }
 .tx-summary .net-neg { color: var(--expense); font-weight: 600; }
-.tx-summary .gap-note { flex-basis: 100%; margin: 0; }
+.tx-notes:empty { display: none; }
+.tx-notes .gap-note { margin: .4rem 0 0; }
+#txSearchNote .gap-note { margin: 0 0 .75rem; }
+.tx-side { padding: 1rem 1.5rem; margin-bottom: 1rem; }
+.tx-side .tx-basis { margin: .75rem 0 0; }
+/* With room beside the list the totals stand there, and the list starts at once. */
+@media (min-width: 1360px) {
+  html:not(.m-ui) #screen-transactions { max-width: 1400px; }
+  .tx-layout { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 1.25rem; align-items: start; }
+  .tx-main { order: 1; margin: 0; }
+  .tx-side { order: 2; margin: 0; padding: 1.4rem 1.5rem; position: sticky; top: 1.5rem; max-height: calc(100vh - 3rem); overflow-y: auto; }
+  .tx-summary, .tx-fixed { display: block; }
+  .tx-count { display: block; font-size: .95rem; margin-bottom: .6rem; }
+  .tx-sum { justify-content: space-between; padding: .45rem 0; }
+  .tx-sum b { font-size: 1rem; }
+  .tx-sum-net { border-top: 1px solid var(--border); margin-top: .3rem; padding-top: .75rem; color: var(--text-primary); }
+  .tx-sum-net b { font-size: 1.2rem; }
+  .tx-fixed, .tx-side .tx-basis:not(:empty) { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+  .tx-fixed { font-size: .8rem; }
+  .tx-side .seg-control { display: flex; width: 100%; }
+  .tx-side .seg-control button { flex: 1; padding-inline: .4rem; }
+  .tx-notes .gap-note { margin-top: .75rem; }
+}
+/* Just enough room: the filters give way so that they stay on one line. */
+@media (min-width: 1360px) and (max-width: 1600px) {
+  .tx-main { padding-inline: 1.25rem; }
+  .tx-main .filters-bar { gap: .5rem; }
+  .tx-main .filters-bar select { width: 8.3rem; }
+}
 
 /* ===== DATA TABLE ===== */
 .data-table { width: 100%; border-collapse: collapse; font-size: .875rem; font-variant-numeric: tabular-nums; }
@@ -908,7 +937,8 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
 }
 .period-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .period-btn.active { background: var(--accent-solid); border-color: var(--accent-solid); color: #fff; font-weight: 600; }
-.period-btn small { display: block; font-size: .72rem; font-weight: 400; }
+.title-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .75rem; }
+.period-months { font-size: .95rem; color: var(--text-secondary); }
 .tx-basis { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin-bottom: .8rem; font-size: .8rem; color: var(--text-secondary); }
 .tx-basis:empty { display: none; }
 .period-custom { display: none; gap: .6rem; align-items: center; margin-top: .75rem; flex-wrap: wrap; }
@@ -1381,7 +1411,7 @@ button.set-row:hover { background: rgba(var(--tint),.04); }
   .filters-bar select { width: 100%; }
 
   /* ---- Tx summary: compact wrap ---- */
-  .tx-summary { gap: .65rem 1rem; font-size: .8rem; }
+  .tx-summary { gap: .5rem 1rem; font-size: .8rem; }
 
   /* ---- Period selector: bigger pills, 1-line scroll on overflow ---- */
   .period-selector { margin-bottom: 1rem; }

@@ -29,8 +29,6 @@ function analysisTxSets() {
 
 function _drawAnalysis() {
   const { period, excl, allRaw, rawPeriodTx, all, periodTx } = analysisTxSets()
-  const label = document.getElementById('analysisPeriodLabel')
-  if (label) label.textContent = period.label
   _renderAnalysisExcludeBanner('analysisExcludeBanner', rawPeriodTx, excl)
   _renderFigures(periodTx)
   _renderExpenseSplit(periodTx)

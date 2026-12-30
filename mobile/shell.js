@@ -100,9 +100,9 @@ function M_renderPeriodBar(containerId, onChange) {
   const quick = M_PERIOD_QUICK.map(k => presets.find(p => p.key === k)).filter(Boolean)
   const isQuick = quick.some(p => p.key === active.key)
   el.innerHTML = `<div class="m-period-bar">
-    ${quick.map(p => `<button class="m-period-chip ${active.key === p.key ? 'active' : ''}" onclick="M_setPeriod('${p.key}','${containerId}')">${p.short || p.label}<small>${periodMonthsText(p)}</small></button>`).join('')}
+    ${quick.map(p => `<button class="m-period-chip ${active.key === p.key ? 'active' : ''}" onclick="M_setPeriod('${p.key}','${containerId}')">${p.short || p.label}</button>`).join('')}
     <button class="m-period-chip m-period-more ${isQuick ? '' : 'active'}" onclick="M_openPeriodMore('${containerId}')">${isQuick ? 'עוד' : 'אחר'} ▾</button>
-  </div>${isQuick ? '' : `<div class="m-period-note">${active.key === 'custom' ? '' : active.label + ' · '}${isDayRange(active) || active.key === 'custom' && active.label === 'כל התקופות' ? active.label : periodMonthsText(active)}${isDayRange(active) ? ' · לפי תאריך העסקה' : ''}</div>`}`
+  </div><div class="m-period-note">${isQuick || active.key === 'custom' ? '' : active.label + ' · '}${activePeriodText(active)}${isDayRange(active) ? ' · לפי תאריך העסקה' : ''}</div>`
 }
 
 function M_setPeriod(key, containerId) {
@@ -122,7 +122,7 @@ function M_openPeriodMore(containerId) {
   const rest = periodPresets().filter(p => !M_PERIOD_QUICK.includes(p.key))
   const rows = rest.map(p => `
     <button class="m-more-row" onclick="M_pickPeriodMore('${p.key}','${containerId}')">
-      <span class="m-more-label">${p.label}<small>${periodMonthsText(p)}</small></span>
+      <span class="m-more-label">${p.label}</span>
       ${active.key === p.key ? '<span class="pos">✓</span>' : '<span class="m-more-chev">‹</span>'}
     </button>`).join('')
   const custom = `
