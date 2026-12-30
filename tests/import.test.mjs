@@ -545,3 +545,46 @@ test('the category chosen for a vendor beats the guess in the file and the built
   ], 'cc1')
   assert.deepStrictEqual(JSON.parse(JSON.stringify(r.map(t => [t.type, t._categoryId]))), [['expense', 'gifts'], ['refund', ''], ['expense', '']])
 })
+
+const LEARN_CATS = [{ id: 'food', name: 'מזון', type: 'expense' }, { id: 'home', name: 'בית', type: 'expense' }]
+const bought = (vendor, category = '') => ({ date: '2026-11-05', amount: -20, vendor, description: '', type: 'expense', category })
+const seenRow = (i, vendor, categoryId, categorySource) => ({ id: 's' + i, accountId: 'cc1', date: `2026-0${i}-05`, amount: -30 - i, vendor, type: 'expense', categoryId, ...(categorySource ? { categorySource } : {}) })
+const got = r => JSON.parse(JSON.stringify(r.map(t => t._categoryId)))
+
+test('REGRESSION: what AI and the automatic sorting taught before 1.56 is known again', () => {
+  for (const source of ['ai', 'autocat', 'propagated']) {
+    const ctx = makeImport({ accounts: [CC], categories: LEARN_CATS, transactions: [1, 2, 3].map(i => seenRow(i, 'חנות אלף', 'home', source)) })
+    ctx.migrateLearnedCategories_v1()
+    assert.deepStrictEqual(got(runImport(ctx, [bought('חנות אלף 77'), bought('חנות אחרת')], 'cc1')), ['home', ''], source)
+  }
+})
+
+test('a category AI gave is a rule: branches are known, a correction wins, a deleted rule stays deleted', () => {
+  const ctx = makeImport({ accounts: [CC], categories: LEARN_CATS, transactions: [seenRow(1, 'קרביץ חיפה', '', '')] })
+  ctx.learnCategories([{ vendor: 'קרביץ חיפה', brand: 'קרביץ', categoryId: 'home' }, { vendor: 'העברה בביט', categoryId: 'home' }])
+  assert.equal(ctx.getCategoryRules().length, 1)
+  assert.deepStrictEqual(got(runImport(ctx, [bought('קרביץ נתניה 12', 'מזון'), bought('קרביצקי')], 'cc1')), ['home', ''])
+  assert.equal(ctx.computeAutoCategorizePlan().sure.get('s1'), 'home')
+  ctx.learnCategories([{ vendor: 'קרביץ חיפה', brand: 'קרביץ', categoryId: 'home' }])
+  assert.equal(ctx.getCategoryRules().length, 1)
+  const db = ctx._eval('DB')
+  db.set('finTransactions', [seenRow(1, 'קרביץ חיפה', 'home', 'ai'), seenRow(2, 'קרביץ נתניה', 'food', 'manual')])
+  assert.deepStrictEqual(got(runImport(ctx, [bought('קרביץ נתניה'), bought('קרביץ חיפה')], 'cc1')), ['food', 'home'])
+  db.set('finCategoryRules', [])
+  assert.deepStrictEqual(got(runImport(ctx, [bought('קרביץ חיפה')], 'cc1')), [''])
+})
+
+test('a brand is used only when it is safe, and vendors that disagree teach nothing', () => {
+  const ctx = makeImport({ accounts: [CC], categories: LEARN_CATS, transactions: [seenRow(1, 'סופר יוסי', 'food', 'manual')] })
+  ctx.learnCategories([
+    { vendor: 'סופר צעצוע', brand: 'סופר', categoryId: 'home' }, { vendor: 'שמש בעמ', brand: 'ירח', categoryId: 'home' },
+    { vendor: 'רמי', categoryId: 'home' }, { vendor: 'רמי', categoryId: 'food' }])
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(ctx.getCategoryRules().map(r => [r.pattern, r.exact]))), [['סופר צעצוע', true], ['שמש בעמ', true]])
+})
+
+test('a statement read by AI teaches when it is saved', () => {
+  const ctx = makeImport({ accounts: [CC], categories: LEARN_CATS })
+  ctx._eval('_lastTemplateName = ""')
+  runImport(ctx, [bought('חנות בית', 'בית')], 'cc1'); commit(ctx)
+  assert.deepStrictEqual(got(runImport(ctx, [{ ...bought('חנות בית 9'), date: '2026-12-05' }], 'cc1')), ['home'])
+})

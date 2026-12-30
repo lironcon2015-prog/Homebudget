@@ -25,7 +25,13 @@ function isNamelessPayment(vendor) {
 // that was counted as one kept itself alive, and eight wrong guesses outvoted the
 // correction. Rows from before sources were kept (or from the file itself) teach
 // only about vendors the user never decided on.
-const _AUTOCAT_GUESSES = new Set(['ai', 'autocat', 'propagated', 'rule'])
+// What AI decided teaches through a rule of its own (learnCategories), which the
+// user can see and delete; its rows must not bring a deleted rule back.
+const _AUTOCAT_GUESSES = new Set(['ai', 'autocat', 'rule'])
+function _surest(seen) {
+  const [top] = Object.entries(seen || {}).sort((a, b) => b[1] - a[1])
+  return top && top[1] / Object.values(seen).reduce((s, n) => s + n, 0) >= AUTOCAT_CONFIDENCE_THRESHOLD ? top[0] : ''
+}
 function _buildVendorCategoryRules(txs) {
   const chosen = {}, older = {}
   for (const t of txs) {
@@ -36,6 +42,8 @@ function _buildVendorCategoryRules(txs) {
     if (!rules[k]) rules[k] = {}
     rules[k][t.categoryId] = (rules[k][t.categoryId] || 0) + 1
   }
+  // Two choices that disagree decide nothing by themselves: the rest is counted too.
+  for (const k in chosen) if (!_surest(chosen[k])) for (const id in older[k] || {}) chosen[k][id] = (chosen[k][id] || 0) + older[k][id]
   return { ...older, ...chosen }
 }
 
@@ -43,10 +51,85 @@ function _buildVendorCategoryRules(txs) {
 // the built-in list's and the AI's included.
 function chosenCategoryByVendor(txs) {
   const rules = _buildVendorCategoryRules(txs.filter(t => t.categorySource === 'manual'))
-  return vendor => {
-    const seen = Object.entries(rules[normalizeVendorForAutocat(vendor)] || {}).sort((a, b) => b[1] - a[1])
-    return seen.length && seen[0][1] / seen.reduce((s, [, n]) => s + n, 0) >= AUTOCAT_CONFIDENCE_THRESHOLD ? seen[0][0] : ''
+  return vendor => _surest(rules[normalizeVendorForAutocat(vendor)])
+}
+
+// ----- what the app learned from AI -----
+// Rules like the user's own, in the same list, marked `learned`. `pattern` is a
+// normalised name: `exact` stands for that vendor only, and without it for every
+// vendor that has those words (the business, whatever the branch). They come after
+// the user's rules and after a category chosen by hand, and before any guess.
+const _hasWords = (text, words) => ` ${text} `.includes(` ${words} `)
+const _learnedId = pattern => 'ai:' + pattern
+
+let _learnedCache = { key: '', find: null }
+function learnedCategoryFor(vendor) {
+  const key = DB.rev ? DB.rev('finCategoryRules') + ':' + DB.rev('finTransactions') : ''
+  if (!key || _learnedCache.key !== key || !_learnedCache.find) {
+    const rules = getCategoryRules().filter(r => r.learned && r.categoryId)
+    const exact = new Map(rules.filter(r => r.exact).map(r => [r.pattern, r.categoryId]))
+    const wide = rules.filter(r => !r.exact).sort((a, b) => b.pattern.length - a.pattern.length)
+    const chosen = rules.length ? chosenCategoryByVendor(getTransactions()) : null
+    _learnedCache = { key, find: v => {
+      const name = rules.length && !isNamelessPayment(v) ? normalizeVendorForAutocat(v) : ''
+      return !name ? '' : chosen(v) || exact.get(name) || wide.find(r => _hasWords(name, r.pattern))?.categoryId || ''
+    } }
   }
+  return _learnedCache.find(vendor)
+}
+
+// The words a rule may go by: the business the AI named, if the vendor really is
+// written that way and no vendor with those words has another category.
+function _learnedPattern(vendor, brand, categoryId, txs) {
+  const whole = normalizeVendorForAutocat(vendor), words = normalizeVendorForAutocat(brand)
+  if (words.length < 3 || words === whole || !_hasWords(whole, words) || isNamelessPayment(words)) return { pattern: whole, exact: words !== whole || words.length < 3 }
+  const other = txs.some(t => t.categoryId && t.categoryId !== categoryId && t.vendor && _hasWords(normalizeVendorForAutocat(t.vendor), words))
+    || getCategoryRules().some(r => r.learned && r.categoryId !== categoryId && _hasWords(r.pattern, words))
+  return other ? { pattern: whole, exact: true } : { pattern: words, exact: false }
+}
+
+// [{ vendor, categoryId, brand? }] → rules. A vendor that came with different
+// categories teaches nothing. Returns how many rules are new or changed.
+function learnCategories(found) {
+  const txs = getTransactions(), rules = getCategoryRules(), byVendor = new Map()
+  for (const f of found) {
+    const key = normalizeVendorForAutocat(f.vendor)
+    if (!key || !f.categoryId || isNamelessPayment(f.vendor)) continue
+    if (!byVendor.has(key)) byVendor.set(key, { ...f, seen: {} })
+    const seen = byVendor.get(key).seen
+    seen[f.categoryId] = (seen[f.categoryId] || 0) + 1
+  }
+  let n = 0
+  for (const f of byVendor.values()) {
+    const categoryId = _surest(f.seen)
+    if (!categoryId) continue
+    const { pattern, exact } = _learnedPattern(f.vendor, f.brand, categoryId, txs)
+    // The same id on every device, so that two that learned one thing have one rule.
+    const rule = { id: _learnedId(pattern), pattern, categoryId, learned: true, ...(exact ? { exact } : {}), createdAt: Date.now() }
+    const at = rules.findIndex(r => r.id === rule.id)
+    if (at < 0) rules.push(rule)
+    else if (!rules[at].learned || rules[at].categoryId === categoryId && (!rules[at].exact || exact)) continue
+    else rules[at] = rule
+    n++
+  }
+  if (n) saveCategoryRules(rules)
+  return n
+}
+
+// Until 1.56 every category taught the next import, and then those of AI stopped.
+// What they had taught becomes rules, once.
+function migrateLearnedCategories_v1() {
+  if (localStorage.getItem('migration_learned_categories_v1') === '1') return
+  const all = getTransactions(), taught = _buildVendorCategoryRules(all), seen = {}, vendors = new Map()
+  for (const t of all) {
+    const key = t.categoryId && t.vendor && !t.oneOff && !isNamelessPayment(t.vendor) && getCategoryById(t.categoryId) ? normalizeVendorForAutocat(t.vendor) : ''
+    if (!key || _surest(taught[key])) continue
+    seen[key] = seen[key] || {}
+    seen[key][t.categoryId] = (seen[key][t.categoryId] || 0) + 1
+    if (t.categorySource === 'ai' || t.categorySource === 'autocat') vendors.set(key, t.vendor)
+  }
+  learnCategories([...vendors].map(([key, vendor]) => ({ vendor, categoryId: _surest(seen[key]) })))
+  localStorage.setItem('migration_learned_categories_v1', '1')
 }
 
 // Rows without a category whose vendor already has one. `sure`: rowId → category.
@@ -57,7 +140,10 @@ function computeAutoCategorizePlan() {
   for (const t of all) {
     if (!t.vendor || !needsCategory(t, detail)) continue
     const key = normalizeVendorForAutocat(t.vendor)
-    if (!key || !rules[key] || isNamelessPayment(t.vendor)) continue
+    if (!key || isNamelessPayment(t.vendor)) continue
+    const learned = learnedCategoryFor(t.vendor)
+    if (learned) { sure.set(t.id, learned); continue }
+    if (!rules[key]) continue
     const seen = Object.entries(rules[key]).sort((a, b) => b[1] - a[1])
     const total = seen.reduce((s, [, n]) => s + n, 0)
     if (seen[0][1] / total >= AUTOCAT_CONFIDENCE_THRESHOLD) sure.set(t.id, seen[0][0])
@@ -81,11 +167,12 @@ function _setCategories(byId, source) {
   return n
 }
 
-function _applyCategories(byId, source) {
-  let n = 0
-  const undo = undoable(['finTransactions'], () => { n = _setCategories(byId, source) })
+// `learn`: what to remember for the next imports (learnCategories).
+function _applyCategories(byId, source, learn = []) {
+  let n = 0, rules = 0
+  const undo = undoable(['finTransactions', 'finCategoryRules'], () => { n = _setCategories(byId, source); rules = learnCategories(learn) })
   if (n) {
-    toast(countOf(n, 'עסקה אחת קיבלה קטגוריה', 'עסקאות קיבלו קטגוריה'), { type: 'success', action: { label: 'בטל', onClick: undo } })
+    toast(countOf(n, 'עסקה אחת קיבלה קטגוריה', 'עסקאות קיבלו קטגוריה') + (rules ? '. בייבוא הבא זה יקרה לבד' : ''), { type: 'success', action: { label: 'בטל', onClick: undo } })
     refreshScreen()
   }
   return n
@@ -149,18 +236,21 @@ async function runGeminiCategorize({ quiet = false } = {}) {
   const apiKey = getApiKey()
   if (!apiKey) { toast('לסיווג עם AI צריך מפתח Gemini', { type: 'error', action: { label: 'להגדרות', onClick: () => openSettingsTab('api') } }); return }
 
-  const detail = ccDetailByBill()
+  const detail = ccDetailByBill(), { sure } = computeAutoCategorizePlan()
   const vendors = new Map()      // normalised → as written
   for (const t of getTransactions()) {
+    if (sure.has(t.id)) continue     // known already: no need to ask
     const key = t.vendor && needsCategory(t, detail) && !isNamelessPayment(t.vendor) ? normalizeVendorForAutocat(t.vendor) : ''
     if (key && !vendors.has(key)) vendors.set(key, t.vendor)
   }
+  if (!vendors.size && sure.size && !quiet) { runAutoCategorize(); return }
   if (!vendors.size) { if (!quiet) toast('לכל העסקאות כבר יש קטגוריה', { type: 'info' }); return }
   if (vendors.size > 200 && !quiet && !(await confirmDialog(`יש ${vendors.size} ספקים בלי קטגוריה. הסיווג יכול לקחת כמה דקות.`, { confirmText: 'להתחיל' }))) return
 
   const cats = getCategories(), names = [...vendors.values()], keys = [...vendors.keys()]
   const prompt = `סווג כל שם ספק לאחת מהקטגוריות הבאות.
 לכל ספק: n הוא המספר שלו ברשימה, id הוא ה-id המדויק של הקטגוריה.
+brand הוא שם העסק בלבד, מועתק מתוך שם הספק בדיוק כפי שהוא כתוב, בלי סניף, עיר, מספר או צורת תשלום. לפיו יזוהו סניפים אחרים של אותו עסק, ולכן מילה כללית כמו "מסעדה" או "סופר" אינה brand. אם אין שם ברור, השמט את brand.
 אם אין התאמה ברורה, השמט את הספק.
 
 קטגוריות זמינות:
@@ -175,13 +265,18 @@ ${names.map((v, i) => `${i + 1}. ${v}`).join('\n')}`
   try {
     const data = await callGemini(apiKey, { contents: [{ parts: [{ text: prompt }] }], generationConfig: {
       responseMimeType: 'application/json',
-      responseSchema: { type: 'ARRAY', items: { type: 'OBJECT', required: ['n', 'id'], properties: { n: { type: 'INTEGER' }, id: { type: 'STRING' } } } },
-    } }, { task: 'small' })
+      responseSchema: { type: 'ARRAY', items: { type: 'OBJECT', required: ['n', 'id'], properties: { n: { type: 'INTEGER' }, id: { type: 'STRING' }, brand: { type: 'STRING' } } } },
+    } }, { task: 'text' })     // it teaches every import after it, so not the weakest model
     const answer = (data.candidates?.[0]?.content?.parts || []).filter(p => !p.thought && p.text).map(p => p.text).join('')
     let found
     try { found = JSON.parse(answer.slice(answer.indexOf('['), answer.lastIndexOf(']') + 1)) } catch { throw new Error('התשובה לא התקבלה במבנה הנכון. אפשר לנסות שוב.') }
     const known = new Set(cats.map(c => c.id)), byVendor = new Map()
-    for (const { n, id } of found) if (known.has(id) && keys[n - 1]) byVendor.set(keys[n - 1], id)
+    for (const { n, id, brand } of found) {
+      const key = keys[n - 1], words = normalizeVendorForAutocat(brand)
+      // The name of another line of the list: the numbers slipped, so the category is not this one's.
+      if (!known.has(id) || !key || words && !_hasWords(key, words) && keys.some(k => _hasWords(k, words))) continue
+      byVendor.set(key, { id, brand: brand || '' })
+    }
     DB.set('finAiCategories', Object.fromEntries(byVendor))
     const got = aiCategoryRows().length
     if (quiet) { if (got) toast(`${countOf(got, 'ספק אחד סווג', 'ספקים סווגו')} עם AI`, { type: 'info', duration: 9000, action: { label: 'בדיקה ואישור', onClick: openAiCategories } }) }

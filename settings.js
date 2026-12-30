@@ -544,6 +544,7 @@ async function openShareRuleForm(id) {
   toast(v.remove ? 'הכלל נמחק' : 'הכלל נשמר', { type: 'success', action: { label: 'בטל', onClick: undo } })
 }
 
+let _learnedList = []      // as drawn: the rows open by their place in it
 function renderRulesList() {
   renderShareRules()
   const catLabel = id => {
@@ -555,9 +556,17 @@ function renderRulesList() {
     r.share ? shareLabel(r.share) : '',
     r.recurring ? `שייך ל${escHtml(_recurringLinkName(r.recurring))}` : '',
   ].filter(Boolean).join(' · ')
-  _fillList('rulesList', getCategoryRules().map(r => _setRow({
+  _fillList('rulesList', getCategoryRules().filter(r => !r.learned).map(r => _setRow({
     key: r.id, name: escHtml(r.pattern), sub: also(r), end: r.categoryId ? catLabel(r.categoryId) : '', open: `openRuleForm('${r.id}')`,
   })).join(''), 'עוד אין כללים שלך. הכללים המובנים פועלים.')
+  const chosen = chosenCategoryByVendor(getTransactions())
+  _learnedList = getCategoryRules().filter(r => r.learned).sort((a, b) => a.pattern.localeCompare(b.pattern, 'he'))
+  document.getElementById('learnedRulesTitle').textContent = `מה שנלמד מהסיווג עם AI (${_learnedList.length})`
+  _fillList('learnedRulesList', _learnedList.map((r, i) => {
+    const mine = r.exact ? chosen(r.pattern) : ''
+    return _setRow({ name: escHtml(r.pattern), sub: mine && mine !== r.categoryId ? `לא פועל: נבחרה ביד ${escHtml(getCategoryById(mine)?.name || 'קטגוריה אחרת')}` : r.exact ? '' : 'גם בסניפים אחרים',
+      end: catLabel(r.categoryId), open: `openRuleForm(_learnedList[${i}].id)` })
+  }).join(''), 'עוד לא נלמד כלום. כל סיווג עם AI יופיע כאן.')
   _fillList('defaultRulesList', DEFAULT_CATEGORY_RULES.map(r =>
     _setRow({ name: catLabel(r.categoryId), sub: escHtml(defaultRulePatternLabels(r).join(' · ')) })).join(''))
 }
@@ -577,8 +586,8 @@ function repeatedFix(tx, what) {
   if (!key) return null
   const same = getTransactions().filter(t => shareSide(t) === side && shareVendorKey(t) === key)
   const times = test => same.filter(test).length
-  const covered = getCategoryRules().filter(r => _ruleHits(r, tx))
-  const pattern = String(tx.vendor || '').replace(/[\s\d./*#-]+$/, '').trim() || tx.vendor
+  const covered = getCategoryRules().filter(r => !r.learned && _ruleHits(r, tx))
+  const pattern = rulePattern(tx.vendor)
   if (what === 'category' && tx.categoryId && !covered.some(r => r.categoryId)
     && times(t => t.categorySource === 'manual' && t.categoryId === tx.categoryId) === RULE_OFFER_AFTER) return { pattern, categoryId: tx.categoryId }
   if (what === 'card' && tx.ccPaymentForAccountId && !covered.some(r => r.cardId)

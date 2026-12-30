@@ -799,11 +799,12 @@ function _reconcileParsed(parsed, accountId, declaredScope) {
     const t = (typeof enrichDetectedFields === 'function') ? enrichDetectedFields(raw) : { ...raw }
     const bm = _billingMonthForRow(t, account, scope)
     t.type = importedTxType(t, account)
-    // The user's own rule, then what they chose for this vendor, then guesses.
+    // The user's own rule, what they chose for this vendor, what AI taught, then guesses.
     const own = matchVendorToCategory(t.vendor, t.description, { builtIn: false }), chosen = own ? '' : chosenFor(t.vendor)
-    const guess = !own && !chosen && !isNamelessPayment(t.vendor)
+    const learned = own || chosen ? '' : learnedCategoryFor(t.vendor)
+    const guess = !own && !chosen && !learned && !isNamelessPayment(t.vendor)
     const catFromName    = guess ? matchCategory(t) : ''
-    const catFromRules   = own || (guess && !catFromName ? matchVendorToCategory(t.vendor, t.description) : '')
+    const catFromRules   = own || learned || (guess && !catFromName ? matchVendorToCategory(t.vendor, t.description) : '')
     const catFromAutocat = chosen || (!guess || catFromName || catFromRules ? '' : suggestFromAutocat(t.vendor))
     const catSource = catFromName ? (_lastTemplateName ? 'import' : 'ai')
                     : catFromRules ? 'rule' : catFromAutocat ? 'autocat' : ''
@@ -1271,6 +1272,8 @@ function saveImport() {
   // identifiers (learnAccountIdentifier) — the detector must see them.
   if (typeof invalidateCcLumpDetectCache === 'function') invalidateCcLumpDetectCache()
   if (typeof invalidateAccountCache === 'function') invalidateAccountCache()
+  // A vendor that AI put in a category while reading the file is known from now on.
+  learnCategories(newTx.filter(t => t.categorySource === 'ai'))
   // The user's own rules first: what they link, the text does not decide again.
   const written = getTransactions(), ids = new Set(newTx.map(t => t.id))
   if (applyRuleActions(written.filter(t => ids.has(t.id)))) DB.set('finTransactions', written)

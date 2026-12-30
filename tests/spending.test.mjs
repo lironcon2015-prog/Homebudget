@@ -85,6 +85,8 @@ test('guesses do not teach, and one correction beats them all', () => {
   const plan = rows => [...app([chk], rows).computeAutoCategorizePlan().sure.values()]
   deepEq(plan([...guesses, next]), [])
   deepEq(plan([...guesses, at(9, 'car', 'manual'), next]), ['car'])
+  // One choice each way decides nothing: the history does.
+  deepEq(plan([...[1, 2, 3, 4, 5, 6, 7, 8].map(i => at(i, 'food', 'import')), at(9, 'car', 'manual'), at(9, 'food', 'manual'), next]), ['food'])
   // Kept before sources were: teaches until the user decides.
   deepEq(plan([at(1, 'food'), at(2, 'food'), next]), ['food'])
   deepEq(plan([at(1, 'food'), at(2, 'food'), at(3, 'food'), at(9, 'car', 'manual'), next]), ['car'])

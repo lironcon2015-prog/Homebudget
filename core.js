@@ -1431,6 +1431,7 @@ function saveCategoryRules(list) { DB.set('finCategoryRules', list) }
 // A rule of the user's: a text in the row, and what to do with such rows. All of
 // these are things the user can also do by hand to one transaction.
 //   categoryId   the category
+//   learned      written by the app from what AI decided (learnCategories, autocat.js)
 //   cardId       the row is a bank payment of this card
 //   share        { mode, value, side: 'in' | 'out' | 'both' }: how much of it is theirs
 //   recurring    the recurring charge it belongs to: 'mgroup:<id>', or a vendor key
@@ -1439,6 +1440,9 @@ function addCategoryRule(pattern, does) {
   rules.push({ id: genId(), pattern: String(pattern).trim(), ...(typeof does === 'string' ? { categoryId: does } : does), createdAt: Date.now() })
   saveCategoryRules(rules)
 }
+
+// The text of a rule for this vendor: without the branch or reference number at its end.
+function rulePattern(vendor) { return String(vendor || '').replace(/[\s\d./*#-]+$/, '').trim() || vendor }
 
 function _ruleHits(rule, t) {
   const needle = String(rule.pattern || '').toLowerCase().trim()
@@ -1503,7 +1507,7 @@ function matchVendorToCategory(vendor, description, { builtIn = true } = {}) {
   const text = ((vendor || '') + ' ' + (description || '')).toLowerCase().trim()
   if (!text) return ''
 
-  const own = [...getCategoryRules().filter(r => r.categoryId).map(r => ({ patterns: [r.pattern], categoryId: r.categoryId })), ..._accountDerivedRules()]
+  const own = [...getCategoryRules().filter(r => r.categoryId && !r.learned).map(r => ({ patterns: [r.pattern], categoryId: r.categoryId })), ..._accountDerivedRules()]
   for (const rule of own) {
     for (const p of rule.patterns) {
       const needle = String(p).toLowerCase().trim()
@@ -1512,6 +1516,8 @@ function matchVendorToCategory(vendor, description, { builtIn = true } = {}) {
   }
 
   if (!builtIn) return ''
+  const learned = typeof learnedCategoryFor === 'function' ? learnedCategoryFor(vendor) : ''
+  if (learned) return learned
   const payee = _ruleText(vendor)
   if (_P2P_PAYEE.test(payee)) return ''
   const words = _ruleText(text)

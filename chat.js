@@ -183,7 +183,7 @@ const CHAT_TOOLS = {
     run: ({ vendor, category }, turn) => {
       const cat = _chatCategory(category), rows = _chatVendorRows(vendor)
       if (!cat || !rows.length) return { error: cat ? 'לא נמצא ספק בשם הזה' : 'אין קטגוריה בשם הזה' }
-      const detail = ccDetailByBill(), bare = rows.filter(t => needsCategory(t, detail)), pattern = rows[0].vendor
+      const detail = ccDetailByBill(), bare = rows.filter(t => needsCategory(t, detail)), pattern = rulePattern(rows[0].vendor)
       return _chatCard(turn, `«${_agentVendor(rows[0])}» בקטגוריה ${cat.name}`, `כלל לכל ייבוא${bare.length ? `, ו-${countOf(bare.length, 'עסקה אחת', 'עסקאות')} שעוד בלי קטגוריה` : '. עסקאות שכבר סווגו לא משתנות'}`, ['finCategoryRules', 'finTransactions'], () => {
         addCategoryRule(pattern, { categoryId: cat.id })
         _setCategories(new Map(bare.map(t => [t.id, cat.id])), 'rule')

@@ -396,6 +396,14 @@ function budgetStatusText(actual, budget, isIncome) {
   return left > 0 ? `נותרו ${formatCurrency(left)}` : `חריגה של ${formatCurrency(-left)}`
 }
 
+// Purchases of this month's bill that has not left the bank yet. They use up the
+// budget, and are no part of the net: income and expenses are what the bank did.
+function budgetNotYetCharged(monthKey) {
+  const all = getTransactions(), known = _dashBankKnown(all).day, ctx = _budgetMonthContext()
+  const day = new Map(getAccounts().filter(a => a.type === 'credit_card').map(a => [a.id, `${monthKey}-${String(a.billingDay || 10).padStart(2, '0')}`]))
+  return all.reduce((sum, t) => day.has(t.accountId) && !t.immediateCharge && day.get(t.accountId) > known && getTxEffectiveMonth(t) === monthKey ? sum + budgetExpenseAmount(t, ctx) : sum, 0)
+}
+
 // ===== BUDGET SCREEN (top-level) =====
 let _budgetScreenMonth = null
 
@@ -430,7 +438,7 @@ function renderBudgetScreen() {
   const { expBudget, expActual, incBudget, incActual } = computeBudgetTotals(monthKey)
   const hasBudget = getBudgetsForMonth(monthKey).some(b => b.amount > 0)
   const netBudget = incBudget - expBudget
-  const netActual = incActual - expActual
+  const waiting = budgetNotYetCharged(monthKey), netActual = incActual - expActual + waiting
   // Signed carry-in from the carryover rows. It is already inside netActual —
   // stated here only so the reader can see how much of the net was inherited.
   const carryIn = budgetCarryIn(monthKey)
@@ -462,6 +470,7 @@ function renderBudgetScreen() {
         <div class="budget-label">נטו</div>
         <div class="budget-val ${sign(netActual)}">${formatCurrency(netActual)}</div>
         ${hasBudget ? `<div class="budget-sub">לפי התקציב: <span class="${sign(netBudget)}">${formatCurrency(netBudget)}</span></div>` : ''}
+        ${waiting >= 1 ? `<div class="budget-sub">לא כולל ${formatCurrency(waiting)} בכרטיס שעוד לא ירדו מהבנק</div>` : ''}
         ${carryIn ? `<div class="budget-sub" title="הנטו כבר כולל את היתרה שהועברה מסוף החודש הקודם">מזה יתרה מחודש קודם: <span class="${sign(carryIn)}">${formatCurrency(carryIn)}</span></div>` : ''}
       </div>
     </div>`

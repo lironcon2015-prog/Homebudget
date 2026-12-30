@@ -191,36 +191,43 @@ function agentRowsHTML(list = agentProposals()) {
 
 // ===== CATEGORIES FROM AI, WAITING FOR APPROVAL =====
 // Vendor → category as the model answered. On this device only: approving writes
-// the category to the transactions, and that is what is synced.
+// the category to the transactions and a rule for the next ones, and those are synced.
 function aiCategoryRows() {
   const found = DB.get('finAiCategories', {}), detail = ccDetailByBill(), rows = new Map()
   if (!Object.keys(found).length) return []
   for (const t of getTransactions()) {
-    const key = t.vendor && needsCategory(t, detail) ? normalizeVendorForAutocat(t.vendor) : '', id = key && found[key]
+    const key = t.vendor && needsCategory(t, detail) ? normalizeVendorForAutocat(t.vendor) : '', { id, brand = '' } = key && found[key] ? (typeof found[key] === 'string' ? { id: found[key] } : found[key]) : {}
     if (!id || !getCategoryById(id)) continue
-    if (!rows.has(key)) rows.set(key, { key, vendor: _agentVendor(t), categoryId: id, ids: [] })
+    if (!rows.has(key)) rows.set(key, { key, vendor: _agentVendor(t), raw: t.vendor, brand, categoryId: id, ids: [] })
     rows.get(key).ids.push(t.id)
   }
   return [...rows.values()].sort((a, b) => b.ids.length - a.ids.length)
 }
 
 function openAiCategories() {
-  const rows = aiCategoryRows(), cats = getCategoriesSorted()
+  const rows = aiCategoryRows(), cats = getCategoriesSorted(), txs = getTransactions()
+  const wide = r => { const p = _learnedPattern(r.raw, r.brand, r.categoryId, txs); return p.exact ? '' : p.pattern }
   if (!rows.length) return
   const options = chosen => [['expense', 'הוצאות'], ['income', 'הכנסות']].map(([type, label]) => `<optgroup label="${label}">${cats.filter(c => c.type === type)
     .map(c => `<option value="${escAttr(c.id)}" ${c.id === chosen ? 'selected' : ''}>${escHtml(c.name)}</option>`).join('')}</optgroup>`).join('')
   UK_sheet({
     title: 'סיווג לאישור',
-    content: `<p class="autocat-summary">מה שלא מתאים אפשר לשנות, או להשאיר בלי קטגוריה.</p><div class="autocat-list">${rows.map((r, i) => `
+    content: `<p class="autocat-summary">מה שיאושר יישמר ככלל, ועסקאות כאלה יסווגו לבד בייבוא הבא. מה שלא מתאים אפשר לשנות, או להשאיר בלי קטגוריה.</p><div class="autocat-list">${rows.map((r, i) => `
       <div class="autocat-row">
         <label class="autocat-row-head" for="aicat${i}"><span class="autocat-vendor">${escHtml(r.vendor)}</span><span class="autocat-count">${countOf(r.ids.length, 'עסקה אחת', 'עסקאות')}</span></label>
+        ${wide(r) ? `<div class="autocat-candidates">הכלל יחול על כל ספק שכתוב בו «${escHtml(wide(r))}»</div>` : ''}
         <select class="autocat-select" id="aicat${i}"><option value="">להשאיר בלי קטגוריה</option>${options(r.categoryId)}</select>
       </div>`).join('')}</div>`,
     actions: [{ label: 'אישור', primary: true, onClick: () => {
-      const byId = new Map()
-      rows.forEach((r, i) => { const id = document.getElementById(`aicat${i}`).value; if (id) r.ids.forEach(x => byId.set(x, id)) })
+      const byId = new Map(), learn = []
+      rows.forEach((r, i) => {
+        const id = document.getElementById(`aicat${i}`).value
+        if (!id) return
+        r.ids.forEach(x => byId.set(x, id))
+        learn.push({ vendor: r.raw, brand: r.brand, categoryId: id })
+      })
       DB.set('finAiCategories', {})
-      if (!_applyCategories(byId, 'ai')) refreshScreen()
+      if (!_applyCategories(byId, 'ai', learn)) refreshScreen()
     } }],
   })
 }

@@ -83,3 +83,15 @@ test('no bank rows in the month, or no data at all: no made-up balance', () => {
   assert.match(text(c.dashHTML()), /אין תנועות בנק בחודש הזה, ולכן אין מאזן/)
   assert.match(text(app([]).dashHTML()), /כאן יופיעו המספרים שלך/)
 })
+
+test('purchases of a bill that has not left the bank are in no balance', () => {
+  const card = { accountId: 'visa', billingMonth: '2027-01' }
+  const rows = [...month('2026-10', 3000), ...month('2026-11', 4000), tx('2026-12-01', 10000, 'pay'), tx('2026-12-12', -100)]
+  const c = app([...rows, tx('2026-12-12', -700, 'food', card)]), plain = app(rows)
+  const net = (x, m) => x.periodFigures(x._dashState(x.getTransactions()).by.get(m)).net
+  for (const m of ['2026-11', '2026-12']) assert.equal(net(c, m), net(plain, m))
+  assert.equal(c.budgetNotYetCharged('2027-01'), 700)
+  assert.equal(c.budgetNotYetCharged('2026-12'), 0)
+  const paid = app([...rows, tx('2026-12-12', -700, 'food', card), tx('2027-01-10', -700, '', { vendor: 'ויזה', ccPaymentForAccountId: 'visa' })], { today: '2027-01-15' })
+  assert.equal(paid.budgetNotYetCharged('2027-01'), 0, 'the bill came down')
+})

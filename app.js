@@ -1,4 +1,4 @@
-const APP_VERSION = '1.59.0'
+const APP_VERSION = '1.60.0'
 
 // ===== STORAGE =====
 // Hot keys are cached as parsed objects: getTransactions() etc. used to
@@ -1967,6 +1967,7 @@ const MIGRATIONS = [
   ['migration_gemini_models_v1',                  '',           () => migrateGeminiModels_v1()],
   ['migration_card_row_types_v1',                 '',           () => migrateCardRowTypes_v1()],
   ['migration_gemini_models_v2',                  '',           () => migrateGeminiModels_v2()],
+  ['migration_learned_categories_v1',             '',           () => migrateLearnedCategories_v1()],
 ]
 
 // The first start of a new version rewrites stored data. How it was goes into the
