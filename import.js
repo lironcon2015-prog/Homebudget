@@ -139,7 +139,7 @@ async function _openNextFile() {
     if (run !== _importRun) return
     _importDoc = { contentHash: hash, filename: item.file.name }
     const known = item.again ? null : findSourceDocByHash(hash)
-    if (known) {
+    if (known && isDocStillHere(known)) {
       // One file: ask. Several: say so in the summary and go on to the next.
       if (_importTotal === 1) { _showKnownDocument(known); return }
       _importResults.push({ name: item.file.name, account: known.accountId, kind: 'skip', text: _knownText(known), item })
@@ -194,12 +194,28 @@ function stopImport() {
   _finishImport()
 }
 
+// Where the rows went. A purchase on a card belongs to the month of its bill, so a
+// file of November may well be under December.
+function _importMonthsText({ account, months }) {
+  const card = getAccounts().find(a => a.id === account)?.type === 'credit_card', [a, b] = [months[0], months[months.length - 1]].map(formatMonth)
+  return `${card ? 'בחיוב של' : 'בחודש'} ${a === b ? a : `${a} עד ${b}`}`
+}
+
+// The list opens on the months just imported. It used to open on the current one, and
+// a file of an earlier month looked as if it had not been saved.
+function openImported() {
+  const months = _importResults.flatMap(r => r.months || []).sort()
+  if (!months.length) { navigate('transactions'); return }
+  const [a, b] = [months[0], months[months.length - 1]]
+  openTransactions({ period: a === b ? monthPeriod(a) : { ...monthPeriod(a), label: `${formatMonth(a)} עד ${formatMonth(b)}`, end: monthPeriod(b).end } })
+}
+
 function _finishImport() {
   _renderImportQueue(true)
   if (!_importResults.length) { resetImport(); return }
   const one = _importResults.length === 1 && !_importResults[0].item
   const saved = _importResults.reduce((n, r) => n + (r.saved || 0), 0)
-  document.getElementById('importDoneMsg').textContent = one ? _importResults[0].text
+  document.getElementById('importDoneMsg').textContent = one ? [_importResults[0].text, _importResults[0].months?.length ? _importMonthsText(_importResults[0]) : ''].filter(Boolean).join(' · ')
     : saved ? `${saved === 1 ? 'נשמרה' : 'נשמרו'} ${countOf(saved, 'עסקה אחת', 'עסקאות')} מ-${countOf(_importResults.filter(r => r.saved).length, 'קובץ אחד', 'קבצים')}`
     : 'לא נוספו עסקאות'
   // Only when the user asked for it in the settings; it proposes, and writes nothing.
@@ -209,7 +225,7 @@ function _finishImport() {
     return `<div class="import-result">
       <span class="sev-dot ${r.kind === 'error' ? 'sev-high' : r.kind === 'skip' ? 'sev-low' : 'import-ok'}"></span>
       <span class="import-result-name">${escHtml(r.name)}${acc ? `<small>${escHtml(acc.name)}</small>` : ''}</span>
-      <span class="import-result-text">${escHtml(r.text)}</span>
+      <span class="import-result-text">${escHtml(r.text)}${r.months?.length ? `<small>${_importMonthsText(r)}</small>` : ''}</span>
       ${r.item ? `<button class="btn-ghost" onclick="openResultAgain(${i})">פתיחה</button>` : ''}
     </div>`
   }).join('')
@@ -1301,9 +1317,10 @@ function saveImport() {
     }
   }
 
+  const months = [...new Set(newTx.map(getTxEffectiveMonth).filter(Boolean))].sort()
   _importResults.push({
     name: _importFileName, account: _importAccountId, kind: newTx.length ? 'ok' : 'skip', saved: newTx.length,
-    text: _importResultText(newTx.length),
+    text: _importResultText(newTx.length), months,
   })
   return _openNextFile()
 }

@@ -588,3 +588,10 @@ test('a statement read by AI teaches when it is saved', () => {
   runImport(ctx, [bought('חנות בית', 'בית')], 'cc1'); commit(ctx)
   assert.deepStrictEqual(got(runImport(ctx, [{ ...bought('חנות בית 9'), date: '2026-12-05' }], 'cc1')), ['home'])
 })
+
+test('a file whose rows are gone is not "already imported"', () => {
+  const ctx = makeImport({ accounts: [CC], transactions: [{ id: 'a', accountId: 'cc1', date: '2026-10-05', amount: -5, vendor: 'x', srcDoc: 'd1' }] })
+  assert.equal(ctx.isDocStillHere({ id: 'd1', txCount: 40 }), true)
+  assert.equal(ctx.isDocStillHere({ id: 'd2', txCount: 40, filename: 'b.xlsx' }), false)
+  assert.equal(ctx.isDocStillHere({ id: 'd2', txCount: 0 }), true, 'nothing was new in it')
+})

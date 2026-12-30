@@ -299,11 +299,14 @@ async function main() {
       saveImport()
     }
     await until(() => shown('importStep4'))
-    return { done: document.getElementById('importDoneMsg').textContent,
+    const list = document.getElementById('importDoneList').textContent, saved = getTransactions().slice(before)
+    openImported()
+    const seen = _getFiltered().filter(t => saved.some(x => x.id === t.id)).length
+    return { list, seen, done: document.getElementById('importDoneMsg').textContent,
       rows: getTransactions().slice(before).map(t => [t.accountId, t.date, t.amount].join(' ')) }
   })
   check('import: two spreadsheets, mapped, assigned and saved',
-    imported.rows.join() === 'acc1 2026-11-05 -610,acc1 2026-11-25 150,cc1 2026-11-06 -88.5' && !ip._errors.length,
+    imported.rows.join() === 'acc1 2026-11-05 -610,acc1 2026-11-25 150,cc1 2026-11-06 -88.5' && imported.seen === 3 && imported.list.includes('בחיוב של 11/2026') && !ip._errors.length,
     JSON.stringify(imported) + ip._errors.join(' | '))
   await ip.close()
 

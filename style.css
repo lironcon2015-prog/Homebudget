@@ -663,7 +663,7 @@ button.type-badge:hover { filter: brightness(1.12); }
 .import-results { display: grid; gap: .5rem; max-width: 620px; margin: 1rem auto 0; text-align: start; }
 .import-result { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.2fr) auto; align-items: center; gap: .75rem; padding: .6rem .8rem; border: 1px solid var(--border); border-radius: 12px; font-size: .86rem; }
 .import-result-name { font-weight: 600; overflow-wrap: anywhere; }
-.import-result-name small { display: block; font-weight: 400; color: var(--text-secondary); }
+.import-result-name small, .import-result-text small { display: block; font-weight: 400; color: var(--text-secondary); }
 .import-result .btn-ghost { font-size: .78rem; padding: .3rem .7rem; }
 .import-orphans summary { list-style: none; }
 .import-orphans summary::-webkit-details-marker { display: none; }

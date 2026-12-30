@@ -40,6 +40,12 @@ async function fileContentHash(file) {
   return 'r' + Math.abs(h).toString(36) + '-' + bytes.length.toString(36)
 }
 
+// A file whose rows were all removed since (one by one, or by taking the other
+// device's data) is not here any more: calling it known left no way to bring them back.
+function isDocStillHere(doc) {
+  return !(doc.txCount > 0) || getTransactions().some(t => t.srcDoc === doc.id || (!t.srcDoc && t.sourceFile && t.sourceFile === doc.filename))
+}
+
 function findSourceDocByHash(contentHash) {
   if (!contentHash) return null
   return getSourceDocs().find(d => d.contentHash === contentHash) || null
