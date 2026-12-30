@@ -914,7 +914,9 @@ function _monthsEarlier(date, n) {
 // both sides stop on the same day: next to a whole month, spending looked low
 // until the 31st. null when the period has nothing to compare yet.
 function comparePeriods(all, p, monthsBack) {
-  const byDay = isDayRange(p), rows = byDay ? filterByPeriod : filterByEffectivePeriod
+  // Whether these are days or months is a fact of the period asked about. The earlier
+  // one stops mid-month while this one runs, and must not turn into days for that.
+  const byDay = isDayRange(p), rows = byDay ? filterByPeriod : (list, q) => filterByEffectivePeriod(list, { ...q, key: 'months' })
   const start = p.start, lastMonth = p.end.slice(0, 7)
   const end = byDay ? p.end : `${lastMonth}-${_lastDayOf(lastMonth)}`
   const known = _dataThrough(all)

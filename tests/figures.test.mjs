@@ -55,6 +55,24 @@ test('a running month is compared with the same days of the month before', () =>
   assert.equal(c.comparisonLabel(cmp, 1), 'מול אותם ימים בחודש הקודם (עד 18/11/2026)')
 })
 
+// 1.58.0 showed a rise of 9,141 that was 688: the earlier month, cut at today's day,
+// was read as a range of days, and the purchases of its bill from the month before fell out.
+test('a running month is next to all of the earlier bill, whichever way the month was chosen', () => {
+  const bill = m => ({ billingMonth: m }), lump = date => row(date, -600, 'expense', '', 'chk')
+  const txs = [
+    { ...row('2026-10-20', -400, 'expense', 'cat_food', 'visa'), ...bill('2026-11') }, { ...row('2026-11-03', -200, 'expense', 'cat_food', 'visa'), ...bill('2026-11') },
+    { ...lump('2026-11-10'), vendor: 'ויזה 4417', ccPaymentForAccountId: 'visa' },
+    { ...row('2026-11-20', -350, 'expense', 'cat_food', 'visa'), ...bill('2026-12') }, { ...row('2026-12-03', -250, 'expense', 'cat_food', 'visa'), ...bill('2026-12') },
+    { ...lump('2026-12-10'), vendor: 'ויזה 4417', ccPaymentForAccountId: 'visa' },
+  ]
+  const c = load(txs)
+  for (const key of ['custom', 'this_month']) {
+    const cmp = c.comparePeriods(txs, { key, start: '2026-12-01', end: '2026-12-31' }, 1)
+    deepEq([cmp.partial, c.expensesByCategory(cmp.cur).total, c.expensesByCategory(cmp.prev).total], [true, 600, 600], key)
+    assert.equal(c.sumExpenses(cmp.prev), c.expensesByCategory(cmp.prev).total, 'the bank and the purchases tell one story')
+  }
+})
+
 test('a closed month is compared whole, and the end of a short month stays its end', () => {
   const txs = [row('2026-01-31', -70), row('2026-02-28', -30), row('2026-12-17', -1)]
   const c = load(txs)
