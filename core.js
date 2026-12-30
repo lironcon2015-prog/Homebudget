@@ -408,6 +408,34 @@ function ccLumpTargetForTx(t) {
 // (one category excluded, one account) must not change whether a bill is covered.
 let _ccDetailCache = null
 let _ccDetailCacheRev = null
+// A purchase the bank is charged for at once: abroad, or in foreign currency. Older
+// rows carry no mark, but one made after the billing day and billed in its own month
+// can be nothing else.
+const CC_IMMEDIATE_DAYS = 7
+function _isImmediatePurchase(t) {
+  if (t.immediateCharge) return true
+  return !t.monthOverride && Number(String(t.date).slice(8, 10)) >= (_getAccountInfo(t.accountId)?.billingDay || 10) && getTxEffectiveMonth(t) === t.date.slice(0, 7)
+}
+
+// Each such purchase and its own line in the bank: the same amount to the agora, up to
+// a week later. Bank line → purchase, one to one. First the lines of the purchase's own
+// card, then lines the card is not known for, or that were marked as a card without
+// statements: the purchase is here, so this payment does have its detail.
+function _pairImmediateCharges(purchases) {
+  const byAmount = new Map(), pairs = new Map(), used = new Set(), cents = t => Math.round(-t.amount * 100)
+  purchases.forEach(p => byAmount.set(cents(p), [...(byAmount.get(cents(p)) || []), p]))
+  if (!byAmount.size) return pairs
+  const lines = getTransactions().filter(t => t.id && t.date && t.amount < 0 && t.type !== 'transfer' && !t.ccNoStatement && byAmount.has(cents(t)))
+    .map(t => ({ t, card: ccLumpTargetForTx(t) })).filter(({ t, card }) => card || noStatementRule(t) && PL_ACCOUNT_TYPES.has(_getAccountInfo(t.accountId)?.type))
+  for (const own of [true, false]) for (const { t, card } of lines) {
+    if (pairs.has(t) || !own && t.ccLinkManual) continue
+    const gap = p => Math.round((Date.parse(t.date) - Date.parse(p.date)) / 86400000)
+    const [hit] = byAmount.get(cents(t)).filter(p => !used.has(p) && (!own || p.accountId === card) && gap(p) >= 0 && gap(p) <= CC_IMMEDIATE_DAYS).sort((a, b) => gap(a) - gap(b))
+    if (hit) { pairs.set(t, hit); used.add(hit) }
+  }
+  return pairs
+}
+
 function ccDetailByBill() {
   const rev = (typeof DB.rev === 'function') ? ['finTransactions', 'finAccounts', 'finShareRules', 'finVendorAliases', 'finNoStatementCards'].map(k => DB.rev(k)).join(':') : null
   if (rev !== null && _ccDetailCache && _ccDetailCacheRev === rev) return _ccDetailCache
@@ -415,15 +443,18 @@ function ccDetailByBill() {
   const out = new Map()
   out.others = new Map()       // of each bill, what is not the user's
   if (cards.size) {
+    const immediate = []
     for (const t of getTransactions()) {
       if (!cards.has(t.accountId) || !t.amount || t.type === 'transfer') continue
+      if (t.amount < 0 && t.date && _isImmediatePurchase(t)) immediate.push(t)
       const key = t.accountId + '|' + getTxEffectiveMonth(t)
       out.set(key, (out.get(key) || 0) - t.amount)
       out.others.set(key, (out.others.get(key) || 0) + _shareOf(t.amount, txShare(t)) - t.amount)
     }
     for (const [key, sum] of out) if (sum <= 0) out.delete(key)
-    const lumps = getTransactions().filter(t => t.id && ccLumpTargetForTx(t))
-    const settled = _settleCcLumps(lumps, out)
+    const pairs = _pairImmediateCharges(immediate)
+    const lumps = getTransactions().filter(t => t.id && (pairs.has(t) || ccLumpTargetForTx(t)))
+    const settled = _settleCcLumps(lumps, out, pairs)
     out.settled = new Map([...settled].map(([t, s]) => [t.id, s]))
     out.settled.left = settled.left
   }
@@ -456,7 +487,8 @@ function _ccLumpBillMonth(t, cardId) {
 // bills that adds up to it. That also covers one debit for several cards.
 const CC_FEE_TOLERANCE = 20      // a card fee the statement does not list
 const CC_NEAR_GAP = 0.1          // how far a set of bills may be from the payment it explains
-function _settleCcLumps(lumps, detail) {
+function _settleCcLumps(all, detail, pairs = new Map()) {
+  const lumps = all.filter(t => !pairs.has(t))
   const left = new Map(detail), out = new Map(), det = _getCcLumpDetect()
   const key = (t, card) => card + '|' + _ccLumpBillMonth(t, card)
   const take = (t, cards) => {
@@ -485,6 +517,12 @@ function _settleCcLumps(lumps, detail) {
   const known = lumps.filter(t => target.get(t) !== _CC_LUMP_ANY), loose = lumps.filter(t => target.get(t) === _CC_LUMP_ANY)
   lumps.forEach(t => out.set(t, { counted: Math.abs(t.amount), paid: 0, others: 0, open: target.get(t) === _CC_LUMP_ANY }))
 
+  // An immediate charge is settled by its own purchase before any bill is shared out.
+  pairs.forEach((p, t) => {
+    const paid = -t.amount, k = p.accountId + '|' + getTxEffectiveMonth(p)
+    left.set(k, Math.max(0, (left.get(k) || 0) - paid))
+    out.set(t, { counted: 0, paid, others: Math.max(0, paid - _shareOf(paid, txShare(p))), open: false, cards: { [p.accountId]: paid } })
+  })
   known.forEach(t => take(t, t.ccPaymentCards?.[0] === target.get(t) ? t.ccPaymentCards : [target.get(t)]))
   // One card is named, and the debit is for others as well.
   for (const t of known) {
