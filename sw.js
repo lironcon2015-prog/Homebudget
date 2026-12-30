@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'finance-v1.63.1'
+const CACHE_VERSION = 'finance-v1.64.0'
 const APP_V = CACHE_VERSION.replace('finance-v', '')
 const ASSETS = [
   './',
@@ -31,6 +31,7 @@ const ASSETS = [
   './merge.js',
   './drive.js',
   './backupLocal.js',
+  './connections.js',
   './autocat.js',
   './detect.js',
   './property.js',

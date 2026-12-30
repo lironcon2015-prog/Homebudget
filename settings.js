@@ -961,6 +961,7 @@ async function resetPrompt() {
 function renderBackupSettings() {
   _renderDriveUI()
   renderLocalSnapshots()
+  renderConnections()
   const { start, end } = getActivePeriod()
   document.getElementById('reportPeriodNote').textContent = `סיכום, קטגוריות ורשימת העסקאות של התקופה שנבחרה בלוח הבקרה: ${formatDate(start)} עד ${formatDate(end)}.`
 }

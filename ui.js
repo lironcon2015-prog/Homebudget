@@ -344,7 +344,7 @@ document.addEventListener('keydown', e => {
 })
 
 // One form in one window, to add and to edit. `fields`:
-//   { key, label, value, type: 'text' | 'number' | 'lines' | 'select', options: [[value, text]], hint, half, money, show: values => bool }
+//   { key, label, value, type: 'text' | 'number' | 'password' | 'lines' | 'select', options: [[value, text]], hint, half, money, show: values => bool }
 // `check(values)` returns the text of an error. Resolves to the values, to
 // { remove: true } when `remove` (a button's text) was pressed, or to null.
 function formDialog({ title, fields, confirmText = 'שמירה', check = null, remove = '' }) {
@@ -355,6 +355,7 @@ function formDialog({ title, fields, confirmText = 'שמירה', check = null, r
       if (f.type === 'select') return `<select ${attrs}>${f.options.map(([v, text]) => `<option value="${escAttr(v)}" ${v === f.value ? 'selected' : ''}>${escHtml(text)}</option>`).join('')}</select>`
       if (f.type === 'lines') return `<textarea ${attrs} rows="3">${escHtml((f.value || []).join('\n'))}</textarea>`
       if (f.type === 'area') return `<textarea ${attrs} rows="5">${escHtml(f.value || '')}</textarea>`
+      if (f.type === 'password') return `<input type="password" dir="ltr" ${attrs} autocomplete="${f.current ? 'current' : 'new'}-password">`
       return `<input type="text" ${attrs} ${f.money ? 'class="money-input"' : ''} ${f.type === 'number' ? 'inputmode="decimal" dir="ltr"' : ''} value="${escAttr(f.value ?? '')}" autocomplete="off">`
     }
     const sheet = UK_sheet({

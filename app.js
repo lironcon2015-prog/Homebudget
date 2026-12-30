@@ -1,4 +1,4 @@
-const APP_VERSION = '1.63.1'
+const APP_VERSION = '1.64.0'
 
 // ===== STORAGE =====
 // Hot keys are cached as parsed objects: getTransactions() etc. used to
@@ -601,7 +601,8 @@ const BACKUP_FIELDS = [
   ['dismissedAnomalies',       'finDismissedAnomalies',        []],
 ]
 // Stored raw rather than through DB: empty means "the app's default".
-const BACKUP_RAW_FIELDS = [['geminiPrompt', 'geminiPrompt'], ['geminiModels', 'geminiModels'], ['geminiStatementModel', 'geminiStatementModel']]
+const BACKUP_RAW_FIELDS = [['geminiPrompt', 'geminiPrompt'], ['geminiModels', 'geminiModels'], ['geminiStatementModel', 'geminiStatementModel'],
+  ['connections', 'connectionsBackup']]     // locked with a password: connections.js
 
 function collectBackupData() {
   const data = {}

@@ -9,8 +9,8 @@ function saveFeedback(list) { DB.set('finFeedback', list) }
 // ===== GitHub sync (optional) =====
 // When a token + repo are configured, each item is also opened as a GitHub
 // issue (label user-feedback + bug/enhancement) so a Claude session can read
-// and triage it automatically. Token lives in localStorage only and is NOT
-// included in the JSON backup.
+// and triage it automatically. The token enters the backup
+// only locked with a password (connections.js).
 function getGithubToken() { return DB.get('finGithubToken', '') }
 function getGithubRepo() { return DB.get('finGithubRepo', 'lironcon2015-prog/homebudget') }
 

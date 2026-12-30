@@ -99,7 +99,7 @@ const _MERGE_NAMES = {
   accounts: 'חשבון', categories: 'קטגוריה', budgets: 'תקציב', rules: 'כלל', shareRules: 'החלק שלי', noStatementCards: 'כרטיס בלי דוחות', templates: 'מבנה קובץ', aliases: 'שם ספק',
   recurringGroups: 'קבוצת חיובים', recurringAmountOverride: 'סכום של חיוב קבוע', recurringCadenceOverride: 'תדירות של חיוב קבוע', recurringApproved: 'חיוב קבוע',
   property: 'פרטי הנכס', propertyPayments: 'תשלום על הנכס', propertyManualMortgage: 'תשלום משכנתא', propertyDocs: 'מסמך', propertyDocCats: 'סוג מסמך',
-  reconciliation: 'התאמת יתרה', anomVendorMutes: 'התראות שהושתקו', geminiPrompt: 'הנחיות לקריאת קבצים', geminiModels: 'מודלים', geminiStatementModel: 'מודל לקריאת דוחות',
+  reconciliation: 'התאמת יתרה', anomVendorMutes: 'התראות שהושתקו', geminiPrompt: 'הנחיות לקריאת קבצים', geminiModels: 'מודלים', geminiStatementModel: 'מודל לקריאת דוחות', connections: 'גיבוי החיבורים',
 }
 
 function _mergeSides({ field, local, remote }) {
@@ -110,6 +110,7 @@ function _mergeSides({ field, local, remote }) {
   }
   const say = (x, other) => {
     if (x === undefined) return 'נמחק'
+    if (field === 'connections') return x ? `מ-${formatDateTime(JSON.parse(x).at)}` : 'אין גיבוי'
     if (typeof x !== 'object' || !x) return String(x)
     const parts = Object.entries(SHOWN).filter(([k]) => field !== 'budgets' || k === 'amount').filter(([k]) => k in x || (other && k in other)).filter(([k]) => !other || !_mergeEqual(x[k], other[k])).map(([k, [label, show]]) => `${label}: ${x[k] == null || x[k] === '' ? (k === 'categoryId' ? NO_CATEGORY : 'ריק') : show(x[k])}`)
     return parts.join(' · ') || 'שינוי אחר בפרטים'
