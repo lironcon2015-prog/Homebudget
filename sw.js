@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'finance-v1.63.0'
+const CACHE_VERSION = 'finance-v1.63.1'
 const APP_V = CACHE_VERSION.replace('finance-v', '')
 const ASSETS = [
   './',
